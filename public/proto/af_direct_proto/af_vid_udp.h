@@ -4,7 +4,7 @@
  * @author  Afar_C
  * @version 1.0.0
  * @brief   Afar UDP video chunking, interleaved XOR FEC & control wire framing.
- *          SPDX-License-Identifier: MIT
+ *          SPDX-License-Identifier: Apache-2.0
  *          Zero OS headers, zero DM headers, zero crypto library coupling.
  ******************************************************************************
  */

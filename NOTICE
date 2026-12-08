@@ -1,0 +1,37 @@
+Afar (MDZ)
+Copyright 2026 MDZ
+
+The Afar Mac Agent and the wire protocol library (public/proto/af_direct_proto)
+are both licensed under the Apache License, Version 2.0.
+
+Trademarks
+----------
+The name "Afar" and its icon are trademarks/brand assets of MDZ and are excluded
+from the Apache-2.0 license (see Section 6 of the Apache License 2.0).
+
+Third-Party Components
+----------------------
+
+1. libuv (public/third/libuv)
+   License: MIT License
+   Upstream: https://github.com/libuv/libuv
+
+2. Mbed TLS (public/third/mbedtls)
+   License: Apache License, Version 2.0
+   Upstream: https://github.com/Mbed-TLS/mbedtls
+
+3. llhttp (public/third/llhttp)
+   License: MIT License
+   Upstream: https://github.com/nodejs/llhttp
+
+4. yyjson (public/third/yyjson)
+   License: MIT License
+   Upstream: https://github.com/ibireme/yyjson
+
+5. Monocypher (public/third/monocypher)
+   License: BSD-2-Clause / CC0-1.0
+   Upstream: https://monocypher.org/
+
+6. DM / libdm (public/dm)
+   License: Apache License, Version 2.0
+   Upstream: https://github.com/dm-mdz/dm

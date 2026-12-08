@@ -4,7 +4,7 @@
  * @author  Afar_C
  * @version 1.0.0
  * @brief   Afar v0.6 Direct Stream & Input binary wire protocol implementation.
- *          SPDX-License-Identifier: MIT
+ *          SPDX-License-Identifier: Apache-2.0
  *          Pure C11 standard library only, explicit alignment-safe byte shifts.
  ******************************************************************************
  */

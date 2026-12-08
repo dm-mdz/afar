@@ -10,12 +10,12 @@ Enforces:
   - DM v2.1.0 coding rules:
       * T-RULE-04: no raw malloc/calloc/realloc/free in src/**/*.{c,m} (zero exemptions).
       * T-RULE-08: mandatory dm_in/dm_out/dm_io & zero bare in/out/io in src/ and public/dm/
-                   (explicitly excluding zero-DM MIT public/proto/af_direct_proto/).
+                   (explicitly excluding zero-DM Apache-2.0 public/proto/af_direct_proto/).
       * T-RULE-09: control-flow nesting depth <= 4 in src/**/*.{c,m} and public/proto/af_direct_proto/*.c.
       * T-RULE-10: mandatory {} braces on if/else/for/while in src/**/*.{c,m} and public/proto/af_direct_proto/*.c.
       * T-RULE-11: public header function declarations <= 5 params in src/**/*.h and
                    public/proto/af_direct_proto/*.h (exact 7-function frozen legacy whitelist in src/).
-  - MIT public/proto/af_direct_proto/ purity gate (LICENSE, SPDX MIT, C11/self headers only, no 'ipad' filename).
+  - Apache-2.0 public/proto/af_direct_proto/ purity gate (LICENSE, SPDX Apache-2.0, C11/self headers only, no 'ipad' filename).
   - ipad/ios/*.swift basic hygiene (UTF-8 no-BOM, LF, <=800 lines; OSS-safe when ipad/ absent).
   - Self-contained public/dm/VENDOR.txt SHA-256 lock on all 8 upstream files (T-AF-BLD-03 L0).
   - Frozen ipad/ui/ SHA-256 lock & setup.html contract (T-AF-BLD-04).
@@ -105,7 +105,7 @@ LEGACY_MULTI_PARAM_FUNCS = frozenset({
     "af_disp_scale_fallback_exec",
 })
 
-# ISO/IEC 9899:2011 (C11) standard library headers allowed in MIT public/proto/af_direct_proto/
+# ISO/IEC 9899:2011 (C11) standard library headers allowed in Apache-2.0 public/proto/af_direct_proto/
 C11_STD_HEADERS = frozenset({
     "assert.h", "complex.h", "ctype.h", "errno.h", "fenv.h", "float.h",
     "inttypes.h", "iso646.h", "limits.h", "locale.h", "math.h", "setjmp.h",
@@ -680,11 +680,11 @@ def check_deps_for_file(root: Path, rel_path: Path, no_comments: str, errs: list
 
 
 def check_direct_proto(root: Path, require_exists: bool, errs: list) -> None:
-    """Enforce MIT purity, zero DM/OS deps, zero 'ipad' filenames, and T-RULE-09/10/11 on af_direct_proto."""
+    """Enforce Apache-2.0 purity, zero DM/OS deps, zero 'ipad' filenames, and T-RULE-09/10/11 on af_direct_proto."""
     proto_dir = root / "public" / "proto" / "af_direct_proto"
     if not proto_dir.is_dir():
         if require_exists:
-            errs.append("[T-V6-L0-06] missing MIT protocol directory public/proto/af_direct_proto/")
+            errs.append("[T-V6-L0-06] missing Apache-2.0 protocol directory public/proto/af_direct_proto/")
         return
 
     lic = proto_dir / "LICENSE"
@@ -692,18 +692,18 @@ def check_direct_proto(root: Path, require_exists: bool, errs: list) -> None:
         errs.append("[T-V6-L0-06] public/proto/af_direct_proto/LICENSE missing")
     else:
         ltxt = lic.read_text(encoding="utf-8", errors="replace")
-        if "MIT License" not in ltxt or "Permission is hereby granted, free of charge" not in ltxt:
-            errs.append("[T-V6-L0-06] public/proto/af_direct_proto/LICENSE missing MIT license text")
+        if "Apache License" not in ltxt or "Version 2.0" not in ltxt:
+            errs.append("[T-V6-L0-06] public/proto/af_direct_proto/LICENSE missing Apache-2.0 license text")
 
     proto_abs = os.path.realpath(str(proto_dir))
     for p in sorted(proto_dir.rglob("*")):
         rel = p.relative_to(root).as_posix()
         if "ipad" in p.name.lower():
-            errs.append(f"[T-V6-L0-06] {rel}: forbidden 'ipad' substring in MIT proto filename")
+            errs.append(f"[T-V6-L0-06] {rel}: forbidden 'ipad' substring in Apache-2.0 proto filename")
         if not p.is_file():
             continue
         if p.suffix in (".m", ".mm", ".swift"):
-            errs.append(f"[T-V6-L0-06] {rel}: non-C source file forbidden in MIT proto directory")
+            errs.append(f"[T-V6-L0-06] {rel}: non-C source file forbidden in Apache-2.0 proto directory")
             continue
         if p.suffix not in (".c", ".h"):
             continue
@@ -720,34 +720,34 @@ def check_direct_proto(root: Path, require_exists: bool, errs: list) -> None:
         head = "\n".join(lines[:25])
         if "@file" not in head or "@brief" not in head:
             errs.append(f"[T-AF-BLD-04] {rel}: missing Doxygen @file/@brief header banner")
-        if "SPDX-License-Identifier: MIT" not in head:
-            errs.append(f"[T-V6-L0-06] {rel}: missing 'SPDX-License-Identifier: MIT' header")
+        if "SPDX-License-Identifier: Apache-2.0" not in head:
+            errs.append(f"[T-V6-L0-06] {rel}: missing 'SPDX-License-Identifier: Apache-2.0' header")
         if len(lines) > 800 and "AF_ALLOW_LONG_FILE" not in text:
             errs.append(f"[T-AF-BLD-04] {rel}: file {len(lines)} lines (>800)")
 
         if APPLE_FW_RE.search(no_comments):
-            errs.append(f"[T-V6-L0-06] {rel}: Apple framework forbidden in MIT proto")
+            errs.append(f"[T-V6-L0-06] {rel}: Apple framework forbidden in Apache-2.0 proto")
         if PRIVATE_API_RE.search(no_comments):
-            errs.append(f"[T-V6-L0-06] {rel}: private Apple API forbidden in MIT proto")
+            errs.append(f"[T-V6-L0-06] {rel}: private Apple API forbidden in Apache-2.0 proto")
 
         for m in INCLUDE_RE.finditer(no_comments):
             kind, delim, target = m.group(1), m.group(2), m.group(3)
             if kind == "import":
-                errs.append(f"[T-V6-L0-06] {rel}: ObjC #import forbidden in MIT proto ('{target}')")
+                errs.append(f"[T-V6-L0-06] {rel}: ObjC #import forbidden in Apache-2.0 proto ('{target}')")
                 continue
             if delim == "<":
                 if target not in C11_STD_HEADERS:
                     errs.append(
-                        f"[T-V6-L0-06] {rel}: forbidden non-C11 header '<{target}>' in MIT proto"
+                        f"[T-V6-L0-06] {rel}: forbidden non-C11 header '<{target}>' in Apache-2.0 proto"
                     )
             else:
                 if target == "dm.h" or target.startswith(("dm/", "uv/", "uv.h")) or ".." in target:
-                    errs.append(f"[T-V6-L0-06] {rel}: forbidden include '\"{target}\"' in MIT proto")
+                    errs.append(f"[T-V6-L0-06] {rel}: forbidden include '\"{target}\"' in Apache-2.0 proto")
                     continue
                 resolved = os.path.realpath(str(p.parent / target))
                 if os.path.commonpath([proto_abs, resolved]) != proto_abs or not Path(resolved).is_file():
                     errs.append(
-                        f"[T-V6-L0-06] {rel}: local include '\"{target}\"' escapes MIT proto directory"
+                        f"[T-V6-L0-06] {rel}: local include '\"{target}\"' escapes Apache-2.0 proto directory"
                     )
 
         if p.suffix == ".c":
@@ -890,7 +890,7 @@ def check_repo(root: Path, check_vendor_ui: bool = True) -> list:
     # 1b. T-RULE-08 on public/dm/ (explicitly excluding public/proto/af_direct_proto/)
     check_dm_rule_08(root, errs)
 
-    # 1c. MIT public/proto/af_direct_proto/ independent purity & T-RULE-09/10/11 gate
+    # 1c. Apache-2.0 public/proto/af_direct_proto/ independent purity & T-RULE-09/10/11 gate
     check_direct_proto(root, require_exists=check_vendor_ui, errs=errs)
 
     # 1d. ipad/ios/*.swift basic hygiene (OSS-safe when ipad/ absent)
@@ -975,9 +975,9 @@ def run_self_tests(repo_root: Path) -> list:
     """Positive & negative fixture tests for T-AF-BLD-01..04 and T-V6-L0-01..07."""
     failures = []
     banner = "/** @file t.c\n *  @brief fixture\n */\n"
-    mit_banner = "/** @file p.h\n *  @brief proto fixture\n *  SPDX-License-Identifier: MIT\n */\n"
-    mit_license = (
-        "MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy.\n"
+    proto_banner = "/** @file p.h\n *  @brief proto fixture\n *  SPDX-License-Identifier: Apache-2.0\n */\n"
+    proto_license = (
+        "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n"
     )
 
     def write(td: Path, rel: str, content: bytes) -> None:
@@ -1187,7 +1187,7 @@ def run_self_tests(repo_root: Path) -> list:
         if len(r04) != 5:
             failures.append(f"self-test T-RULE-04 expected 5 hits in bad_heap.c, got {len(r04)}: {e}")
 
-    # Case 8: T-RULE-08 bare in/out/io & mandatory dm_in/dm_out/dm_io (excluding MIT proto)
+    # Case 8: T-RULE-08 bare in/out/io & mandatory dm_in/dm_out/dm_io (excluding Apache-2.0 proto)
     with tempfile.TemporaryDirectory() as raw_td:
         td = Path(raw_td)
         write(
@@ -1207,12 +1207,12 @@ def run_self_tests(repo_root: Path) -> list:
                 + "void ok_iter(NSArray *arr) { for (id x in arr) { (void)x; } }\n"
             ).encode(),
         )
-        write(td, "public/proto/af_direct_proto/LICENSE", mit_license.encode())
+        write(td, "public/proto/af_direct_proto/LICENSE", proto_license.encode())
         write(
             td,
             "public/proto/af_direct_proto/af_direct_proto.h",
             (
-                mit_banner
+                proto_banner
                 + "#include <stddef.h>\n#include <stdint.h>\n"
                 + "int proto_ok(const uint8_t *in, size_t len, uint8_t *out);\n"
             ).encode(),
@@ -1297,12 +1297,12 @@ def run_self_tests(repo_root: Path) -> list:
                 + "@end\n"
             ).encode(),
         )
-        write(td, "public/proto/af_direct_proto/LICENSE", mit_license.encode())
+        write(td, "public/proto/af_direct_proto/LICENSE", proto_license.encode())
         write(
             td,
             "public/proto/af_direct_proto/proto_bad.c",
             (
-                mit_banner
+                proto_banner
                 + "int proto_bad(int a) {\n"
                 + "  if (a) return 1;\n"
                 + "  if (a) { if (a) { if (a) { if (a) { if (a) { return 2; } } } } }\n"
@@ -1347,12 +1347,12 @@ def run_self_tests(repo_root: Path) -> list:
                 + "int new_bad6(dm_in int a, dm_in int b, dm_in int c, dm_in int d, dm_in int e, dm_in int f);\n"
             ).encode(),
         )
-        write(td, "public/proto/af_direct_proto/LICENSE", mit_license.encode())
+        write(td, "public/proto/af_direct_proto/LICENSE", proto_license.encode())
         write(
             td,
             "public/proto/af_direct_proto/af_direct_proto.h",
             (
-                mit_banner
+                proto_banner
                 + "int af_vd_eval_state(int a, int b, int c, int d, int e, int f);\n"
             ).encode(),
         )
@@ -1362,25 +1362,25 @@ def run_self_tests(repo_root: Path) -> list:
         if not any("bad_params.h" in x and "T-RULE-11" in x for x in e):
             failures.append(f"self-test T-RULE-11 missed new_bad6 in bad_params.h: {e}")
         if not any("af_direct_proto.h" in x and "T-RULE-11" in x for x in e):
-            failures.append(f"self-test T-RULE-11 missed >5 params in MIT proto: {e}")
+            failures.append(f"self-test T-RULE-11 missed >5 params in Apache-2.0 proto: {e}")
 
-    # Case 11: MIT public/proto/af_direct_proto/ purity (positive + negative)
+    # Case 11: Apache-2.0 public/proto/af_direct_proto/ purity (positive + negative)
     with tempfile.TemporaryDirectory() as raw_td:
         td = Path(raw_td)
-        write(td, "public/proto/af_direct_proto/LICENSE", mit_license.encode())
+        write(td, "public/proto/af_direct_proto/LICENSE", proto_license.encode())
         write(
             td,
             "public/proto/af_direct_proto/af_direct_proto.h",
-            (mit_banner + "#include <stdint.h>\n#include <stddef.h>\nint dp_ok(uint32_t x);\n").encode(),
+            (proto_banner + "#include <stdint.h>\n#include <stddef.h>\nint dp_ok(uint32_t x);\n").encode(),
         )
         write(
             td,
             "public/proto/af_direct_proto/af_direct_proto.c",
-            (mit_banner + '#include "af_direct_proto.h"\n#include <string.h>\nint dp_ok(uint32_t x) { return (int)x; }\n').encode(),
+            (proto_banner + '#include "af_direct_proto.h"\n#include <string.h>\nint dp_ok(uint32_t x) { return (int)x; }\n').encode(),
         )
         e = check_repo(td, check_vendor_ui=False)
         if e:
-            failures.append(f"self-test MIT proto false positive on clean proto: {e}")
+            failures.append(f"self-test Apache-2.0 proto false positive on clean proto: {e}")
 
     with tempfile.TemporaryDirectory() as raw_td:
         td = Path(raw_td)
@@ -1396,13 +1396,13 @@ def run_self_tests(repo_root: Path) -> list:
         for needle in (
             "LICENSE missing",
             "forbidden 'ipad'",
-            "SPDX-License-Identifier: MIT",
+            "SPDX-License-Identifier: Apache-2.0",
             "<dm/type.h>",
             "<unistd.h>",
             "<Foundation/Foundation.h>",
         ):
             if not any(needle in x for x in e):
-                failures.append(f"self-test MIT proto missed '{needle}': {e}")
+                failures.append(f"self-test Apache-2.0 proto missed '{needle}': {e}")
 
     # Case 12: ipad/ios/*.swift hygiene (positive + negative)
     with tempfile.TemporaryDirectory() as raw_td:

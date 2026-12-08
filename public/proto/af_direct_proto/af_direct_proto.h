@@ -3,8 +3,8 @@
  * @file    af_direct_proto.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   Afar v0.6 Direct Stream & Input binary wire protocol (MIT, pure C11).
- *          SPDX-License-Identifier: MIT
+ * @brief   Afar v0.6 Direct Stream & Input binary wire protocol (Apache-2.0, pure C11).
+ *          SPDX-License-Identifier: Apache-2.0
  *          Zero OS headers, zero DM headers, zero crypto library coupling.
  *          Explicit alignment-safe byte serialization (no packed pointer casts).
  ******************************************************************************

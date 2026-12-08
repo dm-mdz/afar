@@ -4,7 +4,7 @@
  * @author  Afar_C
  * @version 1.0.0
  * @brief   Afar UDP video chunking, interleaved XOR FEC & zero-heap reassembler.
- *          SPDX-License-Identifier: MIT
+ *          SPDX-License-Identifier: Apache-2.0
  *          Pure C11 standard library only, explicit alignment-safe byte shifts.
  ******************************************************************************
  */
