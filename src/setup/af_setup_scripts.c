@@ -7,13 +7,12 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #include "af_setup.h"
+#include "../plat/af_plat.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 
 uint32 af_setup_calc_todo(dm_in const af_setup_view_st *pstV)
 {
@@ -311,24 +310,25 @@ const char *af_setup_settings_url(dm_in const char *pcWhat)
 void af_setup_format_date(dm_in uint64 u64EpochSec, dm_in int iCurYear, dm_out char *pcBuf,
                           dm_in size_t uCap)
 {
-  time_t tVal = (time_t)u64EpochSec;
-  struct tm stTm;
+  int iYear = 0;
+  int iMon = 0;
+  int iDay = 0;
 
   if ((NULL == pcBuf) || (0u == uCap))
   {
     return;
   }
-  if ((0u == u64EpochSec) || (NULL == localtime_r(&tVal, &stTm)))
+  if ((0u == u64EpochSec) || (!af_plat_localtime(u64EpochSec, &iYear, &iMon, &iDay)))
   {
     pcBuf[0] = '\0';
     return;
   }
-  if ((stTm.tm_year + 1900) == iCurYear)
+  if (iYear == iCurYear)
   {
-    snprintf(pcBuf, uCap, "%d 月 %d 日", stTm.tm_mon + 1, stTm.tm_mday);
+    snprintf(pcBuf, uCap, "%d 月 %d 日", iMon, iDay);
   }
   else
   {
-    snprintf(pcBuf, uCap, "%d 年 %d 月 %d 日", stTm.tm_year + 1900, stTm.tm_mon + 1, stTm.tm_mday);
+    snprintf(pcBuf, uCap, "%d 年 %d 月 %d 日", iYear, iMon, iDay);
   }
 }

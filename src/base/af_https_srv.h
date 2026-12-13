@@ -53,6 +53,7 @@ typedef struct af_https_free_view
 
 typedef void (*af_https_handler_fn)(dm_in const af_https_msg_st *pstMsg);
 typedef void (*af_https_on_free_fn)(dm_in const af_https_free_view_st *pstView);
+typedef bool_t (*af_https_auth_probe_fn)(dm_in const char *pcAuthHeader);
 
 void af_https_set_cfg(dm_in const af_https_cfg_st *pstCfg);
 const dm_ext_hooks_st *af_https_hooks(void);
@@ -62,6 +63,7 @@ int af_https_reply(dm_in uint64 u64ReplyId, dm_in uint uiStatus, dm_in const voi
                    dm_in uint32 u32Len);
 uint16 af_https_get_port(void);
 void af_https_set_test_on_free(dm_in af_https_on_free_fn pfCb);
+void af_https_set_large_auth_probe(dm_in af_https_auth_probe_fn pfProbe);
 
 #ifdef __cplusplus
 }

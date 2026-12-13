@@ -86,6 +86,8 @@ int af_auth_store_load(dm_in const char *pcDataDir);
 int af_auth_store_save_async(dm_in af_store_saved_cb pfOnDone, dm_io void *pvCtx);
 int af_auth_store_find_by_id(dm_in const char *pcDevId);
 bool_t af_auth_store_remove_by_id(dm_in const char *pcDevId, dm_out af_device_st *pstRemoved);
+void af_auth_store_sync_snap(void);
+bool_t af_auth_store_probe_bearer(dm_in const char *pcAuthHeader);
 
 /* af_auth_pair.c */
 void af_auth_pair_refresh(void);

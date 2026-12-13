@@ -76,9 +76,8 @@ typedef struct af_setup_ops
 extern const dm_module_st g_stAfSetupMod;
 const dm_module_st *af_setup_module(void);
 
-/* 由 src/main.c 注入壳回调（提供双名兼容 DD-05 与装配调用） */
+/* 由 src/main.c 注入壳回调 */
 void af_setup_set_ui_cb(dm_in af_setup_push_cb pfPush, dm_in af_setup_win_cb pfWin);
-void af_setup_set_ui_cbs(dm_in af_setup_push_cb pfPush, dm_in af_setup_win_cb pfWin);
 void af_setup_set_ops(dm_in const af_setup_ops_st *pstOps);
 
 /* 纯逻辑单测接口 */

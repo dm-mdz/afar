@@ -7,7 +7,6 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "env"
 
 #include "af_env.h"
@@ -15,24 +14,16 @@
 #include "../plat/af_plat.h"
 
 #include <dm/event.h>
+#include <dm/fs.h>
 #include <dm/link.h>
 #include <dm/log.h>
 #include <dm/pool.h>
 #include <dm/timer.h>
 
-#include <arpa/inet.h>
 #include <ctype.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <limits.h>
-#include <mach-o/dyld.h>
-#include <netinet/in.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #define AF_ENV_POLL_MS        60000u
 #define AF_ENV_FAST_POLL_MS   2500u
@@ -99,9 +90,11 @@ bool_t af_env_parse_agent_plist(dm_in const char *pcXml, dm_in const char *pcExe
   const char *pcArr = NULL;
   const char *pcS = NULL;
   const char *pcE = NULL;
-  char acFound[PATH_MAX];
-  char acRealA[PATH_MAX];
-  char acRealB[PATH_MAX];
+  char acFound[AF_PATH_MAX];
+  char acRealA[AF_PATH_MAX];
+  char acRealB[AF_PATH_MAX];
+  size_t uSzA = sizeof(acRealA);
+  size_t uSzB = sizeof(acRealB);
   size_t uLen = 0u;
 
   if ((NULL == pcXml) || (NULL == pcExePath) || ('\0' == pcExePath[0]))
@@ -140,7 +133,8 @@ bool_t af_env_parse_agent_plist(dm_in const char *pcXml, dm_in const char *pcExe
   {
     return DM_TRUE;
   }
-  if ((NULL != realpath(acFound, acRealA)) && (NULL != realpath(pcExePath, acRealB)))
+  if ((DM_SUCCESS == dm_fs_realpath(acFound, acRealA, &uSzA)) &&
+      (DM_SUCCESS == dm_fs_realpath(pcExePath, acRealB, &uSzB)))
   {
     return (0 == strcmp(acRealA, acRealB)) ? DM_TRUE : DM_FALSE;
   }
@@ -327,87 +321,32 @@ static int af__default_run_cmd(dm_in const char *const *ppcArgv,
 static bool_t af__default_tcp_probe(dm_in const char *pcIp, dm_in uint16 u16Port,
                                     dm_in uint32 u32TimeoutMs, dm_in const _Atomic bool_t *pbCancel)
 {
-  struct sockaddr_in stAddr;
-  int iFd = -1;
-  int iRc = 0;
-  uint64 u64Deadline = 0u;
-  bool_t bOk = DM_FALSE;
-
-  iFd = socket(AF_INET, SOCK_STREAM, 0);
-  if (iFd < 0)
-  {
-    return DM_FALSE;
-  }
-  (void)fcntl(iFd, F_SETFL, O_NONBLOCK);
-  memset(&stAddr, 0, sizeof(stAddr));
-  stAddr.sin_family = AF_INET;
-  stAddr.sin_port = htons(u16Port);
-  if (1 != inet_pton(AF_INET, pcIp, &stAddr.sin_addr))
-  {
-    close(iFd);
-    return DM_FALSE;
-  }
-  iRc = connect(iFd, (struct sockaddr *)&stAddr, sizeof(stAddr));
-  if (0 == iRc)
-  {
-    close(iFd);
-    return DM_TRUE;
-  }
-  if (EINPROGRESS != errno)
-  {
-    close(iFd);
-    return DM_FALSE;
-  }
-  u64Deadline = dm_hrtime() + ((uint64)u32TimeoutMs * 1000000ULL);
-  while (dm_hrtime() < u64Deadline)
-  {
-    struct pollfd stPfd = {.fd = iFd, .events = POLLOUT};
-    int iPr = 0;
-    if ((NULL != pbCancel) && atomic_load(pbCancel))
-    {
-      break;
-    }
-    iPr = poll(&stPfd, 1u, 50);
-    if (iPr > 0)
-    {
-      int iSoErr = 0;
-      socklen_t uLen = sizeof(iSoErr);
-      if ((0 == getsockopt(iFd, SOL_SOCKET, SO_ERROR, &iSoErr, &uLen)) && (0 == iSoErr))
-      {
-        bOk = DM_TRUE;
-      }
-      break;
-    }
-    if (iPr < 0)
-    {
-      if (EINTR == errno)
-      {
-        continue;
-      }
-      break;
-    }
-  }
-  close(iFd);
-  return bOk;
+  return (DM_SUCCESS == af_plat_tcp_probe(pcIp, u16Port, u32TimeoutMs, pbCancel)) ? DM_TRUE
+                                                                                  : DM_FALSE;
 }
 
 static bool_t af__read_small_file(dm_in const char *pcPath, dm_out char *pcBuf, dm_in size_t uCap)
 {
-  FILE *pf = fopen(pcPath, "rb");
-  size_t uRead = 0u;
+  uint8 *pu8Raw = NULL;
+  size_t uLen = 0u;
+  size_t uCopy = 0u;
 
-  if ((NULL == pf) || (NULL == pcBuf) || (uCap < 2u))
+  if ((NULL == pcPath) || (NULL == pcBuf) || (uCap < 2u))
   {
-    if (NULL != pf)
-    {
-      fclose(pf);
-    }
     return DM_FALSE;
   }
-  uRead = fread(pcBuf, 1u, uCap - 1u, pf);
-  pcBuf[uRead] = '\0';
-  fclose(pf);
-  return (uRead > 0u) ? DM_TRUE : DM_FALSE;
+  if (DM_SUCCESS != af_plat_read_file(pcPath, uCap - 1u, &pu8Raw, &uLen))
+  {
+    return DM_FALSE;
+  }
+  uCopy = (uLen < (uCap - 1u)) ? uLen : (uCap - 1u);
+  if (uCopy > 0u)
+  {
+    memcpy(pcBuf, pu8Raw, uCopy);
+  }
+  pcBuf[uCopy] = '\0';
+  dm_free_tag(pu8Raw);
+  return (uCopy > 0u) ? DM_TRUE : DM_FALSE;
 }
 
 static bool_t af__probe_agent(dm_in const af__env_job_st *pstJob, dm_in af_env_cmd_fn pfCmd,
@@ -436,7 +375,7 @@ static bool_t af__probe_agent(dm_in const af__env_job_st *pstJob, dm_in af_env_c
   {
     return DM_FALSE;
   }
-  snprintf(acTarget, sizeof(acTarget), "gui/%u/com.afar.agent", (unsigned)getuid());
+  snprintf(acTarget, sizeof(acTarget), "gui/%u/com.afar.agent", (unsigned)af_plat_user_id());
   {
     const char *apcLc[] = {"/bin/launchctl", "print", acTarget, NULL};
     if (DM_SUCCESS != pfCmd(apcLc, &g_bAfQuitting, pcBuf, uBufCap, AF_ENV_CMD_TIMEOUT, &iExit))
@@ -494,6 +433,36 @@ static void af__probe_ssh_keys(dm_in const char *pcSshDir, dm_io af_env_snap_st 
   }
 }
 
+static void af__env_work_plat(dm_io af__env_job_st *pstJob)
+{
+  af_plat_env_info_st stInfo;
+  uint32 i = 0u;
+
+  if (DM_SUCCESS != af_plat_env_probe(pstJob->acExePath, &g_bAfQuitting, &stInfo))
+  {
+    pstJob->bCancelled = atomic_load(&g_bAfQuitting);
+    return;
+  }
+  pstJob->stSnap.bAgent = stInfo.bAgent;
+  pstJob->stSnap.bFw = stInfo.bFw;
+  pstJob->stSnap.bAutoRestart = stInfo.bAutoRestart;
+  pstJob->stSnap.bFileVault = stInfo.bFileVault;
+  pstJob->stSnap.bAutoLogin = stInfo.bAutoLogin;
+  pstJob->stSnap.bRemoteLogin = stInfo.bRemoteLogin;
+  snprintf(pstJob->stSnap.acUser, sizeof(pstJob->stSnap.acUser), "%s", stInfo.acUser);
+  pstJob->stSnap.u32SshKeyCnt =
+      (stInfo.u32SshKeyCnt <= AF_SSH_KEYS_MAX) ? stInfo.u32SshKeyCnt : AF_SSH_KEYS_MAX;
+  for (i = 0u; i < pstJob->stSnap.u32SshKeyCnt; i++)
+  {
+    snprintf(pstJob->stSnap.aacSshKeys[i], AF_SSH_KEY_LEN, "%s", stInfo.aacSshKeys[i]);
+  }
+  pstJob->stSnap.bPermSc = (NULL != pstJob->stHooks.pfPermSc) ? pstJob->stHooks.pfPermSc()
+                                                              : stInfo.bPermSc;
+  pstJob->stSnap.bPermAx = (NULL != pstJob->stHooks.pfPermAx) ? pstJob->stHooks.pfPermAx()
+                                                              : stInfo.bPermAx;
+  pstJob->bCancelled = atomic_load(&g_bAfQuitting);
+}
+
 static void af__env_work(dm_io void *pvArg)
 {
   af__env_job_st *pstJob = (af__env_job_st *)pvArg;
@@ -501,8 +470,15 @@ static void af__env_work(dm_io void *pvArg)
       (NULL != pstJob->stHooks.pfRunCmd) ? pstJob->stHooks.pfRunCmd : af__default_run_cmd;
   af_env_tcp_probe_fn pfTcp =
       (NULL != pstJob->stHooks.pfTcpProbe) ? pstJob->stHooks.pfTcpProbe : af__default_tcp_probe;
-  char *pcBuf = (char *)dm_malloc_tag(AF_ENV_OUT_CAP, DM_MEM_TAG_JSON);
+  char *pcBuf = NULL;
   int iExit = -1;
+
+  if ((NULL == pstJob->stHooks.pfRunCmd) && (NULL == pstJob->stHooks.pfTcpProbe))
+  {
+    af__env_work_plat(pstJob);
+    return;
+  }
+  pcBuf = (char *)dm_malloc_tag(AF_ENV_OUT_CAP, DM_MEM_TAG_JSON);
 
   if (NULL == pcBuf)
   {
@@ -614,8 +590,6 @@ static void af__fill_job_paths(dm_out af__env_job_st *pstJob)
 {
   char acHome[384];
   size_t uHomeCap = sizeof(acHome);
-  char acRawExe[512];
-  uint32 u32ExeSz = (uint32)sizeof(acRawExe);
 
   pstJob->stHooks = g_stEnvHooks;
   snprintf(pstJob->acSshDir, sizeof(pstJob->acSshDir), "%s",
@@ -635,11 +609,9 @@ static void af__fill_job_paths(dm_out af__env_job_st *pstJob)
   {
     snprintf(pstJob->acExePath, sizeof(pstJob->acExePath), "%s", g_stEnvHooks.pcExePath);
   }
-  else if (0 == _NSGetExecutablePath(acRawExe, &u32ExeSz))
+  else
   {
-    char acReal[PATH_MAX];
-    snprintf(pstJob->acExePath, sizeof(pstJob->acExePath), "%s",
-             (NULL != realpath(acRawExe, acReal)) ? acReal : acRawExe);
+    (void)af_plat_exe_path(pstJob->acExePath, sizeof(pstJob->acExePath));
   }
 }
 
@@ -753,6 +725,10 @@ static void af__env_reset_state(void)
 static int af__env_init(void)
 {
   af__env_reset_state();
+  g_stEnvSnap.bPermSc = (NULL != g_stEnvHooks.pfPermSc) ? g_stEnvHooks.pfPermSc()
+                                                        : af_plat_perm_screen_capture();
+  g_stEnvSnap.bPermAx = (NULL != g_stEnvHooks.pfPermAx) ? g_stEnvHooks.pfPermAx()
+                                                        : af_plat_perm_accessibility();
   if ((DM_SUCCESS != dm_link_register_handler(AF_LINK_ENV_PROBE, af__on_env_probe_link, NULL, NULL))
       || (DM_SUCCESS != dm_link_register_handler(AF_ENV_LINK_FAST_PERM, af__on_env_fast_perm, NULL, NULL))
       || (DM_SUCCESS != dm_event_subscribe(DM_EV_READY, af__on_env_ready, NULL, NULL)))

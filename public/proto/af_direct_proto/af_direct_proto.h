@@ -41,6 +41,8 @@ extern "C"
 #define AF_VFLAG_CONFIG         (1u << 1)
 #define AF_VFLAG_IDLE_SHARP     (1u << 2)
 #define AF_VFLAG_CHROMA_444     (1u << 3)
+#define AF_VFLAG_CURSOR_VALID   (1u << 4)
+#define AF_VFLAG_NO_CURSOR      (1u << 5)
 
 #define AF_DP_UDP_MTU_MAX       1200u
 #define AF_DP_UDP_OUTER_LEN     16u
@@ -52,6 +54,7 @@ extern "C"
 #define AF_DP_IN_PLAIN_MAX      (AF_DP_IN_HDR_LEN + AF_DP_IN_PAYLOAD_BUDGET) /* 1168B */
 #define AF_DP_IN_VER            1u
 #define AF_DP_IN_MAX_EVS        16u
+#define AF_DP_TOUCH_MAX_CONTACTS 10u
 #define AF_DP_TEXT_MAX_BYTES    256u
 #define AF_DP_SEQ_MAX_SAFE      (UINT64_MAX - 1024ull)
 
@@ -66,6 +69,8 @@ extern "C"
 #define AF_DP_HKDF_INFO_VID_AUTH "afar-v06-vid-auth"
 #define AF_DP_HKDF_INFO_IN_I2M   "afar-v06-in-i2m"
 #define AF_DP_HKDF_INFO_CTL_M2I  "afar-v06-ctl-m2i"
+#define AF_DP_HKDF_INFO_AUD_M2I  "afar-v06-aud-m2i"
+#define AF_DP_HKDF_INFO_AUD_I2M  "afar-v06-aud-i2m"
 
 /* ---- Video Frame Header & CONFIG Payload ---- */
 typedef struct af_dp_vid_hdr
@@ -97,8 +102,17 @@ typedef enum af_dp_ev_kind
   AF_EV_KEY = 3,
   AF_EV_PENCIL = 4,
   AF_EV_TEXT_COMMIT = 5,
-  AF_EV_SEC_INPUT = 6
+  AF_EV_SEC_INPUT = 6,
+  AF_EV_TOUCH = 7
 } af_dp_ev_kind_t;
+
+typedef enum af_dp_touch_phase
+{
+  AF_TOUCH_DOWN = 0,
+  AF_TOUCH_MOVE = 1,
+  AF_TOUCH_UP = 2,
+  AF_TOUCH_CANCEL = 3
+} af_dp_touch_phase_t;
 
 typedef enum af_dp_pencil_phase
 {
@@ -165,6 +179,13 @@ typedef struct af_dp_ev
     {
       uint8_t active;
     } sec_input;
+    struct
+    {
+      uint8_t contact_id;
+      uint8_t phase;
+      float nx;
+      float ny;
+    } touch;
   } u;
 } af_dp_ev_t;
 
@@ -282,6 +303,7 @@ void af_dp_rx_dedup_init(af_dp_rx_dedup_t *d);
 bool af_dp_rx_dedup_accept(af_dp_rx_dedup_t *d, uint32_t ev_seq);
 
 #include "af_vid_udp.h"
+#include "af_aud_udp.h"
 
 #ifdef __cplusplus
 }

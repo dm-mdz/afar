@@ -1,0 +1,1065 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>屏幕排列</title>
+<!-- AF-002 Mac 独立 540×500 屏幕排列轻窗口（纯白黑线稿 + 唯一黄色点缀，离线单文件） -->
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --ink: #111111;
+    --sub: #6b6b6b;
+    --line: #d9d9d4;
+    --fill: #f4f4f1;
+    --stage: #fafaf7;
+    --yellow: #ffe45c;
+    --yellow-soft: #fffbe0;
+    --red: #d6331c;
+    --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    font: 13.5px/1.5 var(--ui); -webkit-font-smoothing: antialiased;
+    -webkit-user-select: none; user-select: none; cursor: default;
+  }
+  button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+  button:disabled { opacity: .42; cursor: not-allowed; }
+  button:focus-visible { outline: 2.5px solid var(--yellow); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  .win-body {
+    height: 100%; padding: 15px 18px 14px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .win-hd {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    flex: none;
+  }
+  .win-hd h2 { margin: 0; font-size: 18px; font-weight: 900; letter-spacing: .01em; line-height: 1.25; }
+  .win-hd p { margin: 2px 0 0; font-size: 12px; color: var(--sub); line-height: 1.4; }
+  .hd-right { display: flex; align-items: center; gap: 6px; flex: none; padding-top: 2px; }
+  .display-mode { display: inline-flex; border: 1.5px solid var(--ink); border-radius: 7px; }
+  .display-mode button { font-size: 11.5px; font-weight: 700; padding: 2px 7px; white-space: nowrap; }
+  .display-mode button:first-child { border-radius: 5px 0 0 5px; border-right: 1px solid var(--ink); }
+  .display-mode button:last-child { border-radius: 0 5px 5px 0; }
+  .display-mode button[aria-pressed="true"] { background: var(--yellow); }
+  .source-picker { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .source-picker select { max-width: 55%; font: inherit; }
+  .mirror-groups {
+    height: 100%; display: grid; gap: 8px; padding: 10px; align-content: safe center;
+    justify-content: center; grid-template-columns: repeat(2, minmax(0, 220px)); overflow-y: auto;
+  }
+  .mirror-groups:has(> :only-child) { grid-template-columns: minmax(0, 236px); }
+  .mirror-groups .disp-tile { position: relative; height: 72px; cursor: pointer; }
+  .mirror-groups .disp-tile:only-child { height: 128px; }
+  .mirror-groups .disp-name { white-space: normal; }
+
+  .btn-ink {
+    background: var(--yellow); color: var(--ink); border: 2px solid var(--ink);
+    border-radius: 9px; box-shadow: 2px 3px 0 var(--ink);
+    padding: 5px 12px; font-size: 12.5px; font-weight: 700; white-space: nowrap;
+  }
+  .btn-ink:active:not(:disabled) { transform: translate(1px, 1px); box-shadow: 1px 2px 0 var(--ink); }
+  .btn-ghost {
+    background: #fff; color: var(--sub); border: 1.5px solid var(--line);
+    border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .btn-ghost:hover:not(:disabled) { border-color: var(--ink); color: var(--ink); }
+
+  .arr-stage {
+    position: relative; flex: 1; min-height: 185px; width: 100%;
+    background: var(--stage);
+    background-image: radial-gradient(#d5d5ce 1px, transparent 1px);
+    background-size: 16px 16px;
+    border: 2px solid var(--ink); border-radius: 14px;
+    overflow: hidden; touch-action: none;
+  }
+  .arr-stage.empty-mode {
+    display: grid; place-items: center; text-align: center; padding: 18px;
+    background-image: none; background: var(--stage);
+  }
+
+  .arr-empty { max-width: 310px; }
+  .arr-empty .ico {
+    width: 54px; height: 40px; margin: 0 auto 10px;
+    border: 2px solid var(--ink); border-radius: 9px; background: #fff;
+    display: grid; place-items: center; color: var(--ink);
+  }
+  .arr-empty b { display: block; font-size: 14px; margin-bottom: 4px; }
+  .arr-empty p { margin: 0; font-size: 12px; color: var(--sub); }
+
+  .arr-guide-v, .arr-guide-h { position: absolute; pointer-events: none; z-index: 4; display: none; }
+  .arr-guide-v { top: 0; bottom: 0; width: 0; border-left: 1.5px dashed var(--ink); opacity: .55; }
+  .arr-guide-h { left: 0; right: 0; height: 0; border-top: 1.5px dashed var(--ink); opacity: .55; }
+
+  .disp-tile {
+    position: absolute; z-index: 2;
+    background: #ffffff; border: 2px solid var(--ink); border-radius: 9px;
+    display: flex; flex-direction: column; overflow: hidden;
+    cursor: grab; transition: box-shadow .12s, background .12s;
+  }
+  .disp-tile:hover { background: #fdfdf9; }
+  .disp-tile.sel {
+    border-width: 2.5px; background: var(--yellow-soft);
+    box-shadow: 3px 4px 0 var(--ink); z-index: 5;
+  }
+  .disp-tile.dragging {
+    cursor: grabbing; opacity: .94; z-index: 10;
+    box-shadow: 5px 6px 0 var(--ink); transition: none;
+  }
+  .disp-tile.drop-main-target { outline: 3px solid var(--yellow); outline-offset: 2px; }
+
+  .disp-menubar {
+    height: 18px; flex: none; padding: 0 6px;
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    font-size: 9.5px; font-weight: 800; letter-spacing: .02em;
+    border-bottom: 1.5px solid var(--ink);
+  }
+  .disp-menubar.is-main { background: var(--ink); color: #ffffff; cursor: grab; }
+  .disp-menubar.is-main .mb-badge {
+    background: var(--yellow); color: var(--ink); border-radius: 4px;
+    padding: 0 4px; font-size: 9px; font-weight: 800; line-height: 13px;
+  }
+  .disp-menubar.is-sub {
+    background: var(--fill); color: var(--sub);
+    border-bottom-color: var(--line); font-weight: 600;
+  }
+  .mb-dots { display: inline-flex; align-items: center; gap: 2.5px; }
+  .mb-dots i { width: 3.5px; height: 3.5px; border-radius: 50%; background: currentColor; display: block; }
+
+  .disp-body {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 3px 5px; text-align: center; min-height: 0; gap: 1px;
+  }
+  .disp-ico { display: inline-flex; align-items: center; justify-content: center; color: var(--ink); }
+  .disp-tile.compact .disp-ico { display: none; }
+  .disp-name {
+    font-size: 11.5px; font-weight: 800; line-height: 1.2;
+    max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .disp-meta { font-size: 10px; color: var(--sub); font-family: var(--mono); line-height: 1.15; white-space: nowrap; }
+  .disp-coord {
+    font-size: 9px; font-family: var(--mono); color: var(--sub);
+    line-height: 1.1; white-space: nowrap; pointer-events: none;
+  }
+  .disp-tile.sel .disp-coord, .disp-tile.dragging .disp-coord { color: var(--ink); font-weight: 700; }
+
+  .mb-ghost {
+    position: absolute; z-index: 20; pointer-events: none;
+    height: 18px; min-width: 84px; padding: 0 8px;
+    background: var(--ink); color: var(--yellow); border: 1.5px solid var(--yellow);
+    border-radius: 5px; font-size: 10px; font-weight: 800;
+    display: none; align-items: center; justify-content: center; gap: 4px;
+    box-shadow: 2px 3px 0 rgba(0,0,0,.22);
+  }
+  .arr-hud-tip {
+    position: absolute; left: 9px; bottom: 7px; z-index: 3;
+    font-size: 10.5px; color: var(--sub); background: rgba(255,255,255,.90);
+    border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; pointer-events: none;
+  }
+
+  .arr-controls {
+    flex: none;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    background: #fff; border: 2px solid var(--ink); border-radius: 12px; padding: 8px 11px;
+  }
+  .arr-sel-info { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 190px; }
+  .arr-sel-info b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill-m {
+    font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 6px;
+    border: 1.5px solid var(--ink); background: var(--yellow); white-space: nowrap; flex: none;
+  }
+  .pill-s {
+    font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 6px;
+    border: 1.5px solid var(--line); color: var(--sub); background: var(--fill); white-space: nowrap; flex: none;
+  }
+  .arr-acts { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+  .dir-grp {
+    display: inline-flex; border: 1.6px solid var(--ink); border-radius: 8px; overflow: hidden; background: #fff;
+  }
+  .dir-grp button {
+    padding: 4px 7px; font-size: 11.5px; font-weight: 700; color: var(--ink);
+    border-right: 1px solid var(--line); white-space: nowrap;
+  }
+  .dir-grp button:last-child { border-right: 0; }
+  .dir-grp button:hover:not(:disabled) { background: var(--yellow-soft); }
+  .dir-grp button:active:not(:disabled) { background: var(--yellow); }
+
+  .arr-foot {
+    flex: none;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11.5px; color: var(--sub); min-height: 26px;
+  }
+  .arr-foot-note { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .arr-foot-note i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); display: inline-block; flex: none; }
+  .arr-foot-note span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%) translateY(14px);
+    background: var(--ink); color: #fff; padding: 6px 14px; border-radius: 9px;
+    font-size: 12px; font-weight: 600; opacity: 0; pointer-events: none; transition: all .18s; z-index: 99;
+    white-space: nowrap; max-width: 90%; overflow: hidden; text-overflow: ellipsis;
+  }
+  #toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div class="win-body" id="root"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+'use strict';
+
+// =========================================================================
+// 1. 纯几何与磁吸引擎（与 C 层 af_disp_layout_normalize 及 GV-01..GV-10b 100% 等价）
+// =========================================================================
+const SNAP_ALIGN = 32;
+const MIN_OVERLAP = 80;
+const MAX_DISPLAYS = 8;
+
+function halfUp(v) {
+  const r = Math.floor(v + 0.5);
+  return r === 0 ? 0 : r;
+}
+
+function halfDiv2(diff) {
+  const r = diff >= 0 ? Math.floor((diff + 1) / 2) : Math.trunc(diff / 2);
+  return r === 0 ? 0 : r;
+}
+
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function rectEdgeDistSq(a, b) {
+  const dx = Math.max(0, a.x - (b.x + b.w), b.x - (a.x + a.w));
+  const dy = Math.max(0, a.y - (b.y + b.h), b.y - (a.y + a.h));
+  return dx * dx + dy * dy;
+}
+
+function rectCenterDistSq(a, b) {
+  const dx = (a.x + a.w / 2) - (b.x + b.w / 2);
+  const dy = (a.y + a.h / 2) - (b.y + b.h / 2);
+  return dx * dx + dy * dy;
+}
+
+function preferredSide(raw, ref) {
+  const dx = (raw.x + raw.w / 2) - (ref.x + ref.w / 2);
+  const dy = (raw.y + raw.h / 2) - (ref.y + ref.h / 2);
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return dx >= 0 ? 'right' : 'left';
+  }
+  return dy >= 0 ? 'bottom' : 'top';
+}
+
+function alignAxis(v, targets) {
+  let best = null;
+  for (const t of targets) {
+    const d = Math.abs(v - t.val);
+    if (d <= SNAP_ALIGN && (!best || d < best.d)) {
+      best = { pos: t.val, guide: t.guide, d };
+    }
+  }
+  if (best) return { pos: best.pos === 0 ? 0 : best.pos, guide: best.guide };
+  return { pos: halfUp(v), guide: null };
+}
+
+function snapRectToOthers(raw, others) {
+  if (!others.length) {
+    return { x: halfUp(raw.x), y: halfUp(raw.y), guideX: null, guideY: null };
+  }
+  let bestSame = null;
+  let bestAny = null;
+
+  for (const ref of others) {
+    const ovY = Math.min(MIN_OVERLAP, raw.h, ref.h);
+    const ovX = Math.min(MIN_OVERLAP, raw.w, ref.w);
+    const minY = ref.y - raw.h + ovY;
+    const maxY = ref.y + ref.h - ovY;
+    const minX = ref.x - raw.w + ovX;
+    const maxX = ref.x + ref.w - ovX;
+
+    const cy = Math.max(minY, Math.min(maxY, raw.y));
+    const cx = Math.max(minX, Math.min(maxX, raw.x));
+
+    const ySide = alignAxis(cy, [
+      { val: ref.y, guide: ref.y },
+      { val: ref.y + ref.h - raw.h, guide: ref.y + ref.h },
+      { val: ref.y + halfDiv2(ref.h - raw.h), guide: ref.y + ref.h / 2 },
+    ]);
+    const xSide = alignAxis(cx, [
+      { val: ref.x, guide: ref.x },
+      { val: ref.x + ref.w - raw.w, guide: ref.x + ref.w },
+      { val: ref.x + halfDiv2(ref.w - raw.w), guide: ref.x + ref.w / 2 },
+    ]);
+
+    const pref = preferredSide(raw, ref);
+    const candidates = [
+      { side: 'right',  x: ref.x + ref.w, y: ySide.pos, guideX: ref.x + ref.w, guideY: ySide.guide },
+      { side: 'left',   x: ref.x - raw.w, y: ySide.pos, guideX: ref.x,         guideY: ySide.guide },
+      { side: 'bottom', x: xSide.pos, y: ref.y + ref.h, guideX: xSide.guide,   guideY: ref.y + ref.h },
+      { side: 'top',    x: xSide.pos, y: ref.y - raw.h, guideX: xSide.guide,   guideY: ref.y },
+    ];
+
+    for (const c of candidates) {
+      const probe = { x: c.x, y: c.y, w: raw.w, h: raw.h };
+      let overlaps = false;
+      for (const o of others) {
+        if (rectsOverlap(probe, o)) { overlaps = true; break; }
+      }
+      if (overlaps) continue;
+      const dist = Math.hypot(c.x - raw.x, c.y - raw.y);
+      const cand = { x: c.x === 0 ? 0 : c.x, y: c.y === 0 ? 0 : c.y, guideX: c.guideX, guideY: c.guideY, dist };
+      if (c.side === pref && (!bestSame || dist < bestSame.dist)) {
+        bestSame = cand;
+      }
+      if (!bestAny || dist < bestAny.dist) {
+        bestAny = cand;
+      }
+    }
+  }
+
+  const pick = bestSame || bestAny;
+  if (pick) return { x: pick.x, y: pick.y, guideX: pick.guideX, guideY: pick.guideY };
+  const maxRight = Math.max(...others.map((o) => o.x + o.w));
+  return { x: maxRight === 0 ? 0 : maxRight, y: 0, guideX: maxRight, guideY: null };
+}
+
+function itemKey(d) {
+  return d && (d.key != null ? String(d.key) : (d.id != null ? String(d.id) : ''));
+}
+
+function normalizeLayout(items, anchorKey) {
+  if (!Array.isArray(items) || items.length === 0 || items.length > MAX_DISPLAYS) {
+    return null;
+  }
+  const list = [];
+  for (let i = 0; i < items.length; i++) {
+    const d = items[i];
+    if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y)
+        || !Number.isFinite(d.w) || !Number.isFinite(d.h) || d.w <= 0 || d.h <= 0) {
+      return null;
+    }
+    list.push({
+      key: itemKey(d),
+      name: d.name != null ? String(d.name) : itemKey(d),
+      role: d.role || 'physical',
+      x: halfUp(d.x),
+      y: halfUp(d.y),
+      w: halfUp(d.w),
+      h: halfUp(d.h),
+      main: Boolean(d.main),
+    });
+  }
+
+  let mainIdx = list.findIndex((d) => d.main);
+  if (mainIdx < 0) mainIdx = 0;
+  for (let i = 0; i < list.length; i++) list[i].main = (i === mainIdx);
+
+  if (list.length === 1) {
+    list[0].x = 0;
+    list[0].y = 0;
+    return list;
+  }
+
+  let rootIdx = mainIdx;
+  if (anchorKey != null && anchorKey !== '') {
+    const idx = list.findIndex((d) => d.key === String(anchorKey));
+    if (idx >= 0) rootIdx = idx;
+  }
+
+  const placed = [list[rootIdx]];
+  const remaining = [];
+  for (let i = 0; i < list.length; i++) {
+    if (i !== rootIdx) remaining.push(list[i]);
+  }
+
+  while (remaining.length > 0) {
+    let bestIdx = 0;
+    let bestEdge = Infinity;
+    let bestCenter = Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      let minEdge = Infinity;
+      let minCenter = Infinity;
+      for (const p of placed) {
+        const e = rectEdgeDistSq(remaining[i], p);
+        const c = rectCenterDistSq(remaining[i], p);
+        if (e < minEdge || (e === minEdge && c < minCenter)) {
+          minEdge = e;
+          minCenter = c;
+        }
+      }
+      if (minEdge < bestEdge || (minEdge === bestEdge && minCenter < bestCenter)) {
+        bestEdge = minEdge;
+        bestCenter = minCenter;
+        bestIdx = i;
+      }
+    }
+    const cand = remaining.splice(bestIdx, 1)[0];
+    const snapped = snapRectToOthers(cand, placed);
+    cand.x = snapped.x;
+    cand.y = snapped.y;
+    placed.push(cand);
+  }
+
+  const ox = list[mainIdx].x;
+  const oy = list[mainIdx].y;
+  for (const d of list) {
+    d.x = (d.x - ox) === 0 ? 0 : (d.x - ox);
+    d.y = (d.y - oy) === 0 ? 0 : (d.y - oy);
+  }
+  return list;
+}
+
+function quickPlaceDisplay(displays, targetKey, dir) {
+  const normBase = normalizeLayout(displays, null);
+  if (!normBase || normBase.length < 2) return normBase;
+  const target = normBase.find((d) => d.key === targetKey);
+  const others = normBase.filter((d) => d.key !== targetKey);
+  if (!target || !others.length) return normBase;
+
+  const minX = Math.min(...others.map((o) => o.x));
+  const minY = Math.min(...others.map((o) => o.y));
+  const maxX = Math.max(...others.map((o) => o.x + o.w));
+  const maxY = Math.max(...others.map((o) => o.y + o.h));
+  const midX = minX + halfDiv2((maxX - minX) - target.w);
+  const midY = minY + halfDiv2((maxY - minY) - target.h);
+
+  const raw = { x: target.x, y: target.y, w: target.w, h: target.h };
+  if (dir === 'left')   { raw.x = minX - target.w; raw.y = midY; }
+  if (dir === 'right')  { raw.x = maxX;            raw.y = midY; }
+  if (dir === 'top')    { raw.x = midX;            raw.y = minY - target.h; }
+  if (dir === 'bottom') { raw.x = midX;            raw.y = maxY; }
+
+  const snapped = snapRectToOthers(raw, others);
+  target.x = snapped.x;
+  target.y = snapped.y;
+  const anchor = others.find((o) => o.main) || others[0];
+  return normalizeLayout(normBase, anchor.key);
+}
+
+if (typeof window !== 'undefined') {
+  window.__afarArrangeGeom = {
+    SNAP_ALIGN,
+    MIN_OVERLAP,
+    MAX_DISPLAYS,
+    halfUp,
+    halfDiv2,
+    rectsOverlap,
+    snapRectToOthers,
+    normalizeLayout,
+    quickPlaceDisplay,
+  };
+}
+
+// =========================================================================
+// 2. 双语、IPC 桥接与状态管理
+// =========================================================================
+const sysLang = (typeof navigator !== 'undefined')
+  ? ((navigator.languages && navigator.languages[0]) || navigator.language || 'en')
+  : 'en';
+let curZh = /^zh\b/i.test(sysLang);
+const T = (zh, en) => (curZh ? zh : en);
+
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+
+const STATE = {
+  loaded: false,
+  comboKey: '',
+  displayMode: 'unavailable',
+  sourceKey: '',
+  canExtend: false,
+  canMirror: false,
+  layoutLocked: false,
+  choosingSource: false,
+  sources: [],
+  canUndo: false,
+  displays: [],
+  selectedKey: '',
+  scale: 0.12,
+  offX: 0,
+  offY: 0,
+};
+
+function syncDocLang() {
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = curZh ? 'zh-CN' : 'en';
+  document.title = T('屏幕排列', 'Display Arrangement');
+}
+
+function sendMsg(payload) {
+  try {
+    window.webkit.messageHandlers.afarArrange.postMessage(JSON.stringify(payload));
+    return true;
+  } catch (_) { return false; }
+}
+
+let toastTimer = null;
+function showToast(text) {
+  if (typeof document === 'undefined' || !text) return;
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), 2200);
+}
+
+function trError(code) {
+  if (!code) return '';
+  if (code === 'layout_busy') return T('正在调整显示，请稍候重试', 'Display is busy — please try again');
+  if (code === 'layout_single') return T('当前仅有 1 台显示器在线', 'Only 1 display is online');
+  if (code === 'layout_failed') return T('应用布局失败，请重试', 'Failed to apply layout');
+  return String(code);
+}
+
+function isPhysical(d) {
+  return d.role === 'physical' || d.role === 'builtin';
+}
+
+let modeWait = null;
+function requestDisplayMode(target, pickedKey) {
+  if (modeWait !== null || !(target === 'mirror' ? STATE.canMirror : STATE.canExtend)) return;
+  const sources = STATE.sources;
+  const selected = sources.find((d) => d.key === (pickedKey || STATE.selectedKey));
+  const current = sources.find((d) => d.key === STATE.sourceKey);
+  const roots = sources.filter((d) => !d.mirror_of_key);
+  const source = selected || current || sources.find((d) => d.main) || (roots.length === 1 && roots[0]);
+  if (target === 'mirror' && !source) {
+    STATE.choosingSource = true;
+    render();
+    document.getElementById('source-picker').focus();
+    return;
+  }
+  STATE.choosingSource = false;
+  const cmd = { cmd: 'display_mode', target, combo_key: STATE.comboKey };
+  if (source) cmd.source_key = source.key;
+  if (sendMsg(cmd)) {
+    // A dropped bridge message must not leave the window disabled forever.
+    modeWait = setTimeout(() => {
+      modeWait = null;
+      sendMsg({ cmd: 'ready' });
+      render();
+      showToast(T('未收到显示状态，请重试', 'No display update received. Please retry.'));
+    }, 5000);
+  } else {
+    showToast(T('无法连接显示服务', 'Display service unavailable'));
+  }
+  render();
+}
+
+function roleIconSvg(role) {
+  if (role === 'ipad') {
+    return '<svg width="17" height="13" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1" y="1" width="16" height="12" rx="2.2"/><circle cx="15" cy="7" r=".8" fill="currentColor" stroke="none"/></svg>';
+  }
+  if (role === 'builtin') {
+    return '<svg width="19" height="13" viewBox="0 0 20 14" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="1.5" width="14" height="9.5" rx="1.4"/><path d="M1 12.5h18" stroke-linecap="round"/></svg>';
+  }
+  return '<svg width="19" height="14" viewBox="0 0 20 15" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1.5" y="1" width="17" height="10.5" rx="1.6"/><path d="M7 14h6M10 11.5V14" stroke-linecap="round"/></svg>';
+}
+
+function ensureSelectedValid() {
+  if (!STATE.displays.length) {
+    STATE.selectedKey = '';
+    return;
+  }
+  if (!STATE.displays.some((d) => d.key === STATE.selectedKey)) {
+    const ipad = STATE.displays.find((d) => d.role === 'ipad');
+    STATE.selectedKey = (ipad || STATE.displays[0]).key;
+  }
+}
+
+function computeTransform(stageW, stageH, list) {
+  if (!list.length) return;
+  const minX = Math.min(...list.map((d) => d.x));
+  const minY = Math.min(...list.map((d) => d.y));
+  const maxX = Math.max(...list.map((d) => d.x + d.w));
+  const maxY = Math.max(...list.map((d) => d.y + d.h));
+  const spanW = Math.max(maxX - minX, 1600);
+  const spanH = Math.max(maxY - minY, 1000);
+  const padX = 44;
+  const padY = 40;
+  const sx = (stageW - padX * 2) / (spanW + 860);
+  const sy = (stageH - padY * 2) / (spanH + 660);
+  STATE.scale = Math.max(0.05, Math.min(0.145, sx, sy));
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  STATE.offX = stageW / 2 - cx * STATE.scale;
+  STATE.offY = stageH / 2 - cy * STATE.scale;
+}
+
+function commitApply(nextList, toastText) {
+  if (!nextList || nextList.length < 2) return;
+  STATE.displays = nextList;
+  render();
+  const mainD = nextList.find((d) => d.main) || nextList[0];
+  sendMsg({
+    cmd: 'apply',
+    main_key: mainD.key,
+    items: nextList.map((d) => ({ key: d.key, x: d.x, y: d.y, main: Boolean(d.main) })),
+  });
+  if (toastText) showToast(toastText);
+}
+
+function commitSetMain(targetKey, toastText) {
+  const cur = STATE.displays.find((d) => d.key === targetKey);
+  if (!cur || cur.main) return;
+  STATE.selectedKey = targetKey;
+  const next = normalizeLayout(
+    STATE.displays.map((d) => Object.assign({}, d, { main: d.key === targetKey })),
+    targetKey
+  );
+  if (next) STATE.displays = next;
+  render();
+  sendMsg({ cmd: 'set_main', key: targetKey });
+  if (toastText) showToast(toastText);
+}
+
+// =========================================================================
+// 3. 视图渲染与拖拽交互
+// =========================================================================
+function modeButton(mode, label, allowed) {
+  const pressed = STATE.displayMode === mode;
+  return `<button data-mode="${mode}" aria-pressed="${pressed}" ${allowed && modeWait === null ? '' : 'disabled'}>${label}</button>`;
+}
+
+function sourcePicker() {
+  if (!STATE.choosingSource) return '';
+  const options = STATE.sources.filter((d) => !d.mirror_of_key).map((d) =>
+    `<option value="${esc(d.key)}">${esc(d.name)}</option>`).join('');
+  return `<div class="source-picker">
+    <label for="source-picker">${T('复制哪块屏幕？', 'Which display should iPad mirror?')}</label>
+    <select id="source-picker"><option value="">${T('选择来源', 'Choose source')}</option>${options}</select>
+    <button data-act="cancel-source" class="btn-ghost">${T('取消', 'Cancel')}</button></div>`;
+}
+
+function render() {
+  if (typeof document === 'undefined') return;
+  syncDocLang();
+  ensureSelectedValid();
+
+  const root = document.getElementById('root');
+  if (!root) return;
+
+  const list = STATE.displays;
+  const isSingle = STATE.loaded && list.length < 2;
+  const sel = list.find((d) => d.key === STATE.selectedKey) || list[0] || null;
+
+  const hdHtml = `
+    <div class="win-hd">
+      <div>
+        <h2>${T('屏幕排列与主显示器', 'Display Arrangement & Main Display')}</h2>
+        <p>${T('拖动屏幕调整位置，点击或拖动顶部黑色菜单栏条切换主显示器。', 'Drag displays to arrange. Drag the black menu bar to change the main display.')}</p>
+      </div>
+      <div class="hd-right">
+        <div class="display-mode" role="group" aria-label="${T('显示模式', 'Display mode')}">
+          ${modeButton('extend', T('扩展', 'Extend'), STATE.canExtend)}
+          ${modeButton('mirror', T('复制', 'Mirror'), STATE.canMirror)}
+        </div>
+      </div>
+    </div>`;
+
+  let stageHtml = '';
+  if (!STATE.loaded) {
+    stageHtml = `
+      <div class="arr-stage empty-mode">
+        <div class="arr-empty">
+          <div class="ico">${roleIconSvg('physical')}</div>
+          <b>${T('正在读取显示器布局…', 'Loading Display Layout…')}</b>
+          <p>${T('稍候即显示当前在线显示器。', 'Online displays will appear here shortly.')}</p>
+        </div>
+      </div>`;
+  } else if (isSingle) {
+    stageHtml = `
+      <div class="arr-stage empty-mode">
+        <div class="arr-empty">
+          <div class="ico">${roleIconSvg(list[0] ? list[0].role : 'physical')}</div>
+           <b>${list.length ? T('当前仅有 1 台显示器在线', 'Only 1 Display Online') : T('当前没有显示器在线', 'No Displays Online')}</b>
+          <p>${T('接入 Mac 实体显示器并连接 iPad 后，即可在此指定主屏与拖动调整相对位置。', 'Connect a physical display and your iPad to set the main display and arrange positions.')}</p>
+        </div>
+      </div>`;
+  } else {
+    stageHtml = `
+      <div class="arr-stage" data-stage ${modeWait !== null ? 'inert' : ''}>
+        <div class="arr-guide-v" data-gv></div>
+        <div class="arr-guide-h" data-gh></div>
+        <div class="mb-ghost" data-mbghost>${T('主屏菜单栏', 'Main Menu Bar')}</div>
+        <div class="arr-hud-tip" ${STATE.layoutLocked ? 'hidden' : ''}>${T('拖动屏幕磁吸贴边 · 拖动顶部黑色条可换主屏', 'Drag to snap · Drag black bar to switch main')}</div>
+      </div>`;
+  }
+
+  const controlsHtml = (STATE.loaded && !isSingle && !STATE.layoutLocked && sel) ? `
+    <div class="arr-controls" ${modeWait !== null ? 'inert' : ''}>
+      <div class="arr-sel-info">
+        <b title="${esc(sel.name)}">${esc(sel.name)}</b>
+        ${sel.main
+          ? `<span class="pill-m">${T('当前主屏', 'Main')}</span>`
+          : `<span class="pill-s">${T('副屏', 'Secondary')}</span>`}
+      </div>
+      <div class="arr-acts">
+        <button class="${sel.main ? 'btn-ghost' : 'btn-ink'}" data-act="set-main" ${sel.main ? 'disabled' : ''}>
+          ${sel.main ? T('已为主显示器', 'Main Display') : T('设为主显示器', 'Set as Main')}
+        </button>
+        <div class="dir-grp" title="${T('快捷贴边位置', 'Quick snap edge')}">
+          <button data-dir="left">${T('← 左', '← L')}</button>
+          <button data-dir="right">${T('右 →', 'R →')}</button>
+          <button data-dir="top">${T('↑ 上', '↑ T')}</button>
+          <button data-dir="bottom">${T('↓ 下', '↓ B')}</button>
+        </div>
+      </div>
+    </div>` : '';
+
+  const footHtml = `
+    <div class="arr-foot">
+      <div class="arr-foot-note"><i></i><span>${T('已自动记住当前屏幕组合布局 · 重连或虚屏重建后自动恢复', 'Remembered automatically per display combo · Restored on reconnect')}</span></div>
+       <button class="btn-ghost" data-act="undo" ${STATE.canUndo && !STATE.layoutLocked ? '' : 'hidden disabled'} ${modeWait !== null ? 'disabled' : ''}>${T('撤销上次改动', 'Undo Last Change')}</button>
+    </div>`;
+
+  root.innerHTML = hdHtml + sourcePicker() + stageHtml + controlsHtml + footHtml;
+
+  const q = (s) => root.querySelector(s);
+  root.querySelectorAll('[data-mode]').forEach((btn) => {
+    btn.onclick = () => requestDisplayMode(btn.dataset.mode);
+  });
+  const picker = q('#source-picker');
+  if (picker) {
+    picker.onchange = () => { if (picker.value) requestDisplayMode('mirror', picker.value); };
+    q('[data-act="cancel-source"]').onclick = () => {
+      STATE.choosingSource = false;
+      render();
+      q('[data-mode="mirror"]').focus();
+    };
+  }
+  const setMainBtn = q('[data-act="set-main"]');
+  if (setMainBtn && sel) {
+    setMainBtn.onclick = () => {
+      commitSetMain(sel.key, T(`已将「${sel.name}」设为主显示器`, `Set "${sel.name}" as Main Display`));
+    };
+  }
+  root.querySelectorAll('[data-dir]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!sel) return;
+      const dir = btn.dataset.dir;
+      const next = quickPlaceDisplay(STATE.displays, sel.key, dir);
+      const dirNameZh = { left: '左侧', right: '右侧', top: '上方', bottom: '下方' }[dir];
+      const dirNameEn = { left: 'left', right: 'right', top: 'top', bottom: 'bottom' }[dir];
+      commitApply(next, T(`已将「${sel.name}」吸附到${dirNameZh}`, `Snapped "${sel.name}" to ${dirNameEn}`));
+    };
+  });
+  const undoBtn = q('[data-act="undo"]');
+  if (undoBtn) {
+    undoBtn.onclick = () => {
+      if (!STATE.canUndo) return;
+      sendMsg({ cmd: 'undo' });
+      showToast(T('正在撤销上次布局改动…', 'Undoing last layout change…'));
+    };
+  }
+
+  const stage = q('[data-stage]');
+  if (!stage || !STATE.loaded || isSingle) return;
+  if (STATE.layoutLocked) {
+    renderDisplayGroups(stage, list);
+  } else {
+    renderTiles(stage, list);
+  }
+}
+
+function renderDisplayGroups(stage, list) {
+  const groups = new Map();
+  const byKey = new Map(list.map((d) => [d.key, d]));
+  for (const d of list) {
+    let root = d;
+    // Older snapshots may identify the iPad pair solely by the read-back source.
+    if (d.role === 'ipad' && !d.mirrorOf && STATE.displayMode === 'mirror') {
+      root = byKey.get(STATE.sourceKey) || d;
+    }
+    const seen = new Set();
+    while (byKey.has(root.mirrorOf) && !seen.has(root.key)) {
+      seen.add(root.key);
+      root = byKey.get(root.mirrorOf);
+    }
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(d);
+  }
+  const grid = document.createElement('div');
+  grid.className = 'mirror-groups';
+  for (const [root, members] of groups) {
+    const shared = members.length > 1;
+    const main = members.some((d) => d.main);
+    const title = members.map((d) => d.name).join(' / ');
+    const selected = members.some((d) => d.key === STATE.selectedKey);
+    const tile = document.createElement('button');
+    tile.className = 'disp-tile' + (selected ? ' sel' : '');
+    tile.dataset.dispKey = root.key;
+    tile.setAttribute('aria-pressed', String(selected));
+    tile.title = title;
+    const badge = shared ? T(`${members.length} 屏同步`, `${members.length} Mirrored`)
+                         : (main ? T('主屏', 'Main') : T('副屏', 'Sub'));
+    tile.innerHTML = `
+      <span class="disp-menubar ${main ? 'is-main' : 'is-sub'}">
+        <span class="mb-dots"><i></i><i></i><i></i></span><span class="mb-badge">${badge}</span>
+      </span>
+      <span class="disp-body"><span class="disp-name">${esc(title)}</span>
+        <span class="disp-meta">${shared ? T('共享同一画面 · 不可独立排布', 'Shared output · Cannot arrange') : `${root.w}×${root.h}`}</span>
+      </span>`;
+    tile.onclick = () => {
+      STATE.selectedKey = root.key;
+      STATE.choosingSource = false;
+      render();
+    };
+    grid.appendChild(tile);
+  }
+  stage.appendChild(grid);
+}
+
+function renderTiles(stage, list) {
+  const sw = stage.clientWidth || 496;
+  const sh = stage.clientHeight || 240;
+  computeTransform(sw, sh, list);
+
+  for (const d of list) {
+    const tile = document.createElement('div');
+    tile.className = 'disp-tile' + (d.key === STATE.selectedKey ? ' sel' : '');
+    tile.dataset.dispKey = d.key;
+    const px = STATE.offX + d.x * STATE.scale;
+    const py = STATE.offY + d.y * STATE.scale;
+    const pw = Math.max(88, d.w * STATE.scale);
+    const ph = Math.max(64, d.h * STATE.scale);
+    tile.classList.toggle('compact', ph < 76);
+    tile.style.left = px.toFixed(1) + 'px';
+    tile.style.top = py.toFixed(1) + 'px';
+    tile.style.width = pw.toFixed(1) + 'px';
+    tile.style.height = ph.toFixed(1) + 'px';
+
+    const mbHtml = d.main
+      ? `<div class="disp-menubar is-main" data-mbdrag="${esc(d.key)}" title="${T('拖到另一块屏幕可切换主显示器', 'Drag to another display to change main')}">
+           <span class="mb-dots"><i></i><i></i><i></i></span>
+           <span class="mb-badge">${T('主屏', 'Main')}</span>
+         </div>`
+      : `<div class="disp-menubar is-sub"><span>${T('副屏', 'Sub')}</span><span></span></div>`;
+
+    tile.innerHTML = `
+      ${mbHtml}
+      <div class="disp-body">
+        <span class="disp-ico">${roleIconSvg(d.role)}</span>
+        <div class="disp-name">${esc(d.name)}</div>
+        <div class="disp-meta">${d.w}×${d.h}</div>
+        <div class="disp-coord">(${d.x}, ${d.y})</div>
+      </div>`;
+
+    bindTileEvents(stage, tile, d);
+    stage.appendChild(tile);
+  }
+}
+
+function bindTileEvents(stage, tile, disp) {
+  const mb = tile.querySelector('[data-mbdrag]');
+  if (mb) {
+    mb.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      startMenubarDrag(stage, disp, ev);
+    });
+  }
+  tile.addEventListener('pointerdown', (ev) => {
+    if (ev.target.closest('[data-mbdrag]')) return;
+    ev.preventDefault();
+    if (STATE.selectedKey !== disp.key) {
+      STATE.selectedKey = disp.key;
+      stage.querySelectorAll('.disp-tile').forEach((el) => {
+        el.classList.toggle('sel', el.dataset.dispKey === disp.key);
+      });
+    }
+    startTileDrag(stage, tile, disp, ev);
+  });
+}
+
+function startMenubarDrag(stage, disp, startEv) {
+  const ghost = stage.querySelector('[data-mbghost]');
+  const stageRect = stage.getBoundingClientRect();
+  let targetKey = disp.key;
+
+  const placeGhost = (ev) => {
+    ghost.style.left = (ev.clientX - stageRect.left - 44).toFixed(1) + 'px';
+    ghost.style.top = (ev.clientY - stageRect.top - 9).toFixed(1) + 'px';
+    ghost.style.display = 'flex';
+  };
+  placeGhost(startEv);
+
+  const onMove = (ev) => {
+    placeGhost(ev);
+    targetKey = disp.key;
+    stage.querySelectorAll('.disp-tile').forEach((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+      el.classList.toggle('drop-main-target', hit && el.dataset.dispKey !== disp.key);
+      if (hit) targetKey = el.dataset.dispKey;
+    });
+  };
+
+  const onUp = () => {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    if (!stage.isConnected) return;
+    ghost.style.display = 'none';
+    stage.querySelectorAll('.disp-tile').forEach((el) => el.classList.remove('drop-main-target'));
+    if (targetKey && targetKey !== disp.key) {
+      const targetObj = STATE.displays.find((d) => d.key === targetKey);
+      const name = targetObj ? targetObj.name : targetKey;
+      commitSetMain(targetKey, T(`已将「${name}」设为主显示器`, `Set "${name}" as Main Display`));
+    } else {
+      render();
+    }
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+}
+
+function startTileDrag(stage, tile, disp, startEv) {
+  const others = STATE.displays.filter((d) => d.key !== disp.key);
+  const gv = stage.querySelector('[data-gv]');
+  const gh = stage.querySelector('[data-gh]');
+  const coordEl = tile.querySelector('.disp-coord');
+
+  const startClientX = startEv.clientX;
+  const startClientY = startEv.clientY;
+  const origX = disp.x;
+  const origY = disp.y;
+  let moved = false;
+  let snappedPos = { x: origX, y: origY, guideX: null, guideY: null };
+
+  tile.classList.add('dragging');
+
+  const onMove = (ev) => {
+    const dxPx = ev.clientX - startClientX;
+    const dyPx = ev.clientY - startClientY;
+    if (!moved && Math.hypot(dxPx, dyPx) < 4) return;
+    moved = true;
+
+    const rawX = origX + dxPx / STATE.scale;
+    const rawY = origY + dyPx / STATE.scale;
+    snappedPos = snapRectToOthers({ x: rawX, y: rawY, w: disp.w, h: disp.h }, others);
+
+    tile.style.left = (STATE.offX + snappedPos.x * STATE.scale).toFixed(1) + 'px';
+    tile.style.top = (STATE.offY + snappedPos.y * STATE.scale).toFixed(1) + 'px';
+    if (coordEl) coordEl.textContent = `(${snappedPos.x}, ${snappedPos.y})`;
+
+    if (snappedPos.guideX !== null) {
+      gv.style.left = (STATE.offX + snappedPos.guideX * STATE.scale).toFixed(1) + 'px';
+      gv.style.display = 'block';
+    } else {
+      gv.style.display = 'none';
+    }
+    if (snappedPos.guideY !== null) {
+      gh.style.top = (STATE.offY + snappedPos.guideY * STATE.scale).toFixed(1) + 'px';
+      gh.style.display = 'block';
+    } else {
+      gh.style.display = 'none';
+    }
+  };
+
+  const onUp = () => {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    if (!stage.isConnected) return;
+    tile.classList.remove('dragging');
+    gv.style.display = 'none';
+    gh.style.display = 'none';
+
+    if (!moved) {
+      render();
+      return;
+    }
+    const draft = STATE.displays.map((d) => (
+      d.key === disp.key ? Object.assign({}, d, { x: snappedPos.x, y: snappedPos.y }) : Object.assign({}, d)
+    ));
+    const anchor = others.find((o) => o.main) || others[0];
+    const norm = normalizeLayout(draft, anchor ? anchor.key : null);
+    if (norm) {
+      commitApply(norm, T(`已更新「${disp.name}」位置并自动记住`, `Updated "${disp.name}" position`));
+    } else {
+      render();
+    }
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+}
+
+// =========================================================================
+// 4. 原生宿主回调入口（window.__afarOnLayout / window.__afarSetLang）
+// =========================================================================
+function readDisplayMode(snap) {
+  const displays = Array.isArray(snap.displays) ? snap.displays : [];
+  const stableKeys = displays.every((d) => typeof d.key === 'string' && d.key.length > 0)
+    && new Set(displays.map((d) => d.key)).size === displays.length;
+  STATE.sources = displays.filter(isPhysical);
+  const hasPair = stableKeys && STATE.sources.length > 0 && displays.some((d) => d.role === 'ipad');
+  const known = snap.display_mode === 'extend' || snap.display_mode === 'mirror';
+  STATE.displayMode = hasPair && known ? snap.display_mode : 'unavailable';
+  STATE.sourceKey = STATE.displayMode === 'mirror' ? snap.source_key : '';
+  const comboKey = typeof snap.combo_key === 'string' ? snap.combo_key : '';
+  const available = STATE.displayMode !== 'unavailable' && comboKey !== '';
+  STATE.canExtend = available && snap.can_extend !== false;
+  STATE.canMirror = available && snap.can_mirror !== false;
+  if (comboKey !== STATE.comboKey || !STATE.canMirror || STATE.displayMode !== 'extend') {
+    STATE.choosingSource = false;
+  }
+  STATE.comboKey = comboKey;
+  // Existing layout commands operate on the whole list and cannot arrange a mirror set.
+  STATE.layoutLocked = Boolean(snap.mirrored) || STATE.displayMode === 'mirror' || displays.some((d) => d.mirror_of_key);
+  clearTimeout(modeWait);
+  modeWait = null;
+}
+
+if (typeof window !== 'undefined') {
+  window.__afarOnLayout = function (snap) {
+    if (!snap || typeof snap !== 'object') return;
+    if (snap.lang === 'zh' || snap.lang === 'en') {
+      curZh = (snap.lang === 'zh');
+    }
+    STATE.loaded = true;
+    readDisplayMode(snap);
+    STATE.canUndo = Boolean(snap.can_undo);
+    if (Array.isArray(snap.displays)) {
+      STATE.displays = snap.displays.map((d) => ({
+        key: itemKey(d),
+        name: d.name != null ? String(d.name) : itemKey(d),
+        role: d.role || 'physical',
+        mirrorOf: d.mirror_of_key || '',
+        x: halfUp(Number(d.x) || 0),
+        y: halfUp(Number(d.y) || 0),
+        w: Math.max(1, halfUp(Number(d.w) || 1)),
+        h: Math.max(1, halfUp(Number(d.h) || 1)),
+        main: Boolean(d.main),
+      }));
+    }
+    render();
+    if (snap.mode_error && snap.mode_error !== '0') {
+      showToast(T(`切换显示模式失败（${snap.mode_error}）`, `Display mode change failed (${snap.mode_error})`));
+    } else if (snap.error) {
+      showToast(trError(snap.error));
+    }
+  };
+
+  window.__afarSetLang = function (lang) {
+    if (lang === 'zh' || lang === 'en') {
+      curZh = (lang === 'zh');
+      render();
+    }
+  };
+
+  window.addEventListener('resize', () => render());
+  render();
+  sendMsg({ cmd: 'ready' });
+}
+</script>
+</body>
+</html>

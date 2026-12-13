@@ -24,26 +24,15 @@ static const char *af__https_status_reason(dm_in uint uiStatus)
 {
   static const uint auCodes[] = {200u, 400u, 401u, 403u, 404u, 405u,
                                  409u, 412u, 413u, 426u, 429u, 503u};
-  static const char *const apcStr[] = {"OK",
-                                       "Bad Request",
-                                       "Unauthorized",
-                                       "Forbidden",
-                                       "Not Found",
-                                       "Method Not Allowed",
-                                       "Conflict",
-                                       "Precondition Failed",
-                                       "Payload Too Large",
-                                       "Upgrade Required",
-                                       "Too Many Requests",
-                                       "Service Unavailable"};
+  static const char *const apcStr[] = {
+      "OK", "Bad Request", "Unauthorized", "Forbidden",
+      "Not Found", "Method Not Allowed", "Conflict", "Precondition Failed",
+      "Payload Too Large", "Upgrade Required", "Too Many Requests", "Service Unavailable"};
   uint i = 0u;
 
   for (i = 0u; i < ARRAY_SIZE(auCodes); i++)
   {
-    if (auCodes[i] == uiStatus)
-    {
-      return apcStr[i];
-    }
+    if (auCodes[i] == uiStatus) { return apcStr[i]; }
   }
   return "Internal Server Error";
 }
@@ -103,24 +92,27 @@ static int af__https_secure_grow(dm_io void **ppvPtr, dm_in uint32 u32OldCap,
   return DM_SUCCESS;
 }
 
-static uint32 af__https_grow_cap(dm_in uint32 u32Old, dm_in uint32 u32Need, dm_in uint32 u32Init)
+static uint32 af__https_grow_cap(dm_in uint32 u32Old, dm_in uint32 u32Need, dm_in uint32 u32Init,
+                                 dm_in uint32 u32MaxCap)
 {
   uint32 u32Cap = (0u == u32Old) ? u32Init : u32Old;
 
   while (u32Cap < u32Need)
   {
-    if (u32Cap > (0xffffffffu / 2u))
-    {
-      return u32Need;
-    }
+    if (u32Cap > (0xffffffffu / 2u)) { u32Cap = u32Need; break; }
     u32Cap *= 2u;
+  }
+  if ((0u != u32MaxCap) && (u32Cap > u32MaxCap))
+  {
+    u32Cap = (u32Need > u32MaxCap) ? u32Need : u32MaxCap;
   }
   return u32Cap;
 }
 
 static int af__https_append_nul_buf(dm_io void **ppvBuf, dm_io uint32 *pu32Len,
                                     dm_io uint32 *pu32Cap, dm_in const char *pcAt,
-                                    dm_in size_t uLen, dm_in uint32 u32InitCap)
+                                    dm_in size_t uLen, dm_in uint32 u32InitCap,
+                                    dm_in uint32 u32MaxCap)
 {
   uint32 u32Need = 0u;
   uint8 *pu8Dst = NULL;
@@ -132,11 +124,8 @@ static int af__https_append_nul_buf(dm_io void **ppvBuf, dm_io uint32 *pu32Len,
   u32Need = *pu32Len + (uint32)uLen + 1u;
   if (u32Need > *pu32Cap)
   {
-    uint32 u32Cap = af__https_grow_cap(*pu32Cap, u32Need, u32InitCap);
-    if (DM_SUCCESS != af__https_secure_grow(ppvBuf, *pu32Cap, u32Cap))
-    {
-      return DM_ALLOC;
-    }
+    uint32 u32Cap = af__https_grow_cap(*pu32Cap, u32Need, u32InitCap, u32MaxCap);
+    if (DM_SUCCESS != af__https_secure_grow(ppvBuf, *pu32Cap, u32Cap)) { return DM_ALLOC; }
     *pu32Cap = u32Cap;
   }
   pu8Dst = (uint8 *)(*ppvBuf);
@@ -152,14 +141,8 @@ static int af__https_buf_append(dm_io af__https_buf_st *pstB, dm_in const uint8 
   uint32 u32Avail = pstB->u32Len - pstB->u32Off;
   uint32 u32Need = 0u;
 
-  if (0u == u32Len)
-  {
-    return DM_SUCCESS;
-  }
-  if (u32Len > (0xffffffffu - u32Avail))
-  {
-    return DM_OVERFLOW;
-  }
+  if (0u == u32Len) { return DM_SUCCESS; }
+  if (u32Len > (0xffffffffu - u32Avail)) { return DM_OVERFLOW; }
   if ((0u != u32Limit) && ((u32Avail > u32Limit) || (u32Len > (u32Limit - u32Avail))))
   {
     return DM_TOO_BIG;
@@ -177,7 +160,7 @@ static int af__https_buf_append(dm_io af__https_buf_st *pstB, dm_in const uint8 
   u32Need = pstB->u32Len + u32Len;
   if (u32Need > pstB->u32Cap)
   {
-    uint32 u32NewCap = af__https_grow_cap(pstB->u32Cap, u32Need, 4096u);
+    uint32 u32NewCap = af__https_grow_cap(pstB->u32Cap, u32Need, 4096u, u32Limit);
     if (DM_SUCCESS != af__https_secure_grow((void **)&pstB->pu8Data, pstB->u32Cap, u32NewCap))
     {
       return DM_ALLOC;
@@ -401,16 +384,11 @@ static int af__http_on_hdr_value(dm_io llhttp_t *pstP, dm_in const char *pcAt, d
   af__https_conn_st *pstC = (af__https_conn_st *)pstP->data;
   af__https_req_st *pstReq = &g_stAfHttpsSrv.astSlots[pstC->u32Slot].stReq;
 
-  if (!pstC->bCurHdrAuth)
-  {
-    return 0;
-  }
-  if ((pstReq->u32AuthLen + uLen) >= AF_HTTPS_AUTH_MAX)
-  {
-    return HPE_USER;
-  }
+  if (!pstC->bCurHdrAuth) { return 0; }
+  if ((pstReq->u32AuthLen + uLen) >= AF_HTTPS_AUTH_MAX) { return HPE_USER; }
   return (DM_SUCCESS == af__https_append_nul_buf((void **)&pstReq->pcAuthBuf, &pstReq->u32AuthLen,
-                                                 &pstReq->u32AuthCap, pcAt, uLen, 256u))
+                                                 &pstReq->u32AuthCap, pcAt, uLen, 256u,
+                                                 AF_HTTPS_AUTH_MAX))
              ? 0
              : HPE_USER;
 }
@@ -421,13 +399,26 @@ static int af__http_on_body(dm_io llhttp_t *pstP, dm_in const char *pcAt, dm_in 
   af__https_req_st *pstReq = &g_stAfHttpsSrv.astSlots[pstC->u32Slot].stReq;
   uint32 u32Max = g_stAfHttpsSrv.stCfg.u32BodyMax;
 
+  if ((HTTP_POST == (llhttp_method_t)pstP->method) &&
+      (0 == strcmp(pstReq->acPath, "/clipboard/image")) &&
+      pstC->bSeenAuth && (pstReq->u32AuthLen > 0u) && (u32Max < AF_HTTPS_CLIP_IMG_MAX))
+  {
+    if (!pstC->bClipAuthChecked)
+    {
+      af_https_auth_probe_fn pfProbe = atomic_load(&g_stAfHttpsSrv.pfLargeAuthProbe);
+      pstC->bClipAuthChecked = DM_TRUE;
+      pstC->bClipAuthOk = ((NULL != pfProbe) && pfProbe(pstReq->pcAuthBuf)) ? DM_TRUE : DM_FALSE;
+    }
+    if (pstC->bClipAuthOk) { u32Max = AF_HTTPS_CLIP_IMG_MAX; }
+  }
   if ((uLen > u32Max) || (pstReq->u32BodyLen > (u32Max - (uint32)uLen)))
   {
     pstC->bTooBig = DM_TRUE;
     return HPE_USER;
   }
   return (DM_SUCCESS == af__https_append_nul_buf((void **)&pstReq->pu8Body, &pstReq->u32BodyLen,
-                                                 &pstReq->u32BodyCap, pcAt, uLen, 1024u))
+                                                 &pstReq->u32BodyCap, pcAt, uLen, 1024u,
+                                                 u32Max + 1u))
              ? 0
              : HPE_USER;
 }

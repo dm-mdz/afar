@@ -7,7 +7,6 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "auth"
 
 #include "af_auth_internal.h"
@@ -297,6 +296,16 @@ int af_auth_bind_sidecar(dm_in const char *pcDevId, dm_in const char *pcSidecarN
     return AF_ERR_NOT_FOUND;
   }
   pstDev = &g_stAfAuth.astDevs[iIdx];
+  if ((NULL != pcSidecarName) && ('\0' != pcSidecarName[0]))
+  {
+    for (uint32 j = 0u; j < g_stAfAuth.u32DevCnt; j++)
+    {
+      if ((j != (uint32)iIdx) && (0 == strcmp(g_stAfAuth.astDevs[j].acSidecarName, pcSidecarName)))
+      {
+        g_stAfAuth.astDevs[j].acSidecarName[0] = '\0';
+      }
+    }
+  }
   snprintf(pstDev->acSidecarName, sizeof(pstDev->acSidecarName), "%s",
            (NULL != pcSidecarName) ? pcSidecarName : "");
   (void)af_auth_store_save_async(NULL, NULL);
@@ -662,6 +671,10 @@ static int af__auth_init(void)
   {
     (void)af_auth_store_load(g_stAfAuth.acDataDir);
   }
+  else
+  {
+    af_auth_store_sync_snap();
+  }
   if ((DM_SUCCESS != af_https_route_exact("GET", "/info", af__on_info)) ||
       (DM_SUCCESS != af_https_route_exact("POST", "/pair/start", af_auth_pair_on_start)) ||
       (DM_SUCCESS != af_https_route_exact("POST", "/pair/finish", af_auth_pair_on_finish)) ||
@@ -678,11 +691,13 @@ static int af__auth_init(void)
   {
     return DM_FAILD;
   }
+  af_https_set_large_auth_probe(af_auth_store_probe_bearer);
   return DM_SUCCESS;
 }
 
 static void af__auth_drain(dm_io dm_drain_st *pstDrain)
 {
+  af_https_set_large_auth_probe(NULL);
   g_stAfAuth.bDraining = DM_TRUE;
   if (g_stAfAuth.u32InFlight > 0u)
   {
@@ -692,10 +707,12 @@ static void af__auth_drain(dm_io dm_drain_st *pstDrain)
 
 static void af__auth_fini(void)
 {
+  af_https_set_large_auth_probe(NULL);
   af_auth_pair_close(DM_FALSE);
   af_auth_rng_fini();
   dm_secure_zero(g_stAfAuth.astDevs, sizeof(g_stAfAuth.astDevs));
   g_stAfAuth.u32DevCnt = 0u;
+  af_auth_store_sync_snap();
   g_stAfAuth.u32PwFails = 0u;
   g_stAfAuth.u64PwLockedUntilMs = 0u;
   g_stAfAuth.u32InFlight = 0u;

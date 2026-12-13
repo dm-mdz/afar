@@ -3,13 +3,11 @@
  * @file    af_display_vd.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   af_display 核心状态机：want_vd 4 态机、8s 实体屏保护/恢复、desk
- * 退让、切档回退与随航校准。
+ * @brief   af_display 核心状态机：want_vd 5 态机、desk 退让、切档回退与随航校准。
  ******************************************************************************
  */
 
 #include "af_display.h"
-#include "../af_store.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -46,24 +44,6 @@ af_vd_state_et af_vd_eval_state_ex(dm_in const af_vd_eval_in_st *pstIn, dm_out b
     *pbWantVd = bWant;
   }
   return eState;
-}
-
-af_vd_state_et af_vd_eval_state(dm_in uint32 u32PhysCount, dm_in bool_t bSidecarShowing,
-                                dm_in bool_t bSidecarStable2s, dm_in bool_t bAntiUnplug,
-                                dm_in bool_t bMirror, dm_in bool_t bHoldActive, dm_in bool_t bHasVd,
-                                dm_out bool_t *pbWantVd)
-{
-  af_vd_eval_in_st stIn;
-
-  stIn.u32PhysCount = u32PhysCount;
-  stIn.bSidecarShowing = bSidecarShowing;
-  stIn.bSidecarStable2s = bSidecarStable2s;
-  stIn.bAntiUnplug = bAntiUnplug;
-  stIn.bMirror = bMirror;
-  stIn.bHoldActive = bHoldActive;
-  stIn.bHasVd = bHasVd;
-  stIn.bDirectStreaming = DM_FALSE;
-  return af_vd_eval_state_ex(&stIn, pbWantVd);
 }
 
 af_vd_plan_act_et af_vd_plan_step(dm_io af_vd_plan_st *pstPlan, dm_in bool_t bWantVd,
@@ -108,226 +88,7 @@ af_vd_plan_act_et af_vd_plan_step(dm_io af_vd_plan_st *pstPlan, dm_in bool_t bWa
   return AF_VD_PLAN_KEEP;
 }
 
-/* ============================ 2. 8s 实体屏保护窗与分辨率恢复 ============================ */
-
-void af_phys_guard_init(dm_out af_phys_guard_st *pstG)
-{
-  if (NULL != pstG)
-  {
-    memset(pstG, 0, sizeof(*pstG));
-  }
-}
-
-bool_t af_phys_guard_is_active(dm_in const af_phys_guard_st *pstG, dm_in uint64 u64NowMs)
-{
-  if ((NULL == pstG) || (!pstG->bGuardActive))
-  {
-    return DM_FALSE;
-  }
-  return (u64NowMs < pstG->u64GuardUntilMs) ? DM_TRUE : DM_FALSE;
-}
-
-static void af__phys_make_key(dm_in const af_disp_info_st *pstInfo, dm_out char *pcBuf,
-                              dm_in size_t uCap)
-{
-  snprintf(pcBuf, uCap, "%u-%u-%u", pstInfo->u32Vendor, pstInfo->u32Model, pstInfo->u32Serial);
-}
-
-static af_phys_guard_item_st *af__phys_find_known(dm_io af_phys_guard_st *pstG,
-                                                  dm_in uint32 u32DispId)
-{
-  uint32 i = 0u;
-  for (i = 0u; i < pstG->u32KnownCnt; i++)
-  {
-    if (pstG->astKnown[i].u32DispId == u32DispId)
-    {
-      return &pstG->astKnown[i];
-    }
-  }
-  return NULL;
-}
-
-uint32 af_phys_guard_update(dm_io af_phys_guard_st *pstG, dm_in const af_disp_info_st *pastOnline,
-                            dm_in uint32 u32OnlineCnt, dm_in uint32 u32OurVdId,
-                            dm_in uint64 u64NowMs)
-{
-  af_phys_guard_item_st astNext[AF_DISP_MAX];
-  uint32 u32NextCnt = 0u;
-  bool_t bNewAppeared = DM_FALSE;
-  uint32 i = 0u;
-
-  if (NULL == pstG)
-  {
-    return 0u;
-  }
-  memset(astNext, 0, sizeof(astNext));
-  for (i = 0u; (NULL != pastOnline) && (i < u32OnlineCnt); i++)
-  {
-    bool_t bIsOurs = (0u != u32OurVdId) && (pastOnline[i].u32Id == u32OurVdId);
-    if (AF_DISP_PHYSICAL !=
-        af_disp_classify(bIsOurs, pastOnline[i].u32Vendor, pastOnline[i].u32Model))
-    {
-      continue;
-    }
-    if (u32NextCnt < AF_DISP_MAX)
-    {
-      af_phys_guard_item_st *pstOld = af__phys_find_known(pstG, pastOnline[i].u32Id);
-      if (NULL != pstOld)
-      {
-        astNext[u32NextCnt] = *pstOld;
-      }
-      else
-      {
-        astNext[u32NextCnt].u32DispId = pastOnline[i].u32Id;
-        af__phys_make_key(&pastOnline[i], astNext[u32NextCnt].acKey,
-                          sizeof(astNext[u32NextCnt].acKey));
-        bNewAppeared = DM_TRUE;
-      }
-      u32NextCnt++;
-    }
-  }
-  memcpy(pstG->astKnown, astNext, sizeof(astNext));
-  pstG->u32KnownCnt = u32NextCnt;
-
-  if (0u == u32NextCnt)
-  {
-    /* 拔空全部实体屏立即清零保护窗，确保无头虚拟屏即刻创建 */
-    pstG->bGuardActive = DM_FALSE;
-    pstG->u64GuardUntilMs = 0u;
-  }
-  else if (bNewAppeared)
-  {
-    pstG->bGuardActive = DM_TRUE;
-    pstG->u64GuardUntilMs = u64NowMs + AF_PHYS_GUARD_MS;
-  }
-  else if (pstG->bGuardActive && (u64NowMs >= pstG->u64GuardUntilMs))
-  {
-    pstG->bGuardActive = DM_FALSE;
-  }
-  return u32NextCnt;
-}
-
-static af_disp_mode_entry_st *af__store_find_disp_mode(dm_in const char *pcKey)
-{
-  af_state_st *pstS = af_store_state_mut();
-  uint32 i = 0u;
-
-  for (i = 0u; i < pstS->u32DispModeCnt; i++)
-  {
-    if (0 == strcmp(pstS->astDispModes[i].acKey, pcKey))
-    {
-      return &pstS->astDispModes[i];
-    }
-  }
-  return NULL;
-}
-
-static bool_t af__store_save_disp_mode(dm_in const char *pcKey,
-                                       dm_in const af_disp_mode_st *pstMode)
-{
-  af_state_st *pstS = af_store_state_mut();
-  af_disp_mode_entry_st *pstE = af__store_find_disp_mode(pcKey);
-
-  if ((NULL == pstE) && (pstS->u32DispModeCnt < AF_DISP_MODES_SAVE))
-  {
-    pstE = &pstS->astDispModes[pstS->u32DispModeCnt++];
-    snprintf(pstE->acKey, sizeof(pstE->acKey), "%s", pcKey);
-  }
-  if (NULL != pstE)
-  {
-    pstE->au32Mode[0] = pstMode->u32W;
-    pstE->au32Mode[1] = pstMode->u32H;
-    pstE->au32Mode[2] = pstMode->u32Pw;
-    pstE->au32Mode[3] = pstMode->u32Ph;
-    pstE->au32Mode[4] = pstMode->u32Hz100;
-    return DM_TRUE;
-  }
-  return DM_FALSE;
-}
-
-static bool_t af__phys_recover_one(dm_io af_phys_guard_item_st *pstItem,
-                                   dm_in const af_disp_info_st *pstD, dm_in uint64 u64NowMs,
-                                   dm_in const af_display_ops_st *pstOps)
-{
-  af_disp_mode_entry_st *pstSaved = af__store_find_disp_mode(pstItem->acKey);
-  af_disp_mode_st stWant;
-
-  if (!pstD->bHasCur || (0u == pstD->stCur.u32W) || (0u == pstD->stCur.u32H))
-  {
-    return DM_FALSE;
-  }
-  if (NULL == pstSaved)
-  {
-    return af__store_save_disp_mode(pstItem->acKey, &pstD->stCur);
-  }
-  if ((pstD->stCur.u32W == pstSaved->au32Mode[0]) && (pstD->stCur.u32H == pstSaved->au32Mode[1]) &&
-      (pstD->stCur.u32Pw == pstSaved->au32Mode[2]) && (pstD->stCur.u32Ph == pstSaved->au32Mode[3]))
-  {
-    pstItem->u32Retries = 0u;
-    pstItem->bHasRetry = DM_FALSE;
-    return DM_FALSE;
-  }
-  if (pstItem->u32Retries >= AF_PHYS_RETRY_MAX)
-  {
-    return DM_FALSE;
-  }
-  if (pstItem->bHasRetry && (u64NowMs >= pstItem->u64LastRetryMs) &&
-      ((u64NowMs - pstItem->u64LastRetryMs) < AF_PHYS_RETRY_MS))
-  {
-    return DM_FALSE;
-  }
-  memset(&stWant, 0, sizeof(stWant));
-  stWant.u32W = pstSaved->au32Mode[0];
-  stWant.u32H = pstSaved->au32Mode[1];
-  stWant.u32Pw = pstSaved->au32Mode[2];
-  stWant.u32Ph = pstSaved->au32Mode[3];
-  stWant.u32Hz100 = pstSaved->au32Mode[4];
-  stWant.bUsable = DM_TRUE;
-
-  pstItem->u32Retries++;
-  pstItem->bHasRetry = DM_TRUE;
-  pstItem->u64LastRetryMs = u64NowMs;
-  if (DM_SUCCESS != pstOps->pfDispSetMode(pstD->u32Id, &stWant, DM_FALSE))
-  {
-    (void)pstOps->pfDispSetMode(pstD->u32Id, &stWant, DM_TRUE);
-  }
-  return DM_FALSE;
-}
-
-bool_t af_phys_guard_recover(dm_io af_phys_guard_st *pstG, dm_in const af_disp_info_st *pastOnline,
-                             dm_in uint32 u32OnlineCnt, dm_in uint32 u32OurVdId,
-                             dm_in uint64 u64NowMs, dm_in const af_display_ops_st *pstOps)
-{
-  bool_t bDirty = DM_FALSE;
-  uint32 i = 0u;
-
-  if ((NULL == pstG) || (NULL == pastOnline) || (NULL == pstOps) || (NULL == pstOps->pfDispSetMode))
-  {
-    return DM_FALSE;
-  }
-  if (af_phys_guard_is_active(pstG, u64NowMs))
-  {
-    return DM_FALSE;
-  }
-  for (i = 0u; i < u32OnlineCnt; i++)
-  {
-    bool_t bIsOurs = (0u != u32OurVdId) && (pastOnline[i].u32Id == u32OurVdId);
-    af_phys_guard_item_st *pstItem = NULL;
-    if (AF_DISP_PHYSICAL !=
-        af_disp_classify(bIsOurs, pastOnline[i].u32Vendor, pastOnline[i].u32Model))
-    {
-      continue;
-    }
-    pstItem = af__phys_find_known(pstG, pastOnline[i].u32Id);
-    if ((NULL != pstItem) && af__phys_recover_one(pstItem, &pastOnline[i], u64NowMs, pstOps))
-    {
-      bDirty = DM_TRUE;
-    }
-  }
-  return bDirty;
-}
-
-/* ============================ 3. desk 远程桌面清晰度保护 ============================ */
+/* ============================ 2. desk 远程桌面清晰度保护 ============================ */
 
 void af_desk_init(dm_out af_desk_st *pstD)
 {
@@ -533,7 +294,7 @@ af_desk_act_et af_desk_step(dm_io af_desk_st *pstD, dm_in const af_disp_mode_st 
   return AF_DESK_REMEMBER;
 }
 
-/* ============================ 4. from_sidecar 校准与 follow ============================ */
+/* ============================ 3. from_sidecar 校准与 follow ============================ */
 
 static bool_t af__sc_mode_valid(dm_in const af_disp_mode_st *pstM, dm_in double dBaseRatio,
                                 dm_in uint32 u32DefW)
@@ -640,8 +401,10 @@ af_follow_res_et af_disp_follow_eval(dm_in const af_disp_mode_st *pstCur, dm_in 
   }
   u32W = astPresets[u32Want].u32W;
   u32H = astPresets[u32Want].u32H;
-  if (bHasCur && (NULL != pstCur) && (pstCur->u32W == u32W) && (pstCur->u32H == u32H) &&
-      (pstCur->u32Pw > pstCur->u32W))
+  if (bHasCur && (NULL != pstCur) &&
+      (((pstCur->u32W == u32W) && (pstCur->u32H == u32H) && (pstCur->u32Pw > pstCur->u32W)) ||
+       ((pstCur->u32Pw == pstCur->u32W) && (pstCur->u32W == (u32W * 2u)) &&
+        (pstCur->u32H == (u32H * 2u)))))
   {
     return AF_FOLLOW_OK;
   }
@@ -657,10 +420,22 @@ af_follow_res_et af_disp_follow_eval(dm_in const af_disp_mode_st *pstCur, dm_in 
       return AF_FOLLOW_SWITCH;
     }
   }
+  for (i = 0u; (NULL != pastModes) && (i < u32ModeCnt); i++)
+  {
+    if (pastModes[i].bUsable && (pastModes[i].u32Pw == pastModes[i].u32W) &&
+        (pastModes[i].u32W == (u32W * 2u)) && (pastModes[i].u32H == (u32H * 2u)))
+    {
+      if (NULL != pstTargetOut)
+      {
+        *pstTargetOut = pastModes[i];
+      }
+      return AF_FOLLOW_SWITCH;
+    }
+  }
   return AF_FOLLOW_MISSING;
 }
 
-/* ============================ 5. 切档 3 级回退链 ============================ */
+/* ============================ 4. 切档 3 级回退链 ============================ */
 
 static int af__scale_hot_rebuild(dm_in const af_display_ops_st *pstOps,
                                  dm_in const af_scale_preset_st astPresets[AF_SCALE_COUNT],

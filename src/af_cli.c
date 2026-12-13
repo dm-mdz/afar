@@ -7,7 +7,6 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "cli"
 
 #include "af_cli.h"
@@ -17,23 +16,14 @@
 #include "plat/af_plat.h"
 #include "power/af_power.h"
 
+#include <dm/fs.h>
 #include <dm/os.h>
 #include <dmc_client.h>
 
-#include <arpa/inet.h>
 #include <ctype.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <limits.h>
-#include <mach-o/dyld.h>
-#include <netinet/in.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #define AF_CLI_VERIFY_DEFAULT_MS 25000u
 #define AF_CLI_LEGACY_DAEMON     "/Library/LaunchDaemons/com.afar.restart.plist"
@@ -72,15 +62,16 @@ void af_cli_default_data_dir(dm_out char *pcBuf, dm_in size_t uCap)
     snprintf(pcBuf, uCap, "%s", g_stCliOps.pcDataDir);
     return;
   }
-  snprintf(pcBuf, uCap, "%s/Library/Application Support/Afar", af__home_dir());
+  if ((NULL != g_stCliOps.pcHomeDir) && ('\0' != g_stCliOps.pcHomeDir[0]))
+  {
+    snprintf(pcBuf, uCap, "%s/Library/Application Support/Afar", g_stCliOps.pcHomeDir);
+    return;
+  }
+  (void)af_plat_default_data_dir(pcBuf, uCap);
 }
 
 static void af__resolve_exe_path(dm_in const char *pcOverride, dm_out char *pcBuf, dm_in size_t uCap)
 {
-  char acRaw[PATH_MAX];
-  char acReal[PATH_MAX];
-  uint32 u32Sz = (uint32)sizeof(acRaw);
-
   if ((NULL != pcOverride) && ('\0' != pcOverride[0]))
   {
     snprintf(pcBuf, uCap, "%s", pcOverride);
@@ -91,35 +82,15 @@ static void af__resolve_exe_path(dm_in const char *pcOverride, dm_out char *pcBu
     snprintf(pcBuf, uCap, "%s", g_stCliOps.pcExePath);
     return;
   }
-  if (0 == _NSGetExecutablePath(acRaw, &u32Sz))
+  if (DM_SUCCESS != af_plat_exe_path(pcBuf, uCap))
   {
-    snprintf(pcBuf, uCap, "%s", (NULL != realpath(acRaw, acReal)) ? acReal : acRaw);
-    return;
+    pcBuf[0] = '\0';
   }
-  pcBuf[0] = '\0';
 }
 
 static int af__mkdir_p(dm_in const char *pcDir)
 {
-  char acTmp[600];
-  size_t uLen = 0u;
-  char *pcP = NULL;
-
-  if ((NULL == pcDir) || ('\0' == pcDir[0])) { return DM_INVALID; }
-  uLen = strlen(pcDir);
-  if (uLen >= sizeof(acTmp)) { return DM_TOO_BIG; }
-  memcpy(acTmp, pcDir, uLen + 1u);
-  for (pcP = acTmp + 1; '\0' != *pcP; pcP++)
-  {
-    if ('/' == *pcP)
-    {
-      *pcP = '\0';
-      if ((0 != mkdir(acTmp, 0700)) && (EEXIST != errno)) { return DM_IO; }
-      *pcP = '/';
-    }
-  }
-  if ((0 != mkdir(acTmp, 0700)) && (EEXIST != errno)) { return DM_IO; }
-  return DM_SUCCESS;
+  return af_plat_mkdir_private(pcDir);
 }
 
 static int af__run_cmd(dm_in const char *const *ppcArgv, dm_out char *pcOut, dm_in size_t uCap,
@@ -134,38 +105,7 @@ static int af__run_cmd(dm_in const char *const *ppcArgv, dm_out char *pcOut, dm_
 
 static bool_t af__default_tcp_check(dm_in const char *pcIp, dm_in uint16 u16Port, dm_in uint32 u32TimeoutMs)
 {
-  struct sockaddr_in stAddr;
-  int iFd = socket(AF_INET, SOCK_STREAM, 0);
-  bool_t bOk = DM_FALSE;
-
-  if (iFd < 0) { return DM_FALSE; }
-  (void)fcntl(iFd, F_SETFL, O_NONBLOCK);
-  memset(&stAddr, 0, sizeof(stAddr));
-  stAddr.sin_family = AF_INET;
-  stAddr.sin_port = htons(u16Port);
-  if (1 == inet_pton(AF_INET, pcIp, &stAddr.sin_addr))
-  {
-    int iRc = connect(iFd, (struct sockaddr *)&stAddr, sizeof(stAddr));
-    if (0 == iRc)
-    {
-      bOk = DM_TRUE;
-    }
-    else if (EINPROGRESS == errno)
-    {
-      struct pollfd stPfd = {.fd = iFd, .events = POLLOUT};
-      if (poll(&stPfd, 1u, (int)((u32TimeoutMs > 0u) ? u32TimeoutMs : 200u)) > 0)
-      {
-        int iSo = 0;
-        socklen_t uSl = sizeof(iSo);
-        if ((0 == getsockopt(iFd, SOL_SOCKET, SO_ERROR, &iSo, &uSl)) && (0 == iSo))
-        {
-          bOk = DM_TRUE;
-        }
-      }
-    }
-  }
-  close(iFd);
-  return bOk;
+  return (DM_SUCCESS == af_plat_tcp_probe(pcIp, u16Port, u32TimeoutMs, NULL)) ? DM_TRUE : DM_FALSE;
 }
 
 static int af__dmc_call(dm_in const char *pcDataDir, dm_in const char *pcIface, dm_in const char *pcBody,
@@ -263,11 +203,12 @@ static void af__xml_escape(dm_in const char *pcIn, dm_out char *pcOut, dm_in siz
 
 bool_t af_cli_is_external_vol(dm_in const char *pcPath)
 {
-  char acReal[PATH_MAX];
+  char acReal[AF_PATH_MAX];
+  size_t uSz = sizeof(acReal);
 
   if (NULL == pcPath) { return DM_FALSE; }
   if (0 == strncmp(pcPath, "/Volumes/", 9u)) { return DM_TRUE; }
-  if ((NULL != realpath(pcPath, acReal)) && (0 == strncmp(acReal, "/Volumes/", 9u)))
+  if ((DM_SUCCESS == dm_fs_realpath(pcPath, acReal, &uSz)) && (0 == strncmp(acReal, "/Volumes/", 9u)))
   {
     return DM_TRUE;
   }
@@ -329,7 +270,7 @@ static bool_t af__verify_agent_up(dm_in const char *pcTarget, dm_in uint16 u16Po
 
 int af_cli_install_agent(dm_in const char *pcExePath)
 {
-  char acExe[PATH_MAX];
+  char acExe[AF_PATH_MAX];
   char acDataDir[512];
   char acAgentDir[512];
   char acPlistPath[600];
@@ -345,7 +286,7 @@ int af_cli_install_agent(dm_in const char *pcExePath)
                                                             : AF_CLI_VERIFY_DEFAULT_MS;
 
   af__resolve_exe_path(pcExePath, acExe, sizeof(acExe));
-  if (('\0' == acExe[0]) || (0 != access(acExe, X_OK)))
+  if (('\0' == acExe[0]) || (!dm_os_is_exec(acExe)))
   {
     fprintf(stderr, "install failed: executable not found or not executable: %s\n", acExe);
     return 1;
@@ -381,8 +322,8 @@ int af_cli_install_agent(dm_in const char *pcExePath)
     fprintf(stderr, "install failed: cannot write %s\n", acPlistPath);
     return 1;
   }
-  snprintf(acDomain, sizeof(acDomain), "gui/%u", (unsigned)getuid());
-  snprintf(acTarget, sizeof(acTarget), "gui/%u/com.afar.agent", (unsigned)getuid());
+  snprintf(acDomain, sizeof(acDomain), "gui/%u", (unsigned)af_plat_user_id());
+  snprintf(acTarget, sizeof(acTarget), "gui/%u/com.afar.agent", (unsigned)af_plat_user_id());
   {
     const char *apcOut[4] = {"/bin/launchctl", "bootout", acTarget, NULL};
     const char *apcBoot[5] = {"/bin/launchctl", "bootstrap", acDomain, acPlistPath, NULL};
@@ -457,13 +398,13 @@ static int af__cmd_uninstall(void)
   const char *pcLegacy = (NULL != g_stCliOps.pcLegacyDaemon) ? g_stCliOps.pcLegacyDaemon
                                                              : AF_CLI_LEGACY_DAEMON;
 
-  snprintf(acTarget, sizeof(acTarget), "gui/%u/com.afar.agent", (unsigned)getuid());
+  snprintf(acTarget, sizeof(acTarget), "gui/%u/com.afar.agent", (unsigned)af_plat_user_id());
   {
     const char *apcOut[4] = {"/bin/launchctl", "bootout", acTarget, NULL};
     (void)af__run_cmd(apcOut, acOut, sizeof(acOut), 5000u, &iExit);
   }
   snprintf(acPlist, sizeof(acPlist), "%s/Library/LaunchAgents/com.afar.agent.plist", af__home_dir());
-  (void)unlink(acPlist);
+  (void)dm_fs_unlink(acPlist);
 
   af_cli_default_data_dir(acDataDir, sizeof(acDataDir));
   (void)af_store_load(acDataDir);
@@ -478,7 +419,7 @@ static int af__cmd_uninstall(void)
     af_plat_keychain_del_legacy_pw();
   }
 
-  if (0 == access(pcLegacy, F_OK))
+  if (af_plat_file_exists(pcLegacy))
   {
     char acQuoted[640];
     char acExpr[896];
@@ -655,12 +596,15 @@ static int af__cmd_displays(void)
 
   for (i = 0u; i < u32Cnt; i++)
   {
-    printf("id=%u vendor=0x%04x model=0x%04x serial=%u builtin=%u mirror=%u %ux%u (%ux%u)\n",
+    printf("id=%u vendor=0x%04x model=0x%04x serial=%u builtin=%u mirror=%u %ux%u (%ux%u) "
+           "origin=(%d,%d) main=%u inactive=%u\n",
            (unsigned)astDisps[i].u32Id, (unsigned)astDisps[i].u32Vendor,
            (unsigned)astDisps[i].u32Model, (unsigned)astDisps[i].u32Serial,
            astDisps[i].bBuiltin ? 1u : 0u, (unsigned)astDisps[i].u32MirrorOf,
            (unsigned)astDisps[i].stCur.u32W, (unsigned)astDisps[i].stCur.u32H,
-           (unsigned)astDisps[i].stCur.u32Pw, (unsigned)astDisps[i].stCur.u32Ph);
+           (unsigned)astDisps[i].stCur.u32Pw, (unsigned)astDisps[i].stCur.u32Ph,
+           (int)astDisps[i].i32X, (int)astDisps[i].i32Y, astDisps[i].bMain ? 1u : 0u,
+           astDisps[i].bInactive ? 1u : 0u);
   }
   return 0;
 }
@@ -682,24 +626,6 @@ static int af__cmd_rpc_print(dm_in const char *pcIface)
   return 0;
 }
 
-bool_t af_cli_is_subcommand(dm_in const char *pcArg)
-{
-  static const char *const apcCmds[] = {
-      "--version", "-V",      "-v",         "run",        "install",   "uninstall",
-      "config",    "bt-dump", "ipads",      "connect",    "disconnect", "displays",
-      "pair-code", "pair",    "setup",      "status",     "diag",      "help",
-      "--help",    "-h"
-  };
-  size_t i = 0u;
-
-  if (NULL == pcArg) { return DM_FALSE; }
-  for (i = 0u; i < (sizeof(apcCmds) / sizeof(apcCmds[0])); i++)
-  {
-    if (0 == strcmp(pcArg, apcCmds[i])) { return DM_TRUE; }
-  }
-  return DM_FALSE;
-}
-
 int af_cli_run(dm_in int argc, dm_in char **argv)
 {
   const char *pcCmd = ((argc > 1) && (NULL != argv[1])) ? argv[1] : "";
@@ -711,8 +637,8 @@ int af_cli_run(dm_in int argc, dm_in char **argv)
   }
   if ((0 == strcmp(pcCmd, "help")) || (0 == strcmp(pcCmd, "--help")) || (0 == strcmp(pcCmd, "-h")))
   {
-    printf("usage: afar-agent <run|install|uninstall|config|bt-dump|ipads|connect|disconnect|"
-           "displays|pair-code|setup|status|--version|help>\n");
+    printf("usage: afar-agent <run|install|uninstall|service|config|bt-dump|ipads|connect|"
+           "disconnect|displays|pair-code|setup|status|--version|help>\n");
     return 0;
   }
   if (0 == strcmp(pcCmd, "run"))
@@ -721,6 +647,15 @@ int af_cli_run(dm_in int argc, dm_in char **argv)
   }
   if (0 == strcmp(pcCmd, "install")) { return af_cli_install_agent(NULL); }
   if (0 == strcmp(pcCmd, "uninstall")) { return af__cmd_uninstall(); }
+  if (0 == strcmp(pcCmd, "service"))
+  {
+    int iRc = af_plat_service_cmd(argc - 2, argv + 2);
+    if (DM_UNSUPPORTED == iRc)
+    {
+      fprintf(stderr, "service command is not supported on this platform\n");
+    }
+    return (DM_SUCCESS == iRc) ? 0 : 1;
+  }
   if (0 == strcmp(pcCmd, "config")) { return af__cmd_config(); }
   if (0 == strcmp(pcCmd, "bt-dump")) { return af__cmd_bt_dump(argc, argv); }
   if (0 == strcmp(pcCmd, "ipads")) { return af__cmd_ipads(); }

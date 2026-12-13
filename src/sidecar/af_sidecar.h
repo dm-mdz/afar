@@ -26,6 +26,13 @@ extern "C"
 #define AF_SC_COOLDOWN_MS 10000u     /* 意外断开冷却期，期间拒 auto=true */
 #define AF_SC_ERR_THROTTLE_MS 60000u /* 相同底层报错 60s 内只记首条与汇总 */
 
+typedef enum af_sc_empty_reason
+{
+  AF_SC_EMPTY_NONE = 0,
+  AF_SC_EMPTY_RELAY_NOT_READY = 1, /* SidecarRelay 冷启动 device-generation == 0 */
+  AF_SC_EMPTY_NO_NEARBY = 2        /* device-generation > 0 但附近列表为空 */
+} af_sc_empty_reason_et;
+
 typedef struct af_sc_snap
 {
   af_sc_state_et eState;
@@ -33,6 +40,10 @@ typedef struct af_sc_snap
   uint32 u32NearbyCnt;
   char aacNearby[AF_SC_DEV_MAX][65]; /* 附近可用 iPad 列表 */
   bool_t bInCooldown;                /* 意外断开 10s 内 */
+  af_sc_empty_reason_et eEmptyReason;
+  uint64 u64RelayGen;
+  char acDiagCode[32];
+  char acDiagHint[192];
 } af_sc_snap_st;
 
 typedef struct af_sc_keep
@@ -70,6 +81,7 @@ typedef struct af_sidecar_ops
   uint32 (*pfScList)(dm_out af_sc_device_st *pastOut, dm_in uint32 u32Cap);
   int (*pfScConnect)(dm_in const char *pcName, dm_out char *pcErr, dm_in size_t uErrCap);
   int (*pfScDisconnect)(dm_in const char *pcName, dm_out char *pcErr, dm_in size_t uErrCap);
+  int (*pfScRelayState)(dm_out bool_t *pbReady, dm_out uint64 *pu64Gen);
   uint64 (*pfNowMs)(void);
 } af_sidecar_ops_st;
 
@@ -87,6 +99,8 @@ bool_t af_sc_keep_due(dm_io af_sc_keep_st *pstK, dm_in uint64 u64NowMs, dm_out c
 void af_sc_err_throttle_init(dm_out af_sc_err_throttle_st *pstT);
 bool_t af_sc_err_throttle_check(dm_io af_sc_err_throttle_st *pstT, dm_in const char *pcErr,
                                 dm_in uint64 u64NowMs, dm_out uint32 *pu32SummarySuppressed);
+void af_sc_classify_empty(dm_in uint32 u32NearbyCnt, dm_in bool_t bRelayReady,
+                          dm_in uint64 u64RelayGen, dm_out af_sc_snap_st *pstOut);
 
 /* DM 线程业务接口 */
 void af_sidecar_get_snap(dm_out af_sc_snap_st *pstOut);

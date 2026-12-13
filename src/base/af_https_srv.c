@@ -13,9 +13,8 @@ extern "C"
 #endif
 
 #include "base/af_https_int.h"
-
+#include <dm/fs.h>
 #include <psa/crypto.h>
-
 #include <stdio.h>
 #include <string.h>
 
@@ -199,30 +198,36 @@ static void af__https_cleanup_all_slots(void)
 }
 
 /* ============================ TLS 加载与端口监听 ============================ */
+static FILE *af__https_fopen_rb(dm_in const char *pcPath)
+{
+#ifdef _WIN32
+  uint16 au16Path[1024];
+  size_t uUnits = sizeof(au16Path) / sizeof(au16Path[0]);
+  if (DM_SUCCESS != dm_utf8_to_utf16(pcPath, au16Path, &uUnits)) { return NULL; }
+  return _wfopen((const wchar_t *)au16Path, L"rb");
+#else
+  return fopen(pcPath, "rb");
+#endif
+}
 
 static int af__https_read_der(dm_in const char *pcPath, dm_out uint8 **ppu8Out,
                               dm_out size_t *puOutLen)
 {
-  FILE *pf = fopen(pcPath, "rb");
+  FILE *pf = af__https_fopen_rb(pcPath);
   size_t uCap = AF_HTTPS_CERT_FILE_MAX + 1u;
   uint8 *pu8Buf = NULL;
   size_t uTot = 0u;
 
   *ppu8Out = NULL;
   *puOutLen = 0u;
-  if (NULL == pf)
-  {
-    return DM_IO;
-  }
+  if (NULL == pf) { return DM_IO; }
   pu8Buf = (uint8 *)dm_malloc_tag(uCap, DM_MEM_TAG_HTTP);
   if (NULL != pu8Buf)
   {
     uTot = fread(pu8Buf, 1u, uCap, pf);
     if ((0 == ferror(pf)) && (uTot > 0u) && (uTot <= AF_HTTPS_CERT_FILE_MAX))
     {
-      (void)fclose(pf);
-      *ppu8Out = pu8Buf;
-      *puOutLen = uTot;
+      (void)fclose(pf); *ppu8Out = pu8Buf; *puOutLen = uTot;
       return DM_SUCCESS;
     }
     dm_secure_zero(pu8Buf, uCap);
@@ -781,15 +786,11 @@ int af_https_reply(dm_in uint64 u64ReplyId, dm_in uint uiStatus, dm_in const voi
   return iErr;
 }
 
-uint16 af_https_get_port(void)
-{
-  return atomic_load(&g_stAfHttpsSrv.u16BoundPort);
-}
+uint16 af_https_get_port(void) { return atomic_load(&g_stAfHttpsSrv.u16BoundPort); }
 
-void af_https_set_test_on_free(dm_in af_https_on_free_fn pfCb)
-{
-  atomic_store(&g_stAfHttpsSrv.pfTestOnFree, pfCb);
-}
+void af_https_set_test_on_free(dm_in af_https_on_free_fn pfCb) { atomic_store(&g_stAfHttpsSrv.pfTestOnFree, pfCb); }
+
+void af_https_set_large_auth_probe(dm_in af_https_auth_probe_fn pfProbe) { atomic_store(&g_stAfHttpsSrv.pfLargeAuthProbe, pfProbe); }
 
 #ifdef __cplusplus
 }

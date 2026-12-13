@@ -1,0 +1,73 @@
+;
+; AfarVDD.inf - Afar Virtual Display Driver (UMDF2 2.31 + IddCx 1.9)
+; SPDX-License-Identifier: Apache-2.0
+;
+
+[Version]
+Signature="$Windows NT$"
+Class=Display
+ClassGuid={4d36e968-e325-11ce-bfc1-08002be10318}
+ClassVer=2.0
+Provider=%ManufacturerName%
+CatalogFile=AfarVDD.cat
+DriverVer=12/12/2026,0.6.2.2
+PnpLockdown=1
+
+[Manufacturer]
+%ManufacturerName%=Standard,NTamd64.10.0...22621
+
+[Standard.NTamd64.10.0...22621]
+%DeviceName%=AfarVDD_Install, Root\AfarVDD
+
+[AfarVDD_Install.NT]
+CopyFiles=UMDriverCopy
+FeatureScore=0xF9
+
+[AfarVDD_Install.NT.HW]
+AddReg=AfarVDD_Device_AddReg
+
+[AfarVDD_Device_AddReg]
+HKR,,"UpperFilters",0x00010000,"IndirectKmd"
+HKR,"WUDF","DeviceGroupId",0x00000000,"AfarVDDGroup"
+
+[AfarVDD_Install.NT.Services]
+AddService=WUDFRd,0x000001fa,WUDFRD_ServiceInstall
+
+[WUDFRD_ServiceInstall]
+DisplayName=%WudfRdDisplayName%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\WUDFRd.sys
+
+[AfarVDD_Install.NT.Wdf]
+UmdfService=AfarVDD,AfarVDD_UmdfService
+UmdfServiceOrder=AfarVDD
+UmdfHostProcessSharing=ProcessSharingDisabled
+UmdfKernelModeClientPolicy=AllowKernelModeClients
+UmdfFileObjectPolicy=AllowNullAndUnknownFileObjects
+UmdfFsContextUsePolicy=CannotUseFsContexts
+UmdfImpersonationLevel=Impersonation
+
+[AfarVDD_UmdfService]
+UmdfLibraryVersion=2.31.0
+ServiceBinary=%12%\UMDF\AfarVDD.dll
+UmdfExtensions=IddCx0102
+
+[DestinationDirs]
+UMDriverCopy=12,UMDF
+
+[UMDriverCopy]
+AfarVDD.dll
+
+[SourceDisksNames]
+1=%DiskName%
+
+[SourceDisksFiles]
+AfarVDD.dll=1
+
+[Strings]
+ManufacturerName="Afar"
+DiskName="Afar Virtual Display Driver Installation Disk"
+DeviceName="Afar Virtual Display Adapter"
+WudfRdDisplayName="Windows Driver Foundation - User-mode Driver Framework Reflector"

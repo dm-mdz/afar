@@ -26,56 +26,10 @@ typedef struct af__in_boot
   uint16 u16Port;
 } af__in_boot_st;
 
-typedef struct af_input_sess
-{
-  uint8 au8SidBe[8];
-  uint8 au8KeyI2M[32];
-  uint8 au8KeyM2I[32];
-  uint32 u32DispId;
-  uint32 u32DispW;
-  uint32 u32DispH;
-  uint16 u16Port;
-  af_input_ops_st stOps;
-
-  /* 密码学与协议状态（仅 T_input 独占访问） */
-  mbedtls_chachapoly_context stRxAead;
-  mbedtls_chachapoly_context stTxAead;
-  bool_t bAeadReady;
-  af_dp_replay_t stReplay;
-  af_dp_cum_state_t stCum;
-  af_dp_rx_dedup_t stDedup;
-  dm_sockaddr_st stPeerAddr;
-  bool_t bHasPeer;
-  uint64 u64M2iSeq;
-  uint32 u32M2iEvSeq;
-  uint64 u64LastIdrNs;
-
-  /* T_input 独立循环与句柄（遵循 AUD-V21-P1-10） */
-  dm_thread_st *pstInputThread;
-  dm_loop_st *pstLoop;
-  dm_async_st *pstAsync;
-  dm_loop_timer_st *pstWdTmr;
-  dm_udp_st *pstUdp;
-  af__in_boot_st *pstBoot;
-
-  /* T_core -> T_input 控制信箱（pstCtlMtx 串行化 dm_async_send 与停机 close，UDP 热路径零锁） */
-  dm_mutex_st *pstCtlMtx;
-  bool_t bStopInput;
-  _Atomic bool_t bDispUpdPending;
-  _Atomic uint32 u32PendingDispId;
-  _Atomic bool_t bSecSendPending;
-  _Atomic bool_t bSecState;
-
-  /* T_core 独占状态 */
-  bool_t bLastSecInput;
-
-  /* T_inject 无锁 SPSC 环与消费者 */
-  af_inj_ctx_st stInj;
-} af_input_sess_st;
-
 typedef struct af__in_mod
 {
   af_input_ops_st stUserOps;
+  bool_t bHasUserOps;
   af_input_sess_st *pstSess;
   uint32 u32SecTimer;
   uint64 u64SessGen;
@@ -102,11 +56,14 @@ static void af__in_resolve_ops(dm_in const af_input_ops_st *pstU, dm_out af_inpu
   pstO->pfInjectKey = (NULL != pstU->pfInjectKey) ? pstU->pfInjectKey : af_plat_inject_key;
   pstO->pfInjectPencil =
       (NULL != pstU->pfInjectPencil) ? pstU->pfInjectPencil : af_plat_inject_pencil;
+  pstO->pfInjectTouch =
+      (NULL != pstU->pfInjectTouch) ? pstU->pfInjectTouch : af_plat_inject_touch;
   pstO->pfInjectUnicode =
       (NULL != pstU->pfInjectUnicode) ? pstU->pfInjectUnicode : af_plat_inject_unicode;
   pstO->pfInjectFlags = (NULL != pstU->pfInjectFlags) ? pstU->pfInjectFlags : af_plat_inject_flags;
   pstO->pfIsSecureInput =
       (NULL != pstU->pfIsSecureInput) ? pstU->pfIsSecureInput : af_plat_is_secure_input;
+  pstO->pfGetCursorPos = g_stAfInMod.bHasUserOps ? pstU->pfGetCursorPos : af_plat_cursor_pos;
   pstO->u32WatchdogMs = (0u != pstU->u32WatchdogMs) ? pstU->u32WatchdogMs : AF_INPUT_WD_DEFAULT_MS;
   pstO->u32SecPollMs = (0u != pstU->u32SecPollMs) ? pstU->u32SecPollMs : AF_INPUT_SEC_DEFAULT_MS;
 }
@@ -124,66 +81,6 @@ static bool_t af__in_flush_disp_upd(dm_io af_input_sess_st *pstS)
   stIt.u.u32DispId = atomic_load_explicit(&pstS->u32PendingDispId, memory_order_acquire);
   (void)af__inj_push(&pstS->stInj, &stIt);
   return DM_TRUE;
-}
-
-/* ============================ T_input 下行加密回包 ============================ */
-
-static void af__in_send_m2i_pkt(dm_io af_input_sess_st *pstS, dm_in const af_dp_in_pkt_t *pstPkt)
-{
-  uint8 au8Plain[AF_DP_IN_PLAIN_MAX];
-  uint8 au8Wire[AF_DP_UDP_MTU_MAX];
-  uint8 au8Nonce[AF_DP_AEAD_NONCE_LEN];
-  size_t uPlainLen = 0u;
-  uint64 u64Seq = 0u;
-
-  if ((!pstS->bHasPeer) || (NULL == pstS->pstUdp) || (pstS->u64M2iSeq >= AF_DP_SEQ_MAX_SAFE))
-  {
-    return;
-  }
-  if (AF_DP_OK != af_dp_in_encode(pstPkt, au8Plain, sizeof(au8Plain), &uPlainLen))
-  {
-    return;
-  }
-  u64Seq = pstS->u64M2iSeq++;
-  if (AF_DP_OK != af_dp_udp_outer_encode(au8Wire, pstS->au8SidBe, u64Seq))
-  {
-    dm_secure_zero(au8Plain, sizeof(au8Plain));
-    return;
-  }
-  af_dp_aead_nonce(au8Nonce, AF_DP_DIR_M2I, u64Seq);
-  if (0 == mbedtls_chachapoly_encrypt_and_tag(
-               &pstS->stTxAead, uPlainLen, au8Nonce, au8Wire, AF_DP_UDP_OUTER_LEN, au8Plain,
-               au8Wire + AF_DP_UDP_OUTER_LEN, au8Wire + AF_DP_UDP_OUTER_LEN + uPlainLen))
-  {
-    size_t uWireLen = AF_DP_UDP_OUTER_LEN + uPlainLen + AF_DP_AEAD_TAG_LEN;
-    (void)dm_udp_try_send(pstS->pstUdp, au8Wire, uWireLen, &pstS->stPeerAddr);
-  }
-  dm_secure_zero(au8Plain, sizeof(au8Plain));
-}
-
-static void af__in_attach_sec_ev(dm_io af_input_sess_st *pstS, dm_io af_dp_in_pkt_t *pstPkt,
-                                 dm_in bool_t bActive)
-{
-  pstS->u32M2iEvSeq = (0xFFFFFFFFu == pstS->u32M2iEvSeq) ? 1u : (pstS->u32M2iEvSeq + 1u);
-  pstPkt->hdr.ev_cnt = 1u;
-  pstPkt->evs[0].ev_seq = pstS->u32M2iEvSeq;
-  pstPkt->evs[0].kind = AF_EV_SEC_INPUT;
-  pstPkt->evs[0].u.sec_input.active = bActive ? 1u : 0u;
-}
-
-static void af__in_send_sec_ev(dm_io af_input_sess_st *pstS, dm_in bool_t bActive)
-{
-  af_dp_in_pkt_t stPkt;
-
-  if (!pstS->bHasPeer)
-  {
-    return;
-  }
-  memset(&stPkt, 0, sizeof(stPkt));
-  stPkt.hdr.ver = AF_DP_IN_VER;
-  stPkt.hdr.ack_ev_seq = pstS->stDedup.last_ev_seq;
-  af__in_attach_sec_ev(pstS, &stPkt, bActive);
-  af__in_send_m2i_pkt(pstS, &stPkt);
 }
 
 /* ============================ T_input 看门狗与 UDP 接收 ============================ */
@@ -210,32 +107,48 @@ static bool_t af__in_enqueue_pkt(dm_io af_input_sess_st *pstS, dm_in const af_dp
 {
   af_dp_delta_t stDelta;
   af_inj_item_st stIt;
+  af_inj_item_st astItems[AF_DP_IN_MAX_EVS];
   bool_t bPushed = DM_FALSE;
+  uint8 u8ItemCnt = 0u;
+  uint8 u8LeadAbs = 0u;
   uint8 i = 0u;
+  uint64 epoch = atomic_load(&pstS->stInj.u64AcceptEpoch);
 
   *pbHasNewEv = DM_FALSE;
   af_dp_cum_step(&pstS->stCum, &pstPkt->hdr, iIsNewest, &stDelta);
-  if ((0 != stDelta.dx) || (0 != stDelta.dy))
-  {
-    stIt = (af_inj_item_st){.eKind = AF_INJ_REL_MOVE, .u.stRel = {stDelta.dx, stDelta.dy}};
-    bPushed = af__inj_push(&pstS->stInj, &stIt) ? DM_TRUE : bPushed;
-  }
-  if ((0 != stDelta.wx) || (0 != stDelta.wy))
-  {
-    stIt = (af_inj_item_st){.eKind = AF_INJ_SCROLL, .u.stScroll = {stDelta.wx, stDelta.wy}};
-    bPushed = af__inj_push(&pstS->stInj, &stIt) ? DM_TRUE : bPushed;
-  }
-  for (i = 0u; i < pstPkt->hdr.ev_cnt; i++)
+  for (i = 0u; (i < pstPkt->hdr.ev_cnt) && (i < AF_DP_IN_MAX_EVS); i++)
   {
     if (!af_dp_rx_dedup_accept(&pstS->stDedup, pstPkt->evs[i].ev_seq))
     {
       continue;
     }
     *pbHasNewEv = DM_TRUE;
-    if (af__inj_ev_to_item(&pstPkt->evs[i], &stIt))
+    if (af__inj_ev_to_item(&pstPkt->evs[i], &astItems[u8ItemCnt]))
     {
-      bPushed = af__inj_push(&pstS->stInj, &stIt) ? DM_TRUE : bPushed;
+      u8ItemCnt++;
     }
+  }
+  while ((u8LeadAbs < u8ItemCnt) && (AF_INJ_MOUSE_ABS == astItems[u8LeadAbs].eKind))
+  {
+    u8LeadAbs++;
+  }
+  if ((0 != stDelta.dx) || (0 != stDelta.dy))
+  {
+    stIt = (af_inj_item_st){.eKind = AF_INJ_REL_MOVE, .u.stRel = {stDelta.dx, stDelta.dy}};
+    bPushed = af__inj_push_epoch(&pstS->stInj, &stIt, epoch) ? DM_TRUE : bPushed;
+  }
+  for (i = 0u; i < u8LeadAbs; i++)
+  {
+    bPushed = af__inj_push_epoch(&pstS->stInj, &astItems[i], epoch) ? DM_TRUE : bPushed;
+  }
+  if ((0 != stDelta.wx) || (0 != stDelta.wy))
+  {
+    stIt = (af_inj_item_st){.eKind = AF_INJ_SCROLL, .u.stScroll = {stDelta.wx, stDelta.wy}};
+    bPushed = af__inj_push_epoch(&pstS->stInj, &stIt, epoch) ? DM_TRUE : bPushed;
+  }
+  for (i = u8LeadAbs; i < u8ItemCnt; i++)
+  {
+    bPushed = af__inj_push_epoch(&pstS->stInj, &astItems[i], epoch) ? DM_TRUE : bPushed;
   }
   if (0u != (pstPkt->hdr.flags & AF_IN_FLAG_RELEASE_ALL))
   {
@@ -414,42 +327,6 @@ static void af__in_on_async(dm_io dm_async_st *pstAsync, dm_io void *pvUser)
   }
 }
 
-static int af__in_bind_dual_stack(dm_io af_input_sess_st *pstS, dm_out uint16 *pu16Port)
-{
-  dm_sockaddr_st stBind;
-  dm_sockaddr_st stLocal;
-  int iErr = dm_udp_create(pstS->pstLoop, &pstS->pstUdp);
-
-  if (DM_SUCCESS != iErr)
-  {
-    return iErr;
-  }
-  iErr = (DM_SUCCESS == dm_sockaddr_ip6("::", 0u, &stBind))
-             ? dm_udp_bind(pstS->pstUdp, &stBind, DM_UDP_F_NONE)
-             : DM_FAILD;
-  if (DM_SUCCESS != iErr)
-  {
-    (void)dm_udp_close(pstS->pstUdp, NULL, NULL);
-    pstS->pstUdp = NULL;
-    iErr = dm_udp_create(pstS->pstLoop, &pstS->pstUdp);
-    if ((DM_SUCCESS == iErr) && (DM_SUCCESS == dm_sockaddr_ip4("0.0.0.0", 0u, &stBind)))
-    {
-      iErr = dm_udp_bind(pstS->pstUdp, &stBind, DM_UDP_F_NONE);
-    }
-  }
-  if (DM_SUCCESS != iErr)
-  {
-    return iErr;
-  }
-  memset(&stLocal, 0, sizeof(stLocal));
-  iErr = dm_udp_getsockname(pstS->pstUdp, &stLocal);
-  if (DM_SUCCESS == iErr)
-  {
-    *pu16Port = stLocal.u16Port;
-  }
-  return iErr;
-}
-
 static void af__in_signal_boot(dm_io af__in_boot_st *pstB, dm_in int iErr, dm_in uint16 u16Port)
 {
   dm_mutex_lock(pstB->pstMtx);
@@ -538,15 +415,21 @@ static int af__input_on_disp_changed(dm_io void *pvArg)
 
   if ((NULL == pstS) || (NULL == pstMsg) || (NULL == pstMsg->pu8Data) || (pstMsg->u32Len < sizeof(stEv))) { return DM_SUCCESS; }
   memcpy(&stEv, pstMsg->pu8Data, sizeof(stEv));
+  if (pstS->stInj.bFollowStream) { return DM_SUCCESS; }
   if (0u == stEv.u32VdDispId) { return DM_SUCCESS; }
   if ((stEv.u32VdDispId == pstS->u32DispId) && (0u != stEv.u32VdW) && (0u != stEv.u32VdH) &&
-      (stEv.u32VdW == pstS->u32DispW) && (stEv.u32VdH == pstS->u32DispH))
+      (stEv.u32VdW == pstS->u32DispW) && (stEv.u32VdH == pstS->u32DispH) &&
+      (stEv.i32VdX == pstS->i32DispX) && (stEv.i32VdY == pstS->i32DispY) &&
+      (stEv.u32LayoutGen == pstS->u32LayoutGen))
   {
     return DM_SUCCESS;
   }
   pstS->u32DispId = stEv.u32VdDispId;
   pstS->u32DispW = stEv.u32VdW;
   pstS->u32DispH = stEv.u32VdH;
+  pstS->i32DispX = stEv.i32VdX;
+  pstS->i32DispY = stEv.i32VdY;
+  pstS->u32LayoutGen = stEv.u32LayoutGen;
   atomic_store_explicit(&pstS->u32PendingDispId, stEv.u32VdDispId, memory_order_release);
   atomic_store_explicit(&pstS->bDispUpdPending, DM_TRUE, memory_order_release);
   af__in_wake_input(pstS, DM_FALSE);
@@ -646,14 +529,17 @@ void af_input_set_ops(dm_in const af_input_ops_st *pstOps)
   if (NULL == pstOps)
   {
     memset(&g_stAfInMod.stUserOps, 0, sizeof(g_stAfInMod.stUserOps));
+    g_stAfInMod.bHasUserOps = DM_FALSE;
     return;
   }
   g_stAfInMod.stUserOps = *pstOps;
+  g_stAfInMod.bHasUserOps = DM_TRUE;
 }
 
 int af_input_start(dm_in const af_input_start_req_st *pstReq, dm_out uint16 *pu16InputPort)
 {
   af_input_sess_st *pstS = NULL;
+  af_rect_f_st stInitB;
   int iErr = DM_SUCCESS;
 
   if ((NULL == pstReq) || (NULL == pu16InputPort))
@@ -676,6 +562,14 @@ int af_input_start(dm_in const af_input_start_req_st *pstReq, dm_out uint16 *pu1
   pstS->u32DispId = pstReq->u32DispId;
   pstS->u64M2iSeq = 1ull;
   af__in_resolve_ops(&g_stAfInMod.stUserOps, &pstS->stOps);
+  memset(&stInitB, 0, sizeof(stInitB));
+  if ((0u != pstS->u32DispId) && pstS->stOps.pfGetBounds(pstS->u32DispId, &stInitB))
+  {
+    pstS->i32DispX = (int32)stInitB.dX;
+    pstS->i32DispY = (int32)stInitB.dY;
+    pstS->u32DispW = (stInitB.dW > 0.0) ? (uint32)stInitB.dW : 0u;
+    pstS->u32DispH = (stInitB.dH > 0.0) ? (uint32)stInitB.dH : 0u;
+  }
   af_dp_replay_init(&pstS->stReplay);
   af_dp_cum_init(&pstS->stCum);
   af_dp_rx_dedup_init(&pstS->stDedup);
@@ -687,6 +581,11 @@ int af_input_start(dm_in const af_input_start_req_st *pstReq, dm_out uint16 *pu1
   iErr = dm_mutex_create(&pstS->pstCtlMtx);
   iErr = (DM_SUCCESS == iErr) ? af__in_init_aead(pstS) : iErr;
   iErr = (DM_SUCCESS == iErr) ? af__inj_init(&pstS->stInj, &pstS->stOps, pstS->u32DispId) : iErr;
+  if (DM_SUCCESS == iErr && pstReq->bFollowStream)
+  {
+    pstS->stInj.bFollowStream = DM_TRUE;
+    atomic_store(&pstS->stInj.u64AcceptEpoch, 0);
+  }
   iErr = (DM_SUCCESS == iErr) ? af__inj_start_thread(&pstS->stInj) : iErr;
   iErr = (DM_SUCCESS == iErr) ? af__in_launch_input_thread(pstS) : iErr;
   if (DM_SUCCESS != iErr)
@@ -727,6 +626,12 @@ void af_input_force_stop(void)
 bool_t af_input_is_active(void)
 {
   return (NULL != g_stAfInMod.pstSess) ? DM_TRUE : DM_FALSE;
+}
+
+void af_input_set_stream_view(const af_video_view_st *view)
+{
+  af_input_sess_st *s = g_stAfInMod.pstSess;
+  if (s && s->stInj.bFollowStream) { af__inj_set_view(&s->stInj, view); }
 }
 
 uint32 af__input_wd_ev_count(void)

@@ -10,6 +10,7 @@
 #define AF_PLAT_H
 
 #include <dm/type.h>
+#include "af_plat_usb.h"
 #include <stdatomic.h>
 #include <stddef.h>
 
@@ -23,6 +24,9 @@ extern "C"
 #define AF_SC_DEV_MAX 16u
 #define AF_BT_DEV_MAX 32u
 #define AF_VD_MODES_MAX 32u
+#define AF_PATH_MAX 1024u
+#define AF_PLAT_SSH_KEYS_MAX 6u
+#define AF_PLAT_SSH_KEY_LEN 1024u
 
 typedef struct af_disp_mode
 {
@@ -44,7 +48,28 @@ typedef struct af_disp_info
   uint32 u32MirrorOf;
   af_disp_mode_st stCur;
   bool_t bHasCur;
+  /* AF-002 新增：全零初始化保持与既有 mock 100% 兼容 */
+  int32 i32X;
+  int32 i32Y;
+  uint32 u32BoundW;
+  uint32 u32BoundH;
+  uint32 u32UnitNum;   /* CGDisplayUnitNumber，供 serial==0 同款多屏消歧 */
+  bool_t bMain;        /* CGDisplayIsMain */
+  bool_t bInactive;    /* !CGDisplayIsActive（0=活跃，兼容旧零初始化测试） */
+  bool_t bInMirrorSet; /* CGDisplayIsInMirrorSet */
+  char acName[65];     /* 从主线程 NSScreen 锁缓存拷贝，DM 线程绝不碰 AppKit */
+  uint8 au8Uuid[16];   /* CG 设备 UUID；用于排除数字 ID 被另一台设备复用 */
 } af_disp_info_st;
+
+typedef struct af_plat_disp_origin
+{
+  uint32 u32DispId;
+  int32 i32X;
+  int32 i32Y;
+  bool_t bUnmirror;  /* DM_TRUE：调 CGConfigureDisplayMirrorOfDisplay(..., kCGNullDirectDisplay) */
+  bool_t bSetOrigin; /* DM_TRUE：调 CGConfigureDisplayOrigin(..., i32X, i32Y) */
+  uint32 u32MirrorOf; /* 非零：本项是从屏，指向指定的镜像组根 */
+} af_plat_disp_origin_st;
 
 typedef struct af_vd_mode_req
 {
@@ -107,8 +132,15 @@ uint32 af_plat_disp_modes(dm_in uint32 u32DispId, dm_out af_disp_mode_st *pastOu
                           dm_in uint32 u32Cap);
 int af_plat_disp_set_mode(dm_in uint32 u32DispId, dm_in const af_disp_mode_st *pstWant,
                           dm_in bool_t bAllowCgsFallback);
+bool_t af_plat_disp_can_manage(dm_in const af_disp_info_st *pstDisp);
+int af_plat_disp_set_exact_mode(dm_in uint32 u32DispId, dm_in const af_disp_mode_st *pstWant);
+typedef void (*af_hidpi_install_cb)(dm_in int iStatus);
+int af_plat_disp_add_hidpi(dm_in const af_disp_info_st *pstDisp, dm_in uint32 u32W,
+                           dm_in uint32 u32H, dm_in af_hidpi_install_cb pfDone);
 int af_plat_disp_set_hidpi_unmirrored(dm_in uint32 u32DispId, dm_in uint32 u32W, dm_in uint32 u32H);
 int af_plat_disp_mirror(dm_in uint32 u32DispId, dm_in uint32 u32MasterId);
+void af_plat_disp_refresh_names_on_main(void);
+int af_plat_disp_apply_layout(dm_in const af_plat_disp_origin_st *pastItems, dm_in uint32 u32Count);
 void af_plat_disp_watch_start(dm_in uint uiLinkID);
 void af_plat_disp_watch_stop(void);
 
@@ -193,6 +225,14 @@ typedef struct af_inject_pencil
   uint64 u64Flags;
 } af_inject_pencil_st;
 
+typedef struct af_inject_touch
+{
+  double dX;
+  double dY;
+  uint8 u8ContactId; /* 0..9 */
+  uint8 u8Phase;     /* 0=down, 1=move, 2=up, 3=cancel */
+} af_inject_touch_st;
+
 typedef struct af_plat_vid_frame
 {
   uint64 u64Gen;
@@ -205,6 +245,18 @@ typedef struct af_plat_vid_frame
 typedef void (*af_plat_vid_frame_cb)(dm_in const af_plat_vid_frame_st *pstFrame, dm_io void *pvUser);
 typedef void (*af_plat_vid_stop_cb)(dm_in uint64 u64Gen, dm_in int iReason, dm_io void *pvUser);
 
+typedef struct af_video_view
+{
+  uint32 u32DispId;       /* 此帧实际采集的 SCDisplay */
+  af_rect_f_st stBounds;  /* 源屏的全局逻辑点 */
+  af_rect_f_st stContent; /* 实际 destinationRect 除以编码帧宽高 */
+} af_video_view_st;
+
+typedef void (*af_video_source_cb)(dm_in uint64 u64Gen, dm_in uint64 u64Revision, dm_in int iStatus,
+                                   dm_in const af_video_view_st *pstView, dm_io void *pvUser);
+bool_t af_plat_video_view(dm_in uint32 u32DispId, dm_in const af_rect_f_st *pstBounds,
+                          dm_in uint16 u16W, dm_in uint16 u16H, dm_out af_video_view_st *pstView);
+
 typedef struct af_plat_stream_cfg
 {
   uint64 u64Gen;
@@ -213,9 +265,12 @@ typedef struct af_plat_stream_cfg
   uint16 u16EncH;
   uint16 u16Fps;
   bool_t bChroma444;
+  bool_t bNoCursor;
   af_plat_vid_frame_cb pfOnFrame;
   af_plat_vid_stop_cb pfOnStopped;
   void *pvUser;
+  uint64 u64Revision;
+  af_video_source_cb pfOnSource;
 } af_plat_stream_cfg_st;
 
 bool_t af_plat_perm_screen_capture(void);
@@ -223,24 +278,126 @@ bool_t af_plat_perm_accessibility(void);
 void af_plat_request_screen_capture(void);
 void af_plat_request_accessibility(void);
 bool_t af_plat_disp_bounds(dm_in uint32 u32DispId, dm_out af_rect_f_st *pstOut);
+bool_t af_plat_cursor_pos(dm_out double *pdX, dm_out double *pdY);
 bool_t af_plat_is_secure_input(void);
 bool_t af_plat_hevc444_supported(void);
+uint16 af_plat_disp_max_fps(dm_in uint32 u32DispId);
 
-int af_plat_stream_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_t *pbEff444);
+int af_plat_stream_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_t *pbEff444,
+                         dm_out bool_t *pbEffNoCursor);
 void af_plat_stream_stop_async(dm_in uint64 u64Gen, dm_in af_plat_vid_stop_cb pfOnDone,
                                dm_io void *pvUser);
 void af_plat_stream_stop_sync(void);
 void af_plat_stream_force_idr(dm_in uint64 u64Gen);
 void af_plat_stream_switch_disp(dm_in uint64 u64Gen, dm_in uint32 u32NewDispId);
+void af_plat_stream_switch_source(dm_in uint64 u64Gen, dm_in uint32 u32NewDispId,
+                                  dm_in uint64 u64Revision);
 void af_plat_stream_set_bitrate(dm_in uint64 u64Gen, dm_in uint32 u32AvgBps);
+void af_plat_stream_note_remote_input(void);
 
 void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv);
 void af_plat_inject_scroll(dm_in int32 i32Dx, dm_in int32 i32Dy, dm_in uint64 u64Flags);
 void af_plat_inject_key(dm_in uint16 u16HidUsage, dm_in bool_t bDown, dm_io uint64 *pu64Flags);
 void af_plat_inject_pencil(dm_in const af_inject_pencil_st *pstEv);
+void af_plat_inject_touch(dm_in const af_inject_touch_st *pstEv);
 void af_plat_inject_unicode(dm_in const uint16 *pu16Units, dm_in size_t uCount);
 void af_plat_inject_flags(dm_in uint64 u64Flags);
 int af_plat_hid_to_vk(dm_in uint16 u16HidUsage);
+
+/* 9. 跨平台宿主能力与基础 OS 原语（AF-013 新增，均 <= 5 参） */
+typedef struct af_plat_env_info
+{
+  bool_t bAgent;
+  bool_t bFw;
+  bool_t bFileVault;
+  bool_t bRemoteLogin;
+  bool_t bAutoLogin;
+  bool_t bAutoRestart;
+  bool_t bPermSc;
+  bool_t bPermAx;
+  char acUser[64];
+  uint32 u32SshKeyCnt;
+  char aacSshKeys[AF_PLAT_SSH_KEYS_MAX][AF_PLAT_SSH_KEY_LEN];
+} af_plat_env_info_st;
+
+void af_plat_early_init(dm_in int argc, dm_in char **argv);
+const char *af_plat_host_os(void);
+bool_t af_plat_has_sidecar(void);
+bool_t af_plat_has_virtual_display(void);
+bool_t af_plat_has_bt_keyboard(void);
+bool_t af_plat_has_native_touch(void);
+int af_plat_default_data_dir(dm_out char *pcBuf, dm_in size_t uCap);
+int af_plat_exe_path(dm_out char *pcBuf, dm_in size_t uCap);
+int af_plat_mkdir_private(dm_in const char *pcDir);
+int af_plat_write_atomic(dm_in const char *pcPath, dm_in const void *pvData, dm_in size_t uLen);
+int af_plat_read_file(dm_in const char *pcPath, dm_in size_t uMaxBytes, dm_out uint8 **ppu8Out,
+                      dm_out size_t *puLen);
+bool_t af_plat_file_exists(dm_in const char *pcPath);
+int af_plat_file_rename(dm_in const char *pcOld, dm_in const char *pcNew);
+int af_plat_strcasecmp(dm_in const char *pcA, dm_in const char *pcB);
+bool_t af_plat_localtime(dm_in uint64 u64EpochSec, dm_out int *piYear, dm_out int *piMon,
+                         dm_out int *piDay);
+bool_t af_plat_is_elevated(void);
+bool_t af_plat_is_local_system(void);
+void af_plat_set_data_dir_override(dm_in const char *pcDir);
+int af_plat_service_cmd(dm_in int argc, dm_in char **argv);
+uint32 af_plat_user_id(void);
+int af_plat_env_probe(dm_in const char *pcExe, dm_in const _Atomic bool_t *pbCancel,
+                      dm_out af_plat_env_info_st *pstOut);
+int af_plat_system_restart(void);
+int af_plat_tcp_probe(dm_in const char *pcIp, dm_in uint16 u16Port, dm_in uint32 u32TimeoutMs,
+                      dm_in const _Atomic bool_t *pbCancel);
+
+/* 壳层 -> L1 反向注入契约（声明在 af_plat.h，Mac 下为 no-op，严守 L1 绝不引用 shell/） */
+typedef struct af_plat_ui_hooks
+{
+  void (*pfWakeMain)(void);
+  void (*pfTrayNotify)(dm_in const char *pcTitle, dm_in const char *pcBody, dm_in const char *pcTag);
+  void (*pfWebViewClose)(dm_io void *pvWebView);
+} af_plat_ui_hooks_st;
+
+void af_plat_set_ui_hooks(dm_in const af_plat_ui_hooks_st *pstHooks);
+void af_plat_drain_main_queue(void);
+void af_plat_notify_disp_changed(void);
+
+/* 10. AF-016 系统音频采集与热插拔监听平台原语（均 <= 2 参） */
+typedef enum af_plat_aud_ev
+{
+  AF_PLAT_AUD_EV_DISCONTINUITY = 1,
+  AF_PLAT_AUD_EV_DEV_READY = 2,
+  AF_PLAT_AUD_EV_DEV_LOST = 3
+} af_plat_aud_ev_et;
+
+typedef struct af_plat_aud_frame
+{
+  const int16 *pi16Pcm; /* interleaved 48kHz stereo S16LE, u32Frames * 2 samples */
+  uint32 u32Frames;     /* 固定 960 (20ms) */
+  uint64 u64CaptureUs;  /* dm_hrtime()/1000 同源首样本采集时间 */
+  bool_t bSilent;
+  bool_t bDiscontinuity;
+} af_plat_aud_frame_st;
+
+typedef void (*af_plat_aud_pcm_cb)(dm_in const af_plat_aud_frame_st *pstFrame, dm_io void *pvUser);
+typedef void (*af_plat_aud_ev_cb)(dm_in af_plat_aud_ev_et eEv, dm_io void *pvUser);
+
+typedef struct af_plat_aud_cfg
+{
+  uint32 u32SampleRate;   /* 48000 */
+  uint8 u8Channels;       /* 2 */
+  uint16 u16FrameSamples; /* 960 */
+  af_plat_aud_pcm_cb pfOnPcm;
+  af_plat_aud_ev_cb pfOnEv;
+  void *pvUser;
+} af_plat_aud_cfg_st;
+
+bool_t af_plat_audio_is_available(void);
+int af_plat_audio_start(dm_in const af_plat_aud_cfg_st *pstCfg);
+void af_plat_audio_stop(void);
+int af_plat_audio_watch_start(dm_in af_plat_aud_ev_cb pfOnEv, dm_io void *pvUser);
+void af_plat_audio_watch_stop(void);
+
+/* 11. AF-064 跨平台剪贴板写入 PNG 图片（均 <= 5 参） */
+int af_plat_clipboard_set_png(dm_in const uint8 *pu8Png, dm_in uint32 u32Len);
 
 #ifdef __cplusplus
 }

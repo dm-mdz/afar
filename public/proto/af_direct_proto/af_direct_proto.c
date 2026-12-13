@@ -59,10 +59,7 @@ static uint64_t get_u64_le(const uint8_t *p)
 static int put_f32_le(uint8_t *p, float v)
 {
   uint32_t bits = 0u;
-  if (!isfinite(v))
-  {
-    return AF_DP_ERR_FORMAT;
-  }
+  if (!isfinite(v)) { return AF_DP_ERR_FORMAT; }
   memcpy(&bits, &v, sizeof(bits));
   put_u32_le(p, bits);
   return AF_DP_OK;
@@ -73,10 +70,7 @@ static int get_f32_clamped(const uint8_t *p, float lo, float hi, float *out)
   uint32_t bits = get_u32_le(p);
   float v = 0.0f;
   memcpy(&v, &bits, sizeof(v));
-  if (!isfinite(v))
-  {
-    return AF_DP_ERR_FORMAT;
-  }
+  if (!isfinite(v)) { return AF_DP_ERR_FORMAT; }
   *out = (v < lo) ? lo : ((v > hi) ? hi : v);
   return AF_DP_OK;
 }
@@ -146,10 +140,7 @@ int af_dp_sid_from_hex(const char *hex16, uint8_t out_sid_be8[8])
 
 int af_dp_vid_hdr_encode(uint8_t out[24], const af_dp_vid_hdr_t *h)
 {
-  if (NULL == out || NULL == h)
-  {
-    return AF_DP_ERR_ARG;
-  }
+  if (NULL == out || NULL == h) { return AF_DP_ERR_ARG; }
   if ((0u != h->magic && AF_DP_VID_MAGIC != h->magic) || h->payload_len > AF_DP_VID_PAYLOAD_MAX)
   {
     return (0u != h->magic && AF_DP_VID_MAGIC != h->magic) ? AF_DP_ERR_MAGIC : AF_DP_ERR_LIMIT;
@@ -166,10 +157,7 @@ int af_dp_vid_hdr_decode(af_dp_vid_hdr_t *h, const uint8_t in[24])
 {
   uint32_t magic = 0u;
   uint32_t plen = 0u;
-  if (NULL == h || NULL == in)
-  {
-    return AF_DP_ERR_ARG;
-  }
+  if (NULL == h || NULL == in) { return AF_DP_ERR_ARG; }
   magic = get_u32_le(in);
   plen = get_u32_le(in + 12u);
   if (AF_DP_VID_MAGIC != magic || plen > AF_DP_VID_PAYLOAD_MAX)
@@ -186,10 +174,7 @@ int af_dp_vid_hdr_decode(af_dp_vid_hdr_t *h, const uint8_t in[24])
 
 int af_dp_vid_auth_encode(uint8_t out[44], const uint8_t sid_be8[8], const uint8_t auth[32])
 {
-  if (NULL == out || NULL == sid_be8 || NULL == auth)
-  {
-    return AF_DP_ERR_ARG;
-  }
+  if (NULL == out || NULL == sid_be8 || NULL == auth) { return AF_DP_ERR_ARG; }
   put_u32_le(out, AF_DP_VID_MAGIC);
   memcpy(out + 4u, sid_be8, 8u);
   memcpy(out + 12u, auth, 32u);
@@ -356,22 +341,13 @@ void af_dp_aead_nonce(uint8_t out[12], uint32_t dir, uint64_t pkt_seq)
 
 static int ev_body_len(const af_dp_ev_t *ev, uint16_t *out_len)
 {
-  static const uint8_t kFix[7] = {0u, 8u, 11u, 3u, 21u, 0u, 1u};
-  if (ev->kind < AF_EV_MOUSE_ABS || ev->kind > AF_EV_SEC_INPUT)
-  {
-    return AF_DP_ERR_FORMAT;
-  }
+  static const uint8_t kFix[8] = {0u, 8u, 11u, 3u, 21u, 0u, 1u, 10u};
+  if (ev->kind < AF_EV_MOUSE_ABS || ev->kind > AF_EV_TOUCH) { return AF_DP_ERR_FORMAT; }
   if (AF_EV_TEXT_COMMIT == ev->kind)
   {
     uint16_t n = ev->u.text.utf8_len;
-    if (n > AF_DP_TEXT_MAX_BYTES)
-    {
-      return AF_DP_ERR_LIMIT;
-    }
-    if (0u == n || NULL != memchr(ev->u.text.utf8, '\0', n))
-    {
-      return AF_DP_ERR_FORMAT;
-    }
+    if (n > AF_DP_TEXT_MAX_BYTES) { return AF_DP_ERR_LIMIT; }
+    if (0u == n || NULL != memchr(ev->u.text.utf8, '\0', n)) { return AF_DP_ERR_FORMAT; }
     *out_len = (uint16_t)(2u + n);
     return AF_DP_OK;
   }
@@ -384,7 +360,11 @@ static int ev_body_len(const af_dp_ev_t *ev, uint16_t *out_len)
        (ev->u.pencil.phase > AF_PENCIL_CANCEL || !isfinite(ev->u.pencil.nx) ||
         !isfinite(ev->u.pencil.ny) || !isfinite(ev->u.pencil.pressure) ||
         !isfinite(ev->u.pencil.tilt_x) || !isfinite(ev->u.pencil.tilt_y))) ||
-      (AF_EV_SEC_INPUT == ev->kind && ev->u.sec_input.active > 1u))
+      (AF_EV_SEC_INPUT == ev->kind && ev->u.sec_input.active > 1u) ||
+      (AF_EV_TOUCH == ev->kind &&
+       (ev->u.touch.contact_id >= AF_DP_TOUCH_MAX_CONTACTS ||
+        ev->u.touch.phase > AF_TOUCH_CANCEL || !isfinite(ev->u.touch.nx) ||
+        !isfinite(ev->u.touch.ny))))
   {
     return AF_DP_ERR_FORMAT;
   }
@@ -423,6 +403,11 @@ static int ev_body_encode(const af_dp_ev_t *ev, uint8_t *dst)
   case AF_EV_SEC_INPUT:
     dst[0] = ev->u.sec_input.active;
     return AF_DP_OK;
+  case AF_EV_TOUCH:
+    dst[0] = ev->u.touch.contact_id;
+    dst[1] = ev->u.touch.phase;
+    r = put_f32_le(dst + 2u, ev->u.touch.nx) | put_f32_le(dst + 6u, ev->u.touch.ny);
+    return (0 == r) ? AF_DP_OK : AF_DP_ERR_FORMAT;
   default:
     return AF_DP_ERR_FORMAT;
   }
@@ -430,9 +415,9 @@ static int ev_body_encode(const af_dp_ev_t *ev, uint8_t *dst)
 
 static int ev_body_decode(af_dp_ev_t *ev, const uint8_t *src, uint16_t blen)
 {
-  static const uint8_t kFix[7] = {0u, 8u, 11u, 3u, 21u, 0u, 1u};
+  static const uint8_t kFix[8] = {0u, 8u, 11u, 3u, 21u, 0u, 1u, 10u};
   int r = 0;
-  if (ev->kind < AF_EV_MOUSE_ABS || ev->kind > AF_EV_SEC_INPUT ||
+  if (ev->kind < AF_EV_MOUSE_ABS || ev->kind > AF_EV_TOUCH ||
       (0u != kFix[ev->kind] && blen != kFix[ev->kind]))
   {
     return AF_DP_ERR_FORMAT;
@@ -475,6 +460,14 @@ static int ev_body_decode(af_dp_ev_t *ev, const uint8_t *src, uint16_t blen)
   case AF_EV_SEC_INPUT:
     ev->u.sec_input.active = src[0];
     return (src[0] <= 1u) ? AF_DP_OK : AF_DP_ERR_FORMAT;
+  case AF_EV_TOUCH:
+    ev->u.touch.contact_id = src[0];
+    ev->u.touch.phase = src[1];
+    r = get_f32_clamped(src + 2u, 0.0f, 1.0f, &ev->u.touch.nx) |
+        get_f32_clamped(src + 6u, 0.0f, 1.0f, &ev->u.touch.ny);
+    return (0 == r && src[0] < AF_DP_TOUCH_MAX_CONTACTS && src[1] <= AF_TOUCH_CANCEL)
+               ? AF_DP_OK
+               : AF_DP_ERR_FORMAT;
   default:
     return AF_DP_ERR_FORMAT;
   }
@@ -590,11 +583,7 @@ int af_dp_in_decode(af_dp_in_pkt_t *pkt, const uint8_t *buf, size_t len)
 
 void af_dp_replay_init(af_dp_replay_t *w)
 {
-  if (NULL != w)
-  {
-    w->max_seq = 0ull;
-    w->bitmap = 0ull;
-  }
+  if (NULL != w) { w->max_seq = 0ull; w->bitmap = 0ull; }
 }
 
 int af_dp_replay_check(af_dp_replay_t *w, uint64_t seq, int *out_is_newest)

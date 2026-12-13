@@ -7,7 +7,6 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "auth"
 
 #include "af_auth_internal.h"
@@ -564,6 +563,7 @@ static void af__pair_commit_device(dm_in uint64 u64ReplyId, dm_in const char *pc
   af_auth_hash_token(pstC->acTok, 64u, pstDev->acTokenHash);
   pstDev->u64PairedAt = (uint64)time(NULL);
   pstDev->bPasswordSaved = DM_FALSE;
+  af_auth_store_sync_snap();
 
   snprintf(g_stAfAuth.acLastPaired, sizeof(g_stAfAuth.acLastPaired), "%s", pstC->acDevName);
   af_auth_pair_close(DM_TRUE);

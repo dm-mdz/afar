@@ -1,8 +1,9 @@
 Afar (MDZ)
 Copyright 2026 MDZ
 
-The Afar Mac Agent and the wire protocol library (public/proto/af_direct_proto)
-are both licensed under the Apache License, Version 2.0.
+The Afar Host Agent (macOS & Windows), accompanying host virtual drivers
+(driver/mac/AfarMicDriver, driver/win/AfarVDD), and the wire protocol library
+(public/proto/af_direct_proto) are licensed under the Apache License, Version 2.0.
 
 Trademarks
 ----------
@@ -35,3 +36,7 @@ Third-Party Components
 6. DM / libdm (public/dm)
    License: Apache License, Version 2.0
    Upstream: https://github.com/dm-mdz/dm
+
+7. Opus / libopus 1.5.2 (public/third/opus)
+   License: BSD-3-Clause License
+   Upstream: https://opus-codec.org/ (https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz)

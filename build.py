@@ -23,6 +23,7 @@ ROOT_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = ROOT_DIR / "build"
 LIBUV_DIR = ROOT_DIR / "public" / "third" / "libuv"
 MBEDTLS_DIR = ROOT_DIR / "public" / "third" / "mbedtls"
+OPUS_DIR = ROOT_DIR / "public" / "third" / "opus"
 
 FLAGS = {"debug", "release", "mem", "asan", "tsan", "aqua", "stress"}
 
@@ -43,11 +44,60 @@ def find_cmake() -> str:
     found = shutil.which("cmake")
     if found:
         return found
-    for alt in ("/opt/homebrew/bin/cmake", "/usr/local/bin/cmake"):
+    for alt in (
+        "/opt/homebrew/bin/cmake",
+        "/usr/local/bin/cmake",
+        r"C:\Program Files\CMake\bin\cmake.exe",
+    ):
         if Path(alt).is_file():
             return alt
-    fail("cmake not found in PATH (set CMAKE=/path/to/cmake or install via Homebrew)")
+    fail("cmake not found in PATH (set CMAKE=/path/to/cmake or install CMake)")
     return ""
+
+
+def find_msvc_env() -> tuple:
+    """Locate VS 2022 Build Tools vcvars64.bat and Ninja on Windows, returning (env_dict, ninja_path)."""
+    vswhere = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe")
+    vs_root = None
+    if vswhere.is_file():
+        out = subprocess.check_output(
+            [str(vswhere), "-latest", "-products", "*", "-property", "installationPath"],
+            text=True,
+        ).strip()
+        if out:
+            vs_root = Path(out)
+    if vs_root is None:
+        for cand in (
+            Path(r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"),
+            Path(r"C:\Program Files\Microsoft Visual Studio\2022\Community"),
+            Path(r"C:\Program Files\Microsoft Visual Studio\2022\Professional"),
+            Path(r"C:\Program Files\Microsoft Visual Studio\2022\Enterprise"),
+        ):
+            if cand.is_dir():
+                vs_root = cand
+                break
+    if vs_root is None:
+        fail("Visual Studio 2022 Build Tools not found; install C++ Desktop build tools")
+    vcvars = vs_root / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
+    if not vcvars.is_file():
+        fail(f"vcvars64.bat not found under {vs_root}")
+    cmd = f'cmd.exe /d /s /c "call "{vcvars}" >nul && set"'
+    raw = subprocess.check_output(cmd, text=True, errors="replace")
+    env = os.environ.copy()
+    for line in raw.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            if k:
+                env[k] = v
+    ninja = shutil.which("ninja", path=env.get("PATH", ""))
+    if not ninja:
+        vs_ninja = vs_root / "Common7" / "IDE" / "CommonExtensions" / "Microsoft" / "CMake" / "Ninja" / "ninja.exe"
+        if vs_ninja.is_file():
+            ninja = str(vs_ninja)
+    if not ninja:
+        fail("ninja.exe not found in PATH or VS 2022 installation")
+    env["VSLANG"] = "1033"
+    return env, ninja
 
 
 class Config:
@@ -62,7 +112,8 @@ class Config:
             fail("asan and tsan are mutually exclusive; run them separately")
         if self.aqua and self.stress:
             fail("aqua and stress are mutually exclusive; run them separately")
-        self.os_target = "darwin"
+        self.is_win = sys.platform == "win32"
+        self.os_target = "windows" if self.is_win else "darwin"
         suffix = ""
         if self.mem:
             suffix += "-mem"
@@ -74,11 +125,16 @@ class Config:
             suffix += "-stress"
         if self.aqua:
             suffix += "-aqua"
-        self.out = BUILD_ROOT / f"{self.os_target}-{self.mode}{suffix}"
+        if self.is_win:
+            self.out = BUILD_ROOT / f"{self.mode}{suffix}"
+        else:
+            self.out = BUILD_ROOT / f"{self.os_target}-{self.mode}{suffix}"
         self.out_rel = self.out.relative_to(ROOT_DIR).as_posix()
         self.log_dir = self.out / "log"
         self.cmake = find_cmake()
         self.jobs = os.environ.get("JOBS") or str(os.cpu_count() or 4)
+        self.win_env = None
+        self.ninja = None
 
     def san_cflags(self) -> str:
         if self.asan:
@@ -106,10 +162,10 @@ class Config:
         return args
 
 
-def run_logged(cfg: Config, name: str, args: list) -> None:
+def run_logged(cfg: Config, name: str, args: list, env: dict = None) -> None:
     cfg.log_dir.mkdir(parents=True, exist_ok=True)
     logfile = cfg.log_dir / f"{name}.log"
-    p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     assert p.stdout is not None
     with open(logfile, "wb") as lf:
         for line in p.stdout:
@@ -180,6 +236,47 @@ def build_third_party(cfg: Config) -> None:
             "--target", "mbedtls", "mbedx509", "mbedcrypto", "-j", cfg.jobs
         ])
 
+    # 3. libopus 1.5.2 (static lib for audio codec)
+    opus_dir = cfg.out / "opus"
+    opus_lib = opus_dir / "libopus.a"
+    if not opus_lib.is_file():
+        say(f"building libopus 1.5.2 ({cmake_type})...")
+        opus_flags = f"{prefix_map} {san}".strip()
+        c_args = [
+            cfg.cmake, *gen, "-S", str(OPUS_DIR), "-B", str(opus_dir),
+            f"-DCMAKE_BUILD_TYPE={cmake_type}",
+            "-DBUILD_SHARED_LIBS=OFF",
+            "-DOPUS_BUILD_SHARED_LIBRARY=OFF",
+            "-DOPUS_BUILD_TESTING=OFF",
+            "-DBUILD_TESTING=OFF",
+            "-DOPUS_BUILD_PROGRAMS=OFF",
+            "-DOPUS_DRED=OFF",
+            "-DOPUS_OSCE=OFF",
+            "-DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF",
+            "-DOPUS_INSTALL_CMAKE_CONFIG_MODULE=OFF",
+            f"-DCMAKE_C_FLAGS={opus_flags}",
+        ]
+        cmake_configure(cfg, "opus-configure", opus_dir, c_args)
+        run_logged(cfg, "opus-build", [cfg.cmake, "--build", str(opus_dir), "--target", "opus", "-j", cfg.jobs])
+
+
+
+def win_ensure_configured(cfg: Config, build_tests: bool) -> None:
+    if cfg.win_env is None:
+        cfg.win_env, cfg.ninja = find_msvc_env()
+    cmake_type = "Release" if cfg.mode == "release" else "Debug"
+    args = [
+        cfg.cmake, "-G", "Ninja",
+        "-S", str(ROOT_DIR),
+        "-B", str(cfg.out),
+        f"-DCMAKE_MAKE_PROGRAM={cfg.ninja}",
+        "-DCMAKE_C_COMPILER=cl",
+        f"-DCMAKE_BUILD_TYPE={cmake_type}",
+        f"-DAF_MEM_DEBUG={'ON' if cfg.mem else 'OFF'}",
+        f"-DAF_BUILD_TESTS={'ON' if build_tests else 'OFF'}",
+    ]
+    say(f"configuring Windows CMake ({cmake_type}, mem={'on' if cfg.mem else 'off'}) -> {cfg.out_rel}")
+    run_logged(cfg, "cmake-configure", args, env=cfg.win_env)
 
 
 def cmd_check() -> None:
@@ -191,6 +288,17 @@ def cmd_check() -> None:
 
 
 def cmd_build(cfg: Config) -> None:
+    if cfg.is_win:
+        win_ensure_configured(cfg, build_tests=False)
+        say(f"building afar-agent.exe -> {cfg.out_rel}")
+        run_logged(
+            cfg,
+            "build",
+            [cfg.cmake, "--build", str(cfg.out), "--target", "afar-agent", "-j", cfg.jobs],
+            env=cfg.win_env,
+        )
+        say("build PASSED")
+        return
     build_third_party(cfg)
     say(f"building all -> {cfg.out_rel}")
     run_logged(cfg, "build", cfg.make_args() + ["all"])
@@ -198,6 +306,29 @@ def cmd_build(cfg: Config) -> None:
 
 
 def cmd_test(cfg: Config, filters: list) -> None:
+    if cfg.is_win:
+        win_ensure_configured(cfg, build_tests=True)
+        say(f"building Windows targets & unit tests -> {cfg.out_rel}")
+        run_logged(
+            cfg,
+            "build-tests",
+            [cfg.cmake, "--build", str(cfg.out), "-j", cfg.jobs],
+            env=cfg.win_env,
+        )
+        ctest = str(Path(cfg.cmake).with_name("ctest.exe"))
+        if not Path(ctest).is_file():
+            ctest = shutil.which("ctest") or "ctest"
+        c_args = [ctest, "--test-dir", str(cfg.out), "--output-on-failure"]
+        if filters:
+            c_args.extend(["-R", "|".join(filters)])
+        say("running CTest suite...")
+        t0 = time.monotonic()
+        r = subprocess.run(c_args, cwd=str(ROOT_DIR), env=cfg.win_env)
+        dt = time.monotonic() - t0
+        if r.returncode != 0:
+            fail(f"Windows CTest suite failed (exit {r.returncode}) in {dt:.2f}s")
+        say(f"Windows CTest suite PASSED in {dt:.2f}s")
+        return
     build_third_party(cfg)
     if cfg.aqua:
         target, list_target = "aqua-tests", "list-aqua-tests"

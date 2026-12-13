@@ -7,28 +7,23 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "store"
 
+#include "af_modules.h"
 #include "af_store.h"
+#include "plat/af_plat.h"
 #include <dm.h>
 #include <dm/json.h>
 #include <dm/log.h>
 #include <dm/pool.h>
 
-#include <errno.h>
-#include <fcntl.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 static char g_acDataDir[512];
 static af_config_st g_stCfg;
 static af_state_st g_stState;
-static _Atomic uint32 g_u32TmpSeq = 0u;
 
 static void af__store_defaults(void)
 {
@@ -38,11 +33,12 @@ static void af__store_defaults(void)
   g_stCfg.bMirror = DM_TRUE;
   g_stCfg.au32IpadPixels[0] = 2360u;
   g_stCfg.au32IpadPixels[1] = 1640u;
-  g_stCfg.u16Port = 47911u;
+  g_stCfg.u16Port = AF_DEFAULT_PORT;
 
   memset(&g_stState, 0, sizeof(g_stState));
   snprintf(g_stState.acScale, sizeof(g_stState.acScale), "default");
   snprintf(g_stState.acPlan, sizeof(g_stState.acPlan), "auto");
+  snprintf(g_stState.acDefaultDisplayMode, sizeof(g_stState.acDefaultDisplayMode), "extend");
   g_stState.bKeyboardAuto = DM_TRUE;
 }
 
@@ -57,91 +53,19 @@ static void af__copy_str(dm_out char *pcDst, dm_in size_t uCap, dm_in yyjson_val
 
 static char *af__read_file(dm_in const char *pcPath, dm_out size_t *puLen)
 {
-  FILE *pf = fopen(pcPath, "rb");
-  long lSz = 0;
-  char *pcBuf = NULL;
+  uint8 *pu8Buf = NULL;
 
   *puLen = 0u;
-  if (NULL == pf)
+  if (DM_SUCCESS != af_plat_read_file(pcPath, 1024u * 1024u, &pu8Buf, puLen))
   {
     return NULL;
   }
-  if ((0 != fseek(pf, 0, SEEK_END)) || ((lSz = ftell(pf)) < 0) || (lSz > (1024L * 1024L)))
-  {
-    fclose(pf);
-    return NULL;
-  }
-  rewind(pf);
-  pcBuf = (char *)dm_malloc_tag((size_t)lSz + 1u, DM_MEM_TAG_JSON);
-  if (NULL == pcBuf)
-  {
-    fclose(pf);
-    return NULL;
-  }
-  if ((lSz > 0) && ((size_t)lSz != fread(pcBuf, 1u, (size_t)lSz, pf)))
-  {
-    dm_free_tag(pcBuf);
-    fclose(pf);
-    return NULL;
-  }
-  pcBuf[lSz] = '\0';
-  fclose(pf);
-  *puLen = (size_t)lSz;
-  return pcBuf;
+  return (char *)pu8Buf;
 }
 
 int af_store_write_atomic(dm_in const char *pcPath, dm_in const void *pvData, dm_in size_t uLen)
 {
-  char acTmp[640];
-  int iFd = -1;
-  size_t uOff = 0u;
-  const uint8 *pu8 = (const uint8 *)pvData;
-  int iN = 0;
-
-  if ((NULL == pcPath) || ((uLen > 0u) && (NULL == pvData)))
-  {
-    return DM_INVALID;
-  }
-  uint32 u32Seq = atomic_fetch_add(&g_u32TmpSeq, 1u) + 1u;
-  iN = snprintf(acTmp, sizeof(acTmp), "%s.tmp.%d.%u", pcPath, (int)getpid(), u32Seq);
-  if ((iN <= 0) || ((size_t)iN >= sizeof(acTmp)))
-  {
-    return DM_TOO_BIG;
-  }
-  iFd = open(acTmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-  if (iFd < 0)
-  {
-    return DM_IO;
-  }
-  while (uOff < uLen)
-  {
-    ssize_t iW = write(iFd, pu8 + uOff, uLen - uOff);
-    if (iW < 0)
-    {
-      if (EINTR == errno) { continue; }
-      close(iFd);
-      (void)unlink(acTmp);
-      return DM_IO;
-    }
-    uOff += (size_t)iW;
-  }
-  if ((0 != fsync(iFd)) || (0 != fchmod(iFd, 0600)))
-  {
-    close(iFd);
-    (void)unlink(acTmp);
-    return DM_IO;
-  }
-  if (0 != close(iFd))
-  {
-    (void)unlink(acTmp);
-    return DM_IO;
-  }
-  if (0 != rename(acTmp, pcPath))
-  {
-    (void)unlink(acTmp);
-    return DM_IO;
-  }
-  return DM_SUCCESS;
+  return af_plat_write_atomic(pcPath, pvData, uLen);
 }
 
 static void af__parse_config_json(dm_in const char *pcPath)
@@ -243,6 +167,73 @@ static void af__parse_one_ipad_sizes(dm_in yyjson_val *pstKey, dm_in yyjson_val 
   }
 }
 
+static void af__parse_one_layout_entry(dm_in yyjson_val *pstKey, dm_in yyjson_val *pstVal)
+{
+  af_layout_save_entry_st *pstE = NULL;
+  size_t uIdx = 0u;
+  size_t uMax = 0u;
+  yyjson_val *pstItem = NULL;
+
+  if ((g_stState.u32LayoutCnt >= AF_LAYOUT_SAVE_MAX) || (!yyjson_is_arr(pstVal)))
+  {
+    return;
+  }
+  pstE = &g_stState.astLayouts[g_stState.u32LayoutCnt];
+  memset(pstE, 0, sizeof(*pstE));
+  af__copy_str(pstE->acComboKey, sizeof(pstE->acComboKey), pstKey);
+  if ('\0' == pstE->acComboKey[0])
+  {
+    return;
+  }
+  yyjson_arr_foreach(pstVal, uIdx, uMax, pstItem)
+  {
+    yyjson_val *pstK = NULL;
+    yyjson_val *pstX = NULL;
+    yyjson_val *pstY = NULL;
+    yyjson_val *pstM = NULL;
+    af_layout_save_item_st *pstDst = NULL;
+    if ((pstE->u32ItemCnt >= AF_LAYOUT_MAX) || (!yyjson_is_obj(pstItem)))
+    {
+      continue;
+    }
+    pstK = yyjson_obj_get(pstItem, "key");
+    pstX = yyjson_obj_get(pstItem, "x");
+    pstY = yyjson_obj_get(pstItem, "y");
+    pstM = yyjson_obj_get(pstItem, "main");
+    if ((!yyjson_is_str(pstK)) || (!yyjson_is_int(pstX)) || (!yyjson_is_int(pstY)))
+    {
+      continue;
+    }
+    pstDst = &pstE->astItems[pstE->u32ItemCnt++];
+    af__copy_str(pstDst->acKey, sizeof(pstDst->acKey), pstK);
+    pstDst->i32X = (int32)yyjson_get_sint(pstX);
+    pstDst->i32Y = (int32)yyjson_get_sint(pstY);
+    pstDst->bMain = (yyjson_is_bool(pstM) && yyjson_get_bool(pstM)) ? DM_TRUE : DM_FALSE;
+  }
+  if (pstE->u32ItemCnt > 0u)
+  {
+    g_stState.u32LayoutCnt++;
+  }
+}
+
+static void af__parse_state_layouts(dm_in yyjson_val *pstRoot)
+{
+  yyjson_val *pstObj = yyjson_obj_get(pstRoot, "display_layouts");
+  yyjson_val *pstKey = NULL;
+  yyjson_val *pstVal = NULL;
+  size_t uIdx = 0u;
+  size_t uMax = 0u;
+
+  if (!yyjson_is_obj(pstObj))
+  {
+    return;
+  }
+  yyjson_obj_foreach(pstObj, uIdx, uMax, pstKey, pstVal)
+  {
+    af__parse_one_layout_entry(pstKey, pstVal);
+  }
+}
+
 static void af__parse_state_maps(dm_in yyjson_val *pstRoot)
 {
   yyjson_val *pstObj = NULL;
@@ -307,6 +298,41 @@ static void af__parse_state_maps(dm_in yyjson_val *pstRoot)
   }
 }
 
+static void af__parse_state_bools(dm_in yyjson_val *pstRoot)
+{
+  yyjson_val *pstV = NULL;
+
+  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "keyboard_auto"))))
+  {
+    g_stState.bKeyboardAuto = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
+  }
+  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "keyboard_taken"))))
+  {
+    g_stState.bKeyboardTaken = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
+  }
+  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "user_off"))))
+  {
+    g_stState.bUserOff = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
+  }
+  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "no_boot_connect"))))
+  {
+    g_stState.bNoBootConnect = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
+  }
+  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "setup_done"))))
+  {
+    g_stState.bSetupDone = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
+  }
+  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "anti_unplug"))))
+  {
+    g_stState.bAntiUnplug = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
+  }
+  pstV = yyjson_obj_get(pstRoot, "default_display_mode");
+  if (yyjson_is_str(pstV))
+  {
+    (void)af_store_set_default_display_mode(yyjson_get_str(pstV));
+  }
+}
+
 static void af__parse_state_json(dm_in const char *pcPath)
 {
   size_t uLen = 0u;
@@ -341,30 +367,7 @@ static void af__parse_state_json(dm_in const char *pcPath)
     af__copy_str(g_stState.stKeyboard.acName, sizeof(g_stState.stKeyboard.acName),
                  yyjson_obj_get(pstV, "name"));
   }
-  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "keyboard_auto"))))
-  {
-    g_stState.bKeyboardAuto = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
-  }
-  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "keyboard_taken"))))
-  {
-    g_stState.bKeyboardTaken = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
-  }
-  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "user_off"))))
-  {
-    g_stState.bUserOff = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
-  }
-  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "no_boot_connect"))))
-  {
-    g_stState.bNoBootConnect = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
-  }
-  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "setup_done"))))
-  {
-    g_stState.bSetupDone = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
-  }
-  if (yyjson_is_bool((pstV = yyjson_obj_get(pstRoot, "anti_unplug"))))
-  {
-    g_stState.bAntiUnplug = yyjson_get_bool(pstV) ? DM_TRUE : DM_FALSE;
-  }
+  af__parse_state_bools(pstRoot);
   if (yyjson_is_arr((pstV = yyjson_obj_get(pstRoot, "desk_mode"))) && (4u == yyjson_arr_size(pstV)))
   {
     uint32 k = 0u;
@@ -384,7 +387,40 @@ static void af__parse_state_json(dm_in const char *pcPath)
     g_stState.stOrigSs.iSec = yyjson_is_int(pstSec) ? (int)yyjson_get_int(pstSec) : 0;
   }
   af__parse_state_maps(pstRoot);
+  af__parse_state_layouts(pstRoot);
   yyjson_doc_free(pstDoc);
+}
+
+static void af__serialize_state_layouts(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_mut_val *pstRoot,
+                                        dm_in const af_state_st *pstSt)
+{
+  yyjson_mut_val *pstObj = yyjson_mut_obj(pstDoc);
+  uint32 u32N =
+      (pstSt->u32LayoutCnt < AF_LAYOUT_SAVE_MAX) ? pstSt->u32LayoutCnt : AF_LAYOUT_SAVE_MAX;
+  uint32 i = 0u;
+
+  for (i = 0u; i < u32N; i++)
+  {
+    const af_layout_save_entry_st *pstE = &pstSt->astLayouts[i];
+    yyjson_mut_val *pstArr = yyjson_mut_arr(pstDoc);
+    uint32 u32M = (pstE->u32ItemCnt < AF_LAYOUT_MAX) ? pstE->u32ItemCnt : AF_LAYOUT_MAX;
+    uint32 k = 0u;
+    if (('\0' == pstE->acComboKey[0]) || (0u == u32M))
+    {
+      continue;
+    }
+    for (k = 0u; k < u32M; k++)
+    {
+      yyjson_mut_val *pstIt = yyjson_mut_obj(pstDoc);
+      yyjson_mut_obj_add_str(pstDoc, pstIt, "key", pstE->astItems[k].acKey);
+      yyjson_mut_obj_add_sint(pstDoc, pstIt, "x", pstE->astItems[k].i32X);
+      yyjson_mut_obj_add_sint(pstDoc, pstIt, "y", pstE->astItems[k].i32Y);
+      yyjson_mut_obj_add_bool(pstDoc, pstIt, "main", pstE->astItems[k].bMain ? true : false);
+      yyjson_mut_arr_add_val(pstArr, pstIt);
+    }
+    yyjson_mut_obj_add_val(pstDoc, pstObj, pstE->acComboKey, pstArr);
+  }
+  yyjson_mut_obj_add_val(pstDoc, pstRoot, "display_layouts", pstObj);
 }
 
 static void af__serialize_state_maps(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_mut_val *pstRoot,
@@ -443,6 +479,7 @@ static void af__serialize_state_maps(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_
     yyjson_mut_obj_add_val(pstDoc, pstObj, pstSt->astDispModes[i].acKey, pstArr);
   }
   yyjson_mut_obj_add_val(pstDoc, pstRoot, "display_modes", pstObj);
+  af__serialize_state_layouts(pstDoc, pstRoot, pstSt);
 }
 
 static char *af__serialize_state(dm_in const af_state_st *pstSt, dm_out size_t *puLen)
@@ -472,6 +509,8 @@ static char *af__serialize_state(dm_in const af_state_st *pstSt, dm_out size_t *
   yyjson_mut_obj_add_bool(pstDoc, pstRoot, "setup_done", pstSt->bSetupDone ? true : false);
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "plan", pstSt->acPlan);
   yyjson_mut_obj_add_bool(pstDoc, pstRoot, "anti_unplug", pstSt->bAntiUnplug ? true : false);
+  yyjson_mut_obj_add_str(pstDoc, pstRoot, "default_display_mode",
+                         (0 == strcmp(pstSt->acDefaultDisplayMode, "mirror")) ? "mirror" : "extend");
   if (pstSt->bHasDeskMode)
   {
     yyjson_mut_val *pstD = yyjson_mut_arr(pstDoc);
@@ -678,3 +717,18 @@ const af_config_st *af_store_cfg(void) { return &g_stCfg; }
 af_config_st *af_store_cfg_mut(void) { return &g_stCfg; }
 af_state_st *af_store_state_mut(void) { return &g_stState; }
 const af_state_st *af_store_state(void) { return &g_stState; }
+
+const char *af_store_default_display_mode(void)
+{
+  return (0 == strcmp(g_stState.acDefaultDisplayMode, "mirror")) ? "mirror" : "extend";
+}
+
+int af_store_set_default_display_mode(dm_in const char *pcMode)
+{
+  if ((NULL == pcMode) || ((0 != strcmp(pcMode, "extend")) && (0 != strcmp(pcMode, "mirror"))))
+  {
+    return DM_INVALID;
+  }
+  snprintf(g_stState.acDefaultDisplayMode, sizeof(g_stState.acDefaultDisplayMode), "%s", pcMode);
+  return DM_SUCCESS;
+}

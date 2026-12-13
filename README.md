@@ -1,4 +1,9 @@
-# Afar · Mac 端（v0.6.0）
+# Afar · Host 端（macOS / Windows · v0.6.2）
+
+<p align="center">
+  <strong>让吃灰的 iPad，1 分钟变成你的 Mac + Windows 超低延迟触控副屏与无线麦克风</strong><br>
+  <sub>完全免费 · 无订阅 · 无广告 · 不限同一 Apple 账号 · 零云端纯局域网/USB 直连 · Apache-2.0 开源宿主</sub>
+</p>
 
 <p align="center">
   <a href="https://apps.apple.com/app/id6834720178"><img src="https://img.shields.io/badge/App%20Store-Free%20(iPadOS%2027+)-111111?style=for-the-badge&logo=apple&logoColor=FFE45C" alt="App Store"></a>
@@ -7,139 +12,190 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" alt="Afar 0.6.0 Demo — Turn your iPad into a dual-mode Daily direct-stream and native Sidecar Pro Draw display for a headless Mac mini" width="760">
+  <img src="assets/demo.gif" alt="Afar 0.6.2 Demo — Turn your iPad into a free low-latency touch display & wireless mic for macOS and Windows" width="760">
 </p>
 
 <p align="center">
-  <a href="#中文">中文</a> · <a href="#english">English</a> · <a href="https://apps.apple.com/app/id6834720178">iPad App (App Store)</a> · <a href="https://github.com/dm-mdz/afar/releases/latest">Download Mac DMG</a>
+  <a href="#中文">中文介绍</a> · <a href="#english">English</a> · <a href="https://apps.apple.com/app/id6834720178">免费下载 iPad App</a> · <a href="https://github.com/dm-mdz/afar/releases/latest">下载 Mac / Windows 安装包</a>
 </p>
 
 ---
 
 ## 中文
 
-**iPad 点一下，就成为没接显示器的 Mac（比如家里的 Mac mini）的双模触控屏：日常低延迟直连 + 原生随航画板。**
+> **完全免费，零内购、零订阅、零云端追踪。** 做 Afar 的初衷很简单——让手边的 iPad 真正用起来，不再为副屏软件按年交订阅费。如果它帮到了你，欢迎点一个 **Star** 或在 App Store 留一句好评，这就是作者持续更新的最大动力。
+
+### 3 步 1 分钟上手
+
+1. **装电脑端**：在 [Releases](../../releases) 下载对应的 **macOS 安装包（已公证 `Afar-0.6.2.dmg`）** 或 **Windows 安装包**并运行；
+2. **装 iPad 端**：在 [App Store](https://apps.apple.com/app/id6834720178) 免费下载 **Afar**；
+3. **点一下开用**：同一 Wi-Fi 或插一根 USB-C 线，在 iPad 上输入一次性配对码，**1 秒连接变成触控副屏**。
 
 <p align="center">
-  <img src="assets/hero.jpg" alt="Headless Mac mini + iPad Dual-Mode Setup" width="720">
+  <img src="assets/hero.jpg" alt="Headless Mac & Windows + iPad Setup" width="720">
 </p>
 
-这个仓库是 Afar `0.6.0` 的 **Mac 端常驻程序**（纯 C11 + 轻量原生 Objective-C，小体积已公证 DMG、极低内存占用）和 **Apache-2.0 协议开源的通信与二进制线协议库**（`public/proto/af_direct_proto/`）。配套的 iPad App 免费发布于 [App Store](https://apps.apple.com/app/id6834720178)，不在本仓库。
+### 为什么选 Afar v0.6.2？（一表看懂差距）
 
-**下载**：Mac 端到本仓库的 [Releases](../../releases) 页下载已公证的 `Afar-0.6.0.dmg`；iPad 端到 [App Store](https://apps.apple.com/app/id6834720178) 免费下载。
+| 能力 | **Afar v0.6.2（完全免费）** | Apple 原生随航（Sidecar） | 商业副屏软件（Duet / Luna 等） |
+|---|---|---|---|
+| 费用与订阅 | **完全免费、无广告、无内购** | 免费（仅限苹果生态） | 买断昂贵或按年付费订阅 |
+| 支持电脑系统 | **macOS + Windows 双端通吃** | 仅 macOS | 部分跨平台（高阶功能多收费） |
+| 账号与距离限制 | **不限 Apple 账号，局域网/USB-C 均可** | 必须同一 Apple 账户 + 10 米内 | 视产品而定，部分需注册云账号 |
+| 不接显示器（无头主机） | **原生支持（Mac 虚拟屏 + Windows 开源 `AfarVDD`）** | 不稳定，常需买 HDMI 欺骗器 | 部分需购买专用硬件插头 |
+| 双向声音 + 无线麦 | **支持（电脑声音下传 + iPad 变无线麦克风）** | 仅单向播放，不支持麦克风 | 多数不支持或高阶版收费 |
+| 专业画板（原生随航） | **支持（Mac 端一键热切换原生随航）** | 原生支持 | 不支持 |
+| 开源与隐私透明 | **宿主与虚拟驱动 Apache-2.0 开源，零云端** | 闭源 | 闭源 |
 
-### 双模式与核心特性
-- **「日常 / Daily」直连模式（0.6.0 新增）**：
-  - **低延迟 HEVC 硬件串流**：基于 Apple `ScreenCaptureKit` + `VideoToolbox` 硬件编码，支持动态码率自适应、静帧高清锐化与零云端局域网加密直传（亦支持 USB-C 有线直连）。
-  - **零蓝牙全输入并发**：直接透传连接在 iPad 上的物理键盘（含 UTF-8 输入法文本）、鼠标、妙控板/触控手势与 Apple Pencil，无需交接蓝牙键盘，也**不受随航同一 Apple 账户与 10 米距离限制**。
-- **「画板 / Pro Draw」模式（原生 Sidecar）**：
-  - 一键拉起或热切换至 Apple 原生随航，保留原厂 Apple Pencil 压感与专业绘图手感；支持开机/点击自动连接、断连重连及跨重启保留手动断开状态。
-  - 保留经典蓝牙键盘自动交接能力（仅用于画板模式）。
-- **没接显示器也能用**：内置 HiDPI 虚拟屏与防休眠，支持三档显示大小（更大文字 / 默认 / 更多空间）、远程桌面高清保护（`extra_sizes`）、插回外接显示器自动恢复分辨率，以及菜单栏「防拔线（保留虚拟屏）」开关。
-- **菜单栏、设置向导与中英双语**：状态展示、模式一键断开/切换、配对新 iPad、引导系统设置，并自动跟随系统语言与提供一键 `中 / EN` 切换。
-- **老版本无损升级**：沿用既有 `config.json` / `config.toml` 自动迁移、TLS 证书与已配对设备，免重新配对。
+### v0.6.2 重磅升级亮点
 
-### macOS 权限说明（按需最小授权）
-| 权限 | 适用模式 | 说明 |
-|---|---|---|
-| 屏幕录制 | **仅日常模式** | 通过 ScreenCaptureKit 捕获虚拟屏画面并经局域网 ChaCha20-Poly1305 AEAD 加密直传至你的 iPad，**零云端中转、零落盘录像**。**仅用画板模式可不授权。** |
-| 辅助功能 | **仅日常模式** | 仅在直连会话活跃时注入键鼠、触控与 Apple Pencil 事件；会话结束或断线立即释放全部按键（系统密码框/SecureInput 期间于 iPad 端提示安全输入态，绝不记录或缓存任何按键内容）。**仅用画板模式可不授权。** |
-| 蓝牙 | **仅画板模式** | 仅用于画板（Sidecar）模式的经典蓝牙键盘交接；日常模式完全不需要蓝牙。 |
-| 本地网络 / 系统事件 | 双模式 | 用于局域网 Bonjour 发现与配对，以及设置向导与远程重启。 |
+- **一台 iPad 同时掌控 Mac + Windows（多机秒切）**：
+  - 全面新增 **Windows 10/11 原生宿主**，与 macOS 统一体验；多台电脑在 iPad 首页一键直连、串流中 HUD 直接秒切，不用反复拔线配对。
+- **不接显示器也能直接当主屏（双端虚拟屏 + 可视化摆位）**：
+  - **macOS**：内置 HiDPI 虚拟屏、防休眠、镜像/扩展无缝切换与插回外接屏自动恢复。
+  - **Windows**：自研并开源纯用户态虚拟显示驱动 **`AfarVDD`**（`driver/win/AfarVDD/`，UMDF2 + IddCx），支持多分辨率/高刷扩展屏、跨显卡镜像与可视化拖拽排布屏幕位置。
+- **实测级低延迟 + 超轻资源开销**：
+  - `2360×1640@60fps` 原生 iPad 满屏硬件 HEVC 编码（macOS `ScreenCaptureKit + VideoToolbox` / Windows `DXGI + Media Foundation`）。
+  - 实测主机编码延迟约 **`10–14 ms`**，USB-C 端到端约 **`20–30 ms`**（5GHz Wi-Fi 约 **`25–38 ms`**）；活跃串流下整机 CPU 占用不到 **`1%`**，静态画面 GPU 近乎 **`0%`**，笔记本不发热、风扇不狂转。
+- **双向 48kHz 加密音麦（iPad 变身电脑无线麦克风）**：
+  - **听电脑声音**：低延迟 Opus 加密推流 + 静音省带宽，看剧刷课不断音。
+  - **用 iPad 当麦克风（默认关闭、按需开启）**：开会、语音输入、和 AI 对话不用再戴领夹麦！macOS 走自研零 kext 纯用户态 `AfarMicDriver`；Windows 经 WASAPI 精准桥接官方虚拟声卡（如 VB-CABLE），绝不误走物理扬声器。
+- **像原生平板一样好用的桌面触控体验**：
+  - **Windows 原生 10 指多点触控**：系统级多指注入，支持任意上下左右多屏摆位坐标不偏移，并同步光标防止长按弹窗跑偏。
+  - **Mac 空间语义分流 + 边框磁吸缩放**：独创窗口四边 `22pt` 外扩磁吸抓手与标题栏直拖，连 Chrome / Electron 重型窗口也能像原生应用一样单指拉边调大小，正文滑屏自带 60Hz 丝滑惯性。
+  - **全套高频办公细节**：iPad 悬浮快捷胶囊（`Cmd/Ctrl` 组合键 + 退格等）、截图与文字剪贴板互传、HUD 电量一键固定常显、Apple Pencil 压感悬停、零蓝牙全输入并发，以及 Mac 端一键切换原生随航「画板模式」。
 
-### 设备要求
-| | 要求 |
+### 适合哪些人立刻用起来？
+
+- **Mac mini / 家里无头主机玩家**：不用买副屏或 HDMI 欺骗器，iPad 点一下直接开干；
+- **Mac + Windows 双机办公/开发者**：一台 iPad 兼顾公司 Windows 和家里 Mac，切机只需 1 秒；
+- **移动办公 / 咖啡厅 / 床上刷电脑**：把旧 iPad 盘活成高分触控扩展屏，附带双向声音和语音输入；
+- **注重隐私的极客**：纯 C11 轻量核心，0 云端中转、0 账号登录、0 遥测，所有代码可自行审计与编译。
+
+### 仓库内容与设备要求
+
+本仓库包含 Afar `0.6.2` 的 **macOS + Windows 双端被控宿主常驻程序**（纯 C11 核心 + 轻量原生平台层，Apache-2.0 开源）、配套开源虚拟驱动（`driver/mac/AfarMicDriver/`、`driver/win/AfarVDD/`），以及 **零依赖 Apache-2.0 独立协议库**（`public/proto/af_direct_proto/`）。配套的 iPad 客户端以免费软件形式发布于 [App Store](https://apps.apple.com/app/id6834720178)（不开源，不在此仓库）。
+
+| 设备 | 最低要求 |
 |---|---|
-| Mac | Apple 芯片，macOS 27 及以上 |
-| iPad | iPadOS 27 及以上 |
-| 网络与随航 | 同一局域网（或 USB-C 直连）；仅「画板」模式额外要求随航自身条件（同一 Apple 账户、蓝牙/Wi-Fi/接力开启、10 米内） |
+| macOS 宿主机 | Apple 芯片，macOS 27 及以上 |
+| Windows 宿主机 | Windows 10 / 11（64 位 x64），建议具备 HEVC 硬件编码 GPU |
+| iPad 客户端 | iPadOS 27 及以上（App Store 免费下载） |
+| 连接方式 | 同一局域网 Wi-Fi 或 USB-C 有线直连（仅 macOS「画板」原生随航额外需要同一 Apple 账户与蓝牙/接力） |
 
-### 编译和安装
-需要 Xcode 命令行工具（`clang`、`make`）、`cmake` 与 `python3`（无 Rust 依赖，全部 C 依赖 `libuv / mbedTLS / llhttp / yyjson / monocypher / libdm` 及独立协议库 `af_direct_proto` 均已随仓内嵌）。
+### 权限与安全设计（按需最小授权、零云端）
+
+- **零云端、零落盘录像/录音**：画面、音频与输入全部在你的局域网或 USB-C 直连完成，绝不经过第三方服务器。
+- **5 把独立密钥全链路 AEAD 加密**：配对默认关闭，开启后 10 分钟内通过 **EC-JPAKE** + 证书 SHA-256 指纹完成绑定（错 5 次指数退避锁定）；每次会话现算主密钥并派生视频、输入、控制、音频下行、音频上行 5 把 HKDF-SHA256 子密钥，全程 **ChaCha20-Poly1305 AEAD** + 防重放窗加密；macOS 自动检测 Apple SecureInput 密码框状态，断线立即 `RELEASE_ALL`。
+- **最小权限原则**：macOS 仅用画板模式无需屏幕录制与辅助功能权限；日常模式与 Windows 端完全不需要蓝牙。完整说明见 [SECURITY.md](SECURITY.md) 与 [PRIVACY.md](PRIVACY.md)。
+
+### 开发者：从源码编译（纯 C11，无 Rust 依赖）
+
+全部第三方 C 依赖（`libuv`、`mbedTLS`、`llhttp`、`yyjson`、`monocypher`、`opus / libopus 1.5.2`、`libdm` 及 `af_direct_proto`）均已内嵌在 `public/` 下。
+
+#### 1. macOS 宿主端
+需要 Xcode 命令行工具、`cmake`（3.20+）与 `python3`：
 
 ```bash
 python3 build.py check          # L0 静态门禁检查
-python3 build.py build release  # 编译 Release 二进制
-./script/make-app.sh            # 生成 build/dist/Afar.app 和 Afar-0.6.0.dmg
+python3 build.py build release  # 编译 Release 二进制（含 libuv / mbedTLS / opus）
+./script/make-app.sh            # 生成 build/dist/Afar.app 和 Afar-0.6.2.dmg
 ```
 
-打开 dmg，把 **Afar** 拖进「应用程序」，再从「应用程序」里打开：自动装好开机自启，并弹出「设置 Afar」向导。
+- 无 Developer ID 证书时默认临时签名（ad-hoc）；有证书时支持 `./script/make-app.sh --sign "Developer ID Application: …" --notarize <keychain-profile>`（凭据不入仓）。
+- 配置与日志：`~/Library/Application Support/Afar/config.json`（默认端口 `47911`）与 `agent.log`。
 
-- 无 Developer ID 时为临时签名（ad-hoc），首次打开需在「系统设置 › 隐私与安全性」点「仍要打开」。
-- 有 Developer ID 证书时：`./script/make-app.sh --sign "Developer ID Application: …" --notarize <keychain-profile>`。签名证书与公证凭据**只在打包时传入，不进入仓库**。
-- 配置文件：`~/Library/Application Support/Afar/config.json`（默认端口 `47911`）；日志：`~/Library/Application Support/Afar/agent.log`。
-- 命令行：`/Applications/Afar.app/Contents/MacOS/afar-agent run | install | uninstall | pair-code | ipads | connect [名称] | disconnect | displays | bt-dump | setup | status | config`。
+#### 2. Windows 宿主端
+需要 Visual Studio 2022 Build Tools（MSVC C11 + Ninja）、`cmake`（3.20+）与 `python3`：
 
-### Apache-2.0 独立协议库（`public/proto/af_direct_proto/`）
-- **目录内容**：`public/proto/af_direct_proto/`（含独立 [Apache-2.0 LICENSE](public/proto/af_direct_proto/LICENSE)、`af_direct_proto.h`、`af_direct_proto.c`、`af_vid_udp.h`、`af_vid_udp.c`、`af_direct_proto.mk`）。
-- **零外部依赖**：纯 C11 编写，不依赖 OS API、不依赖 `libdm` 或加密库，完整定义并编解码日常模式的 24B 视频帧头、HEVC `CONFIG`/HVCC 校验、UDP 视频分片与交错 XOR FEC、32B UDP 输入明文头及离散键鼠/触控/Pencil/UTF-8 事件 TLV，可供任何兼容客户端按 Apache-2.0 协议直接集成。
+```powershell
+python build.py check           # L0 静态门禁检查
+python build.py build release   # 编译 build\release\afar-agent.exe
+```
 
-### 安全设计
-- **局域网直连、零云端、零落盘录像**；默认关闭配对，仅主动打开后的 10 分钟内通过 **EC-JPAKE** + 双方证书 SHA-256 指纹核验完成配对，错 5 次触发指数退避锁定。
-- **HTTPS 控制面**：独立线程 mbedTLS TLS 1.3 + 自签叶证书 SHA-256 钉扎 + 敏感 JSON/缓冲区释放前安全擦零。
-- **日常模式双通道独立加密**：UDP 视频流（ChaCha20-Poly1305 AEAD + 交错 XOR FEC + 加密 `HELLO`/`KEEPALIVE`/`BYE` 握手与单客锁定 + 64-bit 滑动防重放窗）与 UDP 控制/输入流（ChaCha20-Poly1305 AEAD + 16B 外层头 AAD + 12B 方向隔离 Nonce + 64-bit 滑动防重放窗）；每次会话经 HKDF-SHA256 独立派生三把子密钥，严禁跨重连复用。
-- **输入安全**：周期检测 Apple SecureInput 状态并在 iPad 端展示安全输入提示（绝不记录、缓存或上传任何按键内容）；断线、退后台、取消配对或看门狗超时自动触发 `RELEASE_ALL` 释放全部按键状态。
-- 完整说明见 [SECURITY.md](SECURITY.md) 与 [PRIVACY.md](PRIVACY.md)。
+也可以在 VS 2022 x64 开发者命令行直接用标准 CMake 构建（开源导出树无 `test/` 时自动跳过测试目标）：
 
-### 关于私有接口
-随航连接、虚拟屏与部分显示模式切换使用了 Apple 未公开接口，集中隔离在 `src/plat/private/`。系统升级后可能受影响；Mac 端因此通过 dmg 分发，不上架 Mac App Store。
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target afar-agent
+```
 
-### 许可证与隐私
-Copyright 2026 MDZ
+- 配置与日志：`%LOCALAPPDATA%\Afar\config.json`（默认端口 `47911`）与 `%LOCALAPPDATA%\Afar\agent.log`（支持 `AFAR_DATA_DIR` 覆盖）。
 
-- **开源许可（Mac Agent 与 `public/proto/af_direct_proto/`）**：统一采用 [Apache License 2.0](LICENSE)（独立协议库副本见 [public/proto/af_direct_proto/LICENSE](public/proto/af_direct_proto/LICENSE)，第三方组件与归属声明见 [NOTICE](NOTICE)）。
-- **商标**：「Afar」名称与图标归 MDZ 所有，不在 Apache-2.0 许可范围内（参见 Apache-2.0 第 6 条），基于本仓库修改后再发布请更换名称与图标。
-- **隐私政策**：见 [PRIVACY.md](PRIVACY.md)；**安全漏洞报告**：请勿开公开 Issue，做法见 [SECURITY.md](SECURITY.md)。
+#### 3. Windows 虚拟显示器驱动 `AfarVDD`（可选）
+`driver/win/AfarVDD/` 提供纯用户态 UMDF2 + IddCx 虚拟屏驱动，需 Windows 10/11 WDK（默认查找 `C:\Program Files (x86)\Windows Kits\10`，可通过 `-WdkRoot` 或 `AFAR_WDK_ROOT` 指定）：
 
-本软件按「现状」提供，不附带任何担保。
+```powershell
+.\driver\win\AfarVDD\build_vdd.ps1
+```
+
+产物输出在 `build\vdd-pkg\`；本地测试机可按需运行 `.\driver\win\sign_dev_drivers.ps1` 做本机免费测试签名（默认不动 `bcdedit`）。
+
+#### 4. Apache-2.0 独立协议库（`public/proto/af_direct_proto/`）
+纯 C11、零外部依赖，完整定义 24B 视频帧头、HEVC `CONFIG`/HVCC、UDP 视频分片与 XOR FEC、32B 输入头与离散键鼠/触控/Pencil TLV，以及双向 Opus 音频帧，第三方客户端可按 Apache-2.0 直接复用。
+
+### 关于 macOS 私有接口与许可证
+- macOS 端随航、虚拟屏与部分显示模式使用了 Apple 未公开接口，集中隔离在 `src/plat/private/`，因此 Mac 端通过已公证 dmg 分发。
+- Copyright 2026 MDZ。macOS & Windows 宿主程序、虚拟驱动与 `public/proto/af_direct_proto/` 统一采用 [Apache License 2.0](LICENSE)（第三方归属见 [NOTICE](NOTICE)）；「Afar」名称与图标为 MDZ 商标，修改后再发布请更换名称与图标。
 
 ---
 
 ## English
 
-**Tap once on your iPad and it becomes a dual-mode display for your headless Mac — combining low-latency HEVC direct streaming for everyday work with native Apple Sidecar for drawing.**
+> **100% Free. No subscriptions, no in-app purchases, no ads, no cloud accounts.** Afar's macOS & Windows host agents, virtual drivers, and wire protocol library are open source under Apache-2.0, while the companion iPad app is distributed free on the App Store (closed source, not in this repo). If it saves you a subscription or revives an idle iPad, a GitHub **Star** or App Store review makes our day.
 
-This repository contains Afar `0.6.0`'s **Mac agent** (pure C11 + thin native Objective-C) and its **Apache-2.0-licensed wire protocol library** (`public/proto/af_direct_proto/`). The companion iPad app is distributed free on the [App Store](https://apps.apple.com/app/id6834720178) and is not part of this repository.
+### Up and Running in 1 Minute
 
-**Download**: get `Afar-0.6.0.dmg` from the [Releases](../../releases) page.
+1. **Install the Host**: Grab the notarized macOS build (`Afar-0.6.2.dmg`) or Windows installer from [Releases](../../releases).
+2. **Install the iPad App**: Download **Afar** free on the [App Store](https://apps.apple.com/app/id6834720178).
+3. **Pair & Go**: Connect over the same Wi-Fi or a USB-C cable, enter the one-time pairing code, and tap to start.
 
-### Dual Modes & Highlights
-- **"Daily" Direct Mode (new in 0.6.0)**:
-  - **Low-latency HEVC hardware streaming**: powered by Apple `ScreenCaptureKit` + `VideoToolbox` with adaptive bitrate, idle-frame sharpening, and encrypted peer-to-peer LAN (or USB-C) streaming.
-  - **Zero-Bluetooth full concurrent input**: forwards physical keyboard (including UTF-8 IME text), mouse, trackpad/touch gestures, and Apple Pencil simultaneously—no Bluetooth keyboard hand-over and no same-Apple-Account Sidecar limitation.
-- **"Pro Draw" Mode (Native Sidecar)**:
-  - One-tap native Sidecar launch and hot switching from Daily mode, keeping native Apple Pencil pressure/hover, smart auto-reconnect, persistent manual disconnect state, and optional classic Bluetooth keyboard hand-over.
-- **Headless Virtual Display & Bilingual UI**: HiDPI virtual display with three per-iPad scales, remote-desktop HiDPI preservation (`extra_sizes`), external display resolution restore, optional "keep virtual display on unplug", seamless upgrades, and built-in `EN / 中文` switching.
+### Why Afar v0.6.2?
 
-### macOS Permissions (Least Privilege)
-- **Screen Recording & Accessibility**: required **only for Daily mode** (ScreenCaptureKit peer-to-peer encrypted streaming with zero cloud relay and zero disk recording; input injection active only during a direct session). **If you only use Pro Draw (Sidecar), you do not need to grant either permission.**
-- **Bluetooth**: used **only for Pro Draw mode** (classic Bluetooth keyboard hand-over). Daily mode does not use Bluetooth.
-- **Local Network & Apple Events**: used for LAN Bonjour discovery/pairing and setup assistance.
+| Feature | **Afar v0.6.2 (Free)** | Apple Sidecar | Paid Apps (Duet / Luna) |
+|---|---|---|---|
+| Price | **100% Free, no subscriptions** | Free (Apple-only) | Paid / Yearly subscription |
+| Host OS | **macOS + Windows** | macOS only | Varies (often paywalled) |
+| Account / Range | **Any Apple ID, LAN or USB-C** | Same Apple ID, ~10m | Often requires cloud login |
+| Headless Support | **Built-in (Mac virtual display + open-source Windows `AfarVDD`)** | Unreliable without dummy plug | Often needs hardware dongle |
+| 2-Way Audio + Mic | **Yes (Host audio + iPad as wireless mic)** | Audio out only | Rare / paid tier |
+| Native Sidecar Mode | **One-tap switch on macOS** | Native | No |
+| Open Source & Privacy | **Apache-2.0 hosts & drivers, zero cloud** | Closed | Closed |
 
-### Standalone Apache-2.0 Protocol Library (`public/proto/af_direct_proto/`)
-`public/proto/af_direct_proto/` is a zero-dependency pure C11 library (`LICENSE`, `af_direct_proto.h`, `af_direct_proto.c`, `af_vid_udp.h`, `af_vid_udp.c`, `af_direct_proto.mk`) licensed under **Apache-2.0**—no OS APIs, no `libdm`, and no crypto dependencies. It implements framing and validation for the 24B video headers, HEVC `CONFIG`/HVCC payloads, UDP video chunking with interleaved XOR FEC, 32B UDP input headers, and discrete input TLVs so third-party clients can integrate it directly.
+### What's New & Highlights in v0.6.2
 
-### Requirements & Build
-Requires Apple silicon Mac (macOS 27+), iPad (iPadOS 27+), Apple Command Line Tools, `cmake`, and `python3` (all C dependencies—`libuv`, `mbedTLS`, `llhttp`, `yyjson`, `monocypher`, `libdm`, and `af_direct_proto`—are vendored under `public/`).
+- **One iPad for Both macOS & Windows**: Full native Windows 10/11 host support alongside macOS, with one-tap switching between multiple hosts right from the iPad HUD.
+- **Headless Virtual Displays Out of the Box**: Built-in HiDPI virtual display on macOS and our open-source pure-C11 user-mode UMDF2/IddCx driver **`AfarVDD`** (`driver/win/AfarVDD/`) on Windows—complete with visual multi-monitor arrangement and mirror/extend switching.
+- **Ultra-Low Latency, Featherweight Overhead**: Hardware HEVC at native iPad resolution (`2360×1640@60fps`), ~`10–14 ms` measured host encode latency (~`20–30 ms` glass-to-glass over USB-C, ~`25–38 ms` over 5GHz Wi-Fi), `< 1%` host CPU while streaming, and near-`0%` GPU on idle frames.
+- **48kHz Encrypted 2-Way Audio & Wireless Mic (vendored `opus 1.5.2`)**: Stream system audio to your iPad and optionally turn your iPad into a wireless system microphone for Mac (`AfarMicDriver`, zero-kext CoreAudio plugin) or Windows (WASAPI bridge to signed virtual audio cables like VB-CABLE).
+- **Desktop Touch That Actually Feels Good**: Native 10-finger multi-touch on Windows (handles negative multi-monitor coordinates cleanly); spatial touch engine on macOS with `22pt` magnetic window-edge resize handles, titlebar drag, and 60Hz inertial scrolling; plus clipboard sync (text & screenshots), floating shortcut bar, pinned HUD battery pill, Apple Pencil hover/pressure, and one-tap macOS Sidecar ("Pro Draw").
+- **Zero-Cloud Security**: Pure C11 core, zero telemetry, 10-minute opt-in EC-JPAKE pairing, TLS 1.3 leaf-cert pinning, and 5 per-session HKDF-SHA256 keys encrypting video, input, control, and bidirectional audio with ChaCha20-Poly1305 AEAD.
 
-```bash
-python3 build.py check
-python3 build.py build release
-./script/make-app.sh
-```
+### Requirements & Build from Source
 
-- Signing & notarization: `./script/make-app.sh --sign "Developer ID Application: …" --notarize <keychain-profile>` (credentials are never stored in the repo).
-- Config: `~/Library/Application Support/Afar/config.json` (default port `47911`); Log: `~/Library/Application Support/Afar/agent.log`.
+All C dependencies (`libuv`, `mbedTLS`, `llhttp`, `yyjson`, `monocypher`, `opus 1.5.2`, `libdm`, `af_direct_proto`) are vendored under `public/` (no Rust toolchain needed).
 
-### Security & Private APIs
-- **HTTPS Control Plane**: isolated `T_https` thread running mbedTLS TLS 1.3 with self-signed leaf cert SHA-256 pinning, EC-JPAKE 10-minute opt-in pairing with rate limiting + exponential backoff, and zero-on-free handling of sensitive JSON/HTTP buffers.
-- **Direct Mode Encryption**: per-session HKDF-SHA256 subkey derivation (no key reuse across reconnects); both the UDP video stream (interleaved XOR FEC + encrypted `HELLO`/`KEEPALIVE`/`BYE` single-peer lock) and UDP control/input channel are encrypted with ChaCha20-Poly1305 AEAD + 16B outer header AAD + 12B direction-isolated Nonce + 64-bit sliding anti-replay window.
-- **Input Safety**: monitors macOS Apple SecureInput state and displays a lightweight indicator on iPad during secure password entry (zero keystroke logging or caching), plus `RELEASE_ALL` on backgrounding, disconnect, revocation, or 1.5s watchdog timeout.
-- Undocumented Apple APIs for Sidecar and virtual displays are isolated under `src/plat/private/`.
+- **macOS Host** (Apple silicon, macOS 27+, Xcode CLT, `cmake` 3.20+, `python3`):
+  ```bash
+  python3 build.py check
+  python3 build.py build release
+  ./script/make-app.sh
+  ```
+- **Windows Host** (Windows 10/11 x64, VS 2022 Build Tools, `cmake` 3.20+, `python3`):
+  ```powershell
+  python build.py check
+  python build.py build release
+  # Or direct CMake from a VS 2022 x64 Developer Prompt:
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build build --target afar-agent
+  ```
+- **Windows Virtual Display Driver (`AfarVDD`, optional, WDK required)**:
+  ```powershell
+  .\driver\win\AfarVDD\build_vdd.ps1
+  ```
+- **Standalone Apache-2.0 Wire Protocol (`public/proto/af_direct_proto/`)**: Zero-dependency pure C11 library covering video headers/FEC, input TLVs, and bidirectional Opus audio packets.
 
-### License, Privacy & Security
-Copyright 2026 MDZ
-
-- **License (Mac Agent & `public/proto/af_direct_proto/`)**: [Apache License 2.0](LICENSE) (standalone copy in [public/proto/af_direct_proto/LICENSE](public/proto/af_direct_proto/LICENSE); third-party notices in [NOTICE](NOTICE)).
-- **Trademark**: the name "Afar" and its icon are trademarks/brand assets of MDZ and are excluded from the Apache-2.0 license (see Section 6 of the Apache License 2.0).
+### Security, Privacy & License
 - **Privacy Policy**: [PRIVACY.md](PRIVACY.md) · **Security**: [SECURITY.md](SECURITY.md)
+- Undocumented Apple APIs for macOS Sidecar and virtual displays are isolated under `src/plat/private/`.
+- Copyright 2026 MDZ. Licensed under [Apache License 2.0](LICENSE) (third-party notices in [NOTICE](NOTICE)). "Afar" name and icon are trademarks of MDZ (see Apache-2.0 Section 6).

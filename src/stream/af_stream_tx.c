@@ -29,9 +29,9 @@ af__stream_tx_st g_stAfTx;
 
 static void af__tx_pump(void);
 
-static void af__tx_post_core(dm_in af__stream_cb_kind_et eKind, dm_in int iReason)
+void af__tx_post_core(dm_in af__stream_cb_kind_et eKind, dm_in int iReason)
 {
-  af__stream_cb_msg_st stMsg = {eKind, g_stAfTx.u64Gen, iReason};
+  af__stream_cb_msg_st stMsg = {.eKind = eKind, .u64Gen = g_stAfTx.u64Gen, .iReason = iReason};
   (void)dm_queue_post_async(AF_LINK_STREAM_STATE_CB, &stMsg, (uint32)sizeof(stMsg));
 }
 
@@ -94,69 +94,6 @@ static void af__tx_drop_peer(dm_in int iReason)
   {
     g_stAfTx.bDroppedNotified = DM_TRUE;
     af__tx_post_core(AF_ST_EV_TX_DROPPED, iReason);
-  }
-}
-
-/* ============================ 动态码率调控 ============================ */
-
-static void af__tx_br_reset_on_auth(void)
-{
-  g_stAfTx.u32CurBitrateBps = AF_STREAM_BR_DEFAULT_BPS;
-  g_stAfTx.u64BrLastEvalNs = 0u;
-  g_stAfTx.u64BrSteadyStartNs = 0u;
-  g_stAfTx.u64BrLastDropSnap = atomic_load(&g_stAfTx.u64DroppedPCnt);
-}
-
-static uint32 af__tx_br_next_down(dm_in uint32 u32Cur)
-{
-  if (u32Cur > 8000000u) { return 8000000u; }
-  if (u32Cur > 6000000u) { return 6000000u; }
-  return AF_STREAM_BR_MIN_BPS;
-}
-
-static void af__tx_br_eval(dm_in uint32 u32LossPermille)
-{
-  uint64 u64NowNs = dm_hrtime();
-  uint64 u64DropNow = atomic_load(&g_stAfTx.u64DroppedPCnt);
-  bool_t bHasDrop = (u64DropNow > g_stAfTx.u64BrLastDropSnap) ? DM_TRUE : DM_FALSE;
-  uint32 u32Next = g_stAfTx.u32CurBitrateBps;
-
-  if (bHasDrop || (u32LossPermille >= AF_STREAM_BR_LOSS_DOWN_PM))
-  {
-    g_stAfTx.u64BrSteadyStartNs = 0u;
-    if ((0u == g_stAfTx.u64BrLastEvalNs) ||
-        ((u64NowNs - g_stAfTx.u64BrLastEvalNs) >= AF_STREAM_BR_EVAL_NS))
-    {
-      g_stAfTx.u64BrLastEvalNs = u64NowNs;
-      g_stAfTx.u64BrLastDropSnap = u64DropNow;
-      u32Next = af__tx_br_next_down(g_stAfTx.u32CurBitrateBps);
-      if (u32Next != g_stAfTx.u32CurBitrateBps)
-      {
-        g_stAfTx.u32CurBitrateBps = u32Next;
-        af__tx_post_core(AF_ST_EV_SET_BITRATE, (int)u32Next);
-      }
-    }
-    return;
-  }
-  if (0u != u32LossPermille)
-  {
-    g_stAfTx.u64BrSteadyStartNs = 0u;
-    return;
-  }
-  if (0u == g_stAfTx.u64BrSteadyStartNs)
-  {
-    g_stAfTx.u64BrSteadyStartNs = u64NowNs;
-    return;
-  }
-  if (((u64NowNs - g_stAfTx.u64BrSteadyStartNs) >= AF_STREAM_BR_STEADY_NS) &&
-      (g_stAfTx.u32CurBitrateBps < AF_STREAM_BR_DEFAULT_BPS))
-  {
-    u32Next = g_stAfTx.u32CurBitrateBps + AF_STREAM_BR_STEP_UP_BPS;
-    u32Next = (u32Next > AF_STREAM_BR_DEFAULT_BPS) ? AF_STREAM_BR_DEFAULT_BPS : u32Next;
-    g_stAfTx.u32CurBitrateBps = u32Next;
-    g_stAfTx.u64BrSteadyStartNs = u64NowNs;
-    g_stAfTx.u64BrLastEvalNs = u64NowNs;
-    af__tx_post_core(AF_ST_EV_SET_BITRATE, (int)u32Next);
   }
 }
 
@@ -250,12 +187,12 @@ static void af__tx_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in int iErr,
 
 static uint16 af__tx_calc_batch(dm_in uint16 u16Total)
 {
-  uint32 u32B = 0u;
-  if (u16Total <= 6u) { return u16Total; }
-  u32B = (u16Total <= 24u) ? (((uint32)u16Total + 2u) / 3u) : (((uint32)u16Total + 5u) / 6u);
-  if (u32B > 32u) { u32B = 32u; }
-  if (u32B < 4u) { u32B = 4u; }
-  return (uint16)u32B;
+  uint32 u32Batch = 0u;
+  if (u16Total <= AF_STREAM_TX_BURST_MAX) { return u16Total; }
+  u32Batch = ((uint32)u16Total + 2u) / 3u;
+  if (u32Batch < AF_STREAM_TX_BURST_MAX) { u32Batch = AF_STREAM_TX_BURST_MAX; }
+  if (u32Batch > AF_STREAM_TX_BATCH_CAP) { u32Batch = AF_STREAM_TX_BATCH_CAP; }
+  return (uint16)u32Batch;
 }
 
 static bool_t af__tx_pull_next(void)
@@ -273,8 +210,12 @@ static bool_t af__tx_pull_next(void)
       return DM_FALSE;
     }
     stF = g_stAfTx.astPending[0];
-    g_stAfTx.astPending[0] = g_stAfTx.astPending[1];
     g_stAfTx.u32PendingCnt--;
+    if (g_stAfTx.u32PendingCnt > 0u)
+    {
+      memmove(&g_stAfTx.astPending[0], &g_stAfTx.astPending[1],
+              (size_t)g_stAfTx.u32PendingCnt * sizeof(af__tx_frame_st));
+    }
     memset(&g_stAfTx.astPending[g_stAfTx.u32PendingCnt], 0, sizeof(af__tx_frame_st));
     bGot = (stF.u64Gen == g_stAfTx.u64Gen) ? DM_TRUE : DM_FALSE;
     dm_mutex_unlock(g_stAfTx.pstMtx);
@@ -575,40 +516,72 @@ static void af__tx_thread_entry(dm_io void *pvArg)
   }
 }
 
-/* ============================ 2 槽邮箱投递与停机 API ============================ */
+/* ============================ 8 槽邮箱投递与停机 API ============================ */
 
 static bool_t af__tx_is_p(dm_in uint32 u32Flags)
 {
   return (0u == (u32Flags & (AF_VFLAG_KEYFRAME | AF_VFLAG_CONFIG))) ? DM_TRUE : DM_FALSE;
 }
 
+static void af__tx_evict_for_idr(dm_in af__tx_frame_st stIn, dm_in bool_t bHasPeer,
+                                 dm_out uint8 **ppu8Drop)
+{
+  uint32 u32Idx = AF_STREAM_PENDING_SLOTS - 1u;
+
+  for (uint32 i = 0u; i < AF_STREAM_PENDING_SLOTS; i++)
+  {
+    if (af__tx_is_p(g_stAfTx.astPending[i].u32Flags)) { u32Idx = i; break; }
+  }
+  *ppu8Drop = g_stAfTx.astPending[u32Idx].pu8Data;
+  if (bHasPeer && af__tx_is_p(g_stAfTx.astPending[u32Idx].u32Flags))
+  {
+    atomic_fetch_add(&g_stAfTx.u64DroppedPCnt, 1u);
+  }
+  if ((u32Idx + 1u) < AF_STREAM_PENDING_SLOTS)
+  {
+    memmove(&g_stAfTx.astPending[u32Idx], &g_stAfTx.astPending[u32Idx + 1u],
+            (size_t)(AF_STREAM_PENDING_SLOTS - 1u - u32Idx) * sizeof(af__tx_frame_st));
+  }
+  g_stAfTx.astPending[AF_STREAM_PENDING_SLOTS - 1u] = stIn;
+}
+
 static void af__tx_enqueue_locked(dm_in const af_stream_enc_frame_st *pstFrame,
-                                  dm_out uint8 *apu8Drop[2], dm_out bool_t *pbTriggerIdr)
+                                  dm_out uint8 *apu8Drop[AF_STREAM_PENDING_SLOTS],
+                                  dm_out bool_t *pbTriggerIdr)
 {
   af__tx_frame_st stIn = {pstFrame->u64Gen, pstFrame->u32Flags, pstFrame->u64CaptureUs,
                           pstFrame->pu8Data, pstFrame->u32Len};
   bool_t bIsP = af__tx_is_p(stIn.u32Flags);
-  bool_t bP0 = DM_FALSE;
-  bool_t bP1 = DM_FALSE;
+  bool_t bHasPeer = atomic_load(&g_stAfTx.bHasPeerAtomic);
 
-  apu8Drop[0] = NULL;
-  apu8Drop[1] = NULL;
+  memset(apu8Drop, 0, sizeof(uint8 *) * AF_STREAM_PENDING_SLOTS);
   *pbTriggerIdr = DM_FALSE;
   if (bIsP && g_stAfTx.bWaitIdr)
   {
     apu8Drop[0] = stIn.pu8Data;
-    *pbTriggerIdr = DM_TRUE;
-    atomic_fetch_add(&g_stAfTx.u64DroppedPCnt, 1u);
+    if (bHasPeer)
+    {
+      *pbTriggerIdr = DM_TRUE;
+      atomic_fetch_add(&g_stAfTx.u64DroppedPCnt, 1u);
+    }
     return;
   }
   if (0u != (stIn.u32Flags & AF_VFLAG_CONFIG))
   {
+    /* 配置和紧随其后的 IDR 必须成对入箱，先清空旧帧 */
+    for (uint32 i = 0u; i < g_stAfTx.u32PendingCnt; ++i)
+    {
+      apu8Drop[i] = g_stAfTx.astPending[i].pu8Data;
+      if (bHasPeer && af__tx_is_p(g_stAfTx.astPending[i].u32Flags))
+      {
+        atomic_fetch_add(&g_stAfTx.u64DroppedPCnt, 1u);
+      }
+    }
+    memset(g_stAfTx.astPending, 0, sizeof(g_stAfTx.astPending));
+    g_stAfTx.u32PendingCnt = 0u;
     g_stAfTx.bWaitIdr = DM_TRUE;
   }
-  else if (0u != (stIn.u32Flags & AF_VFLAG_KEYFRAME))
-  {
-    g_stAfTx.bWaitIdr = DM_FALSE;
-  }
+  else if (0u != (stIn.u32Flags & AF_VFLAG_KEYFRAME)) { g_stAfTx.bWaitIdr = DM_FALSE; }
   if (g_stAfTx.u32PendingCnt < AF_STREAM_PENDING_SLOTS)
   {
     g_stAfTx.astPending[g_stAfTx.u32PendingCnt++] = stIn;
@@ -618,50 +591,25 @@ static void af__tx_enqueue_locked(dm_in const af_stream_enc_frame_st *pstFrame,
   {
     apu8Drop[0] = stIn.pu8Data;
     g_stAfTx.bWaitIdr = DM_TRUE;
-    *pbTriggerIdr = DM_TRUE;
-    atomic_fetch_add(&g_stAfTx.u64DroppedPCnt, 1u);
-    return;
-  }
-  bP0 = af__tx_is_p(g_stAfTx.astPending[0].u32Flags);
-  bP1 = af__tx_is_p(g_stAfTx.astPending[1].u32Flags);
-  if (0u != (stIn.u32Flags & AF_VFLAG_CONFIG))
-  {
-    apu8Drop[0] = g_stAfTx.astPending[0].pu8Data;
-    apu8Drop[1] = g_stAfTx.astPending[1].pu8Data;
-    g_stAfTx.astPending[0] = stIn;
-    memset(&g_stAfTx.astPending[1], 0, sizeof(g_stAfTx.astPending[1]));
-    g_stAfTx.u32PendingCnt = 1u;
-    if (bP0 || bP1)
+    if (bHasPeer)
     {
-      atomic_fetch_add(&g_stAfTx.u64DroppedPCnt, (uint64)(bP0 ? 1u : 0u) + (uint64)(bP1 ? 1u : 0u));
+      *pbTriggerIdr = DM_TRUE;
+      atomic_fetch_add(&g_stAfTx.u64DroppedPCnt, 1u);
     }
     return;
   }
-  if (bP0 && (!bP1))
-  {
-    apu8Drop[0] = g_stAfTx.astPending[0].pu8Data;
-    g_stAfTx.astPending[0] = g_stAfTx.astPending[1];
-    g_stAfTx.astPending[1] = stIn;
-    atomic_fetch_add(&g_stAfTx.u64DroppedPCnt, 1u);
-    return;
-  }
-  apu8Drop[0] = g_stAfTx.astPending[1].pu8Data;
-  atomic_fetch_add(&g_stAfTx.u64DroppedPCnt, bP1 ? 1u : 0u);
-  g_stAfTx.astPending[1] = stIn;
+  af__tx_evict_for_idr(stIn, bHasPeer, &apu8Drop[0]);
 }
 
 void af__stream_tx_submit(dm_in const af_stream_enc_frame_st *pstFrame)
 {
-  uint8 *apu8Drop[2] = {NULL, NULL};
+  uint8 *apu8Drop[AF_STREAM_PENDING_SLOTS] = {0};
   bool_t bTriggerIdr = DM_FALSE;
   uint64 u64Gen = 0u;
 
   if ((NULL == pstFrame) || (NULL == g_stAfTx.pstMtx))
   {
-    if (NULL != pstFrame)
-    {
-      dm_free_tag(pstFrame->pu8Data);
-    }
+    if (NULL != pstFrame) { dm_free_tag(pstFrame->pu8Data); }
     return;
   }
   dm_mutex_lock(g_stAfTx.pstMtx);
@@ -677,18 +625,16 @@ void af__stream_tx_submit(dm_in const af_stream_enc_frame_st *pstFrame)
     (void)dm_async_send(g_stAfTx.pstAsync);
   }
   dm_mutex_unlock(g_stAfTx.pstMtx);
-  dm_free_tag(apu8Drop[0]);
-  dm_free_tag(apu8Drop[1]);
-  if (bTriggerIdr)
-  {
-    (void)dm_queue_post_async(AF_LINK_STREAM_REQ_IDR, &u64Gen, (uint32)sizeof(u64Gen));
-  }
+  for (uint32 i = 0u; i < AF_STREAM_PENDING_SLOTS; i++) { dm_free_tag(apu8Drop[i]); }
+  if (bTriggerIdr) { (void)dm_queue_post_async(AF_LINK_STREAM_REQ_IDR, &u64Gen, (uint32)sizeof(u64Gen)); }
 }
 
 int af__stream_tx_start(dm_in const af__stream_tx_cfg_st *pstCfg, dm_out uint16 *pu16Port)
 {
   af__tx_boot_st stBoot = {0};
-  dm_thread_opt_st stOpt = {.pcName = "af_video"};
+  dm_thread_opt_st stOpt = {.pcName = "af_video",
+                            .ePriority = DM_THREAD_PRIO_ABOVE_NORMAL,
+                            .bSetPriority = DM_TRUE};
   int iErr = DM_ALLOC;
 
   memset(&g_stAfTx, 0, sizeof(g_stAfTx));
@@ -700,7 +646,7 @@ int af__stream_tx_start(dm_in const af__stream_tx_cfg_st *pstCfg, dm_out uint16 
                                          : 600u)
                                   : AF_STREAM_PEER_TIMEOUT_MS;
   g_stAfTx.u64TxPktSeq = 1ull;
-  g_stAfTx.u32CurBitrateBps = AF_STREAM_BR_DEFAULT_BPS;
+  af__tx_br_init(pstCfg->u16EffFps, pstCfg->bChroma444);
   g_stAfTx.bGenValid = DM_TRUE;
   g_stAfTx.bRunning = DM_TRUE;
   af_dp_replay_init(&g_stAfTx.stRxReplay);
@@ -756,6 +702,17 @@ void af__stream_tx_stop_join(void)
     dm_mutex_unlock(g_stAfTx.pstMtx);
   }
   if (NULL != g_stAfTx.pstThread) { (void)dm_thread_join(g_stAfTx.pstThread); g_stAfTx.pstThread = NULL; }
+  {
+    uint64 u64Pkts = atomic_load(&g_stAfTx.u64TxPktCnt);
+    uint64 u64Drop = atomic_load(&g_stAfTx.u64DroppedPCnt);
+    uint64 u64Again = atomic_load(&g_stAfTx.u64SendAgainCnt);
+    if ((u64Pkts > 0u) || (u64Drop > 0u) || (u64Again > 0u))
+    {
+      DM_LOG_INFO("af_stream_tx stop (pkts=%llu dropped_p=%llu send_again=%llu br=%u)",
+                  (unsigned long long)u64Pkts, (unsigned long long)u64Drop,
+                  (unsigned long long)u64Again, g_stAfTx.u32CurBitrateBps);
+    }
+  }
   if (NULL != g_stAfTx.pstMtx) { dm_mutex_destroy(g_stAfTx.pstMtx); g_stAfTx.pstMtx = NULL; }
   dm_secure_zero(g_stAfTx.au8SidBe, sizeof(g_stAfTx.au8SidBe));
   dm_secure_zero(g_stAfTx.au8VidAuthKey, sizeof(g_stAfTx.au8VidAuthKey));

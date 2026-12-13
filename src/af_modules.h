@@ -10,6 +10,7 @@
 #define AF_MODULES_H
 
 #include <dm/link.h>
+#include <dm/module.h>
 #include <dm/rpc.h>
 
 #ifdef __cplusplus
@@ -17,9 +18,11 @@ extern "C"
 {
 #endif
 
-#define AF_VERSION             "0.6.0"
+#define AF_VERSION             "0.6.2"
+#define AF_DEFAULT_PORT        47911u
+#define AF_DEFAULT_BITRATE_BPS 12000000u
 
-/* ---- 1. 模块号（10 个，紧接 libdm 0..15 保留段） ---- */
+/* ---- 1. 模块号（11 个，紧接 libdm 0..15 保留段） ---- */
 #define AF_MOD_AUTH            16u
 #define AF_MOD_DISPLAY         17u
 #define AF_MOD_SIDECAR         18u
@@ -30,6 +33,7 @@ extern "C"
 #define AF_MOD_SETUP           23u
 #define AF_MOD_STREAM          24u
 #define AF_MOD_INPUT           25u
+#define AF_MOD_AUDIO           26u
 
 /* ---- 2. 模块内 LinkID 总表 ---- */
 #define AF_LINK_CLI_PAIR_CODE  DM_MOD_LINKID(AF_MOD_AUTH, 0x01u)
@@ -39,6 +43,8 @@ extern "C"
 
 #define AF_LINK_DISP_MAIN_DONE DM_MOD_LINKID(AF_MOD_DISPLAY, 0x01u)
 #define AF_LINK_DISP_RECONF    DM_MOD_LINKID(AF_MOD_DISPLAY, 0x02u)
+#define AF_LINK_DISP_PHYS_UI   DM_MOD_LINKID(AF_MOD_DISPLAY, 0x03u)
+#define AF_LINK_DISP_LAYOUT_MSG DM_MOD_LINKID(AF_MOD_DISPLAY, 0x04u)
 
 #define AF_LINK_SC_MAIN_DONE   DM_MOD_LINKID(AF_MOD_SIDECAR, 0x01u)
 
@@ -62,10 +68,13 @@ extern "C"
 #define AF_LINK_INPUT_SEC_TMR   DM_MOD_LINKID(AF_MOD_INPUT, 0x01u)
 #define AF_LINK_INPUT_WD_EV     DM_MOD_LINKID(AF_MOD_INPUT, 0x02u)
 
+#define AF_LINK_AUDIO_STATE_CB  DM_MOD_LINKID(AF_MOD_AUDIO, 0x01u)
+
 /* ---- 3. 应用模块内存标签（遵守 DM_MOD_MEMTAG 自动无冲突派生） ---- */
 #define AF_TAG_STREAM          DM_MOD_MEMTAG(AF_MOD_STREAM, 0u)
 #define AF_TAG_STREAM_FRAME    DM_MOD_MEMTAG(AF_MOD_STREAM, 1u)
 #define AF_TAG_INPUT           DM_MOD_MEMTAG(AF_MOD_INPUT, 0u)
+#define AF_TAG_AUDIO           DM_MOD_MEMTAG(AF_MOD_AUDIO, 0u)
 
 /* ---- 4. 内部事件号（避开 0x0001~0x00FF 内核保留段） ---- */
 #define AF_EV_AUTH_CHANGED      DM_MOD_LINKID(AF_MOD_AUTH, 0x01u)
@@ -76,6 +85,7 @@ extern "C"
 #define AF_EV_SETUP_TODO        DM_MOD_LINKID(AF_MOD_SETUP, 0x01u)
 #define AF_EV_STREAM_CHANGED    DM_MOD_LINKID(AF_MOD_STREAM, 0x01u)
 #define AF_EV_INPUT_SEC_CHANGED DM_MOD_LINKID(AF_MOD_INPUT, 0x01u)
+#define AF_EV_AUDIO_CHANGED     DM_MOD_LINKID(AF_MOD_AUDIO, 0x01u)
 
 /* ---- 5. 本机口角色位（复用 libdm 原生 DM_ROLE_CLI = 1u<<2） ---- */
 #define AF_ROLE_CLI            DM_ROLE_CLI
@@ -99,6 +109,10 @@ extern "C"
 #define AF_ERR_STREAM_STOPPING DM_MOD_ERR(AF_MOD_STREAM, 3)
 #define AF_ERR_STREAM_NOT_ACT  DM_MOD_ERR(AF_MOD_STREAM, 4)
 #define AF_ERR_PERM_AX         DM_MOD_ERR(AF_MOD_INPUT, 1)
+#define AF_ERR_LAYOUT_SINGLE   DM_MOD_ERR(AF_MOD_DISPLAY, 1)
+#define AF_ERR_LAYOUT_BUSY     DM_MOD_ERR(AF_MOD_DISPLAY, 2)
+#define AF_ERR_AUDIO_NO_DEV    DM_MOD_ERR(AF_MOD_AUDIO, 1)
+#define AF_ERR_AUDIO_BUSY      DM_MOD_ERR(AF_MOD_AUDIO, 2)
 
 #ifdef __cplusplus
 }

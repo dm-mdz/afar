@@ -8,7 +8,6 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "session"
 
 #include "af_session_internal.h"
@@ -16,8 +15,6 @@
 #include <af_direct_proto.h>
 #include <dm/crypto.h>
 #include <mbedtls/base64.h>
-#include <mbedtls/hkdf.h>
-#include <mbedtls/md.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -28,18 +25,11 @@
 #define AF_DIRECT_SWITCH_DELAY_MS 450u
 #define AF_DIRECT_SC_WAIT_MS 3000u
 
-typedef struct af__direct_keys
-{
-  uint8 au8SidBe[8];
-  uint8 au8Master[32];
-  uint8 au8VidAuth[32];
-  uint8 au8KeyI2M[32];
-  uint8 au8KeyM2I[32];
-} af__direct_keys_st;
-
 typedef struct af__direct_start_opt
 {
   bool_t bChroma444;
+  bool_t bNoCursor;
+  bool_t bAudioDown;
   bool_t bTakeover;
   bool_t bHasScale;
   bool_t bHasScreen;
@@ -61,6 +51,8 @@ typedef struct af__direct_pending
   uint32 u32ScrH;
   uint16 u16Fps;
   bool_t bChroma444;
+  bool_t bNoCursor;
+  bool_t bAudioDown;
   bool_t bHasScale;
 } af__direct_pending_st;
 
@@ -71,6 +63,7 @@ typedef struct af__direct_ctx
   bool_t bWaitingScStop;
   bool_t bPendingProdraw;
   bool_t bProdrawKbd;
+  uint16 u16EffFps;
   uint32 u32ProdrawTimer;
   uint32 u32ScWaitTimer;
   uint64 u64NextSeq;
@@ -146,30 +139,6 @@ static void af__direct_arm_prodraw(void)
   }
 }
 
-static int af__direct_derive_keys(dm_out af__direct_keys_st *pstK)
-{
-  static const char *const apcInfo[3] = {AF_DP_HKDF_INFO_VID_AUTH, AF_DP_HKDF_INFO_IN_I2M,
-                                         AF_DP_HKDF_INFO_CTL_M2I};
-  uint8 *apu8Out[3] = {pstK->au8VidAuth, pstK->au8KeyI2M, pstK->au8KeyM2I};
-  const mbedtls_md_info_t *pstMd = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-  uint32 i = 0u;
-
-  if ((NULL == pstMd) || (DM_SUCCESS != dm_crypto_random(pstK->au8SidBe, 8u)) ||
-      (DM_SUCCESS != dm_crypto_random(pstK->au8Master, 32u)))
-  {
-    return DM_FAILD;
-  }
-  for (i = 0u; i < 3u; i++)
-  {
-    if (0 != mbedtls_hkdf(pstMd, pstK->au8SidBe, 8u, pstK->au8Master, 32u,
-                          (const unsigned char *)apcInfo[i], strlen(apcInfo[i]), apu8Out[i], 32u))
-    {
-      return DM_FAILD;
-    }
-  }
-  return DM_SUCCESS;
-}
-
 static void af__direct_reply_perm_missing(dm_in uint64 u64ReplyId, dm_in bool_t bPermSc,
                                           dm_in bool_t bPermAx)
 {
@@ -188,58 +157,6 @@ static void af__direct_reply_perm_missing(dm_in uint64 u64ReplyId, dm_in bool_t 
   }
 }
 
-typedef struct af__direct_ok_resp
-{
-  char acSidHex[17];
-  char acMasterB64[64];
-  char acCertSha[65];
-  uint16 u16VideoPort;
-  uint16 u16InputPort;
-  uint16 u16EncW;
-  uint16 u16EncH;
-  uint16 u16Fps;
-  bool_t bChroma444;
-} af__direct_ok_resp_st;
-
-static void af__direct_send_start_ok(dm_in uint64 u64ReplyId,
-                                     dm_in const af__direct_ok_resp_st *pstResp)
-{
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc_sensitive());
-  yyjson_mut_val *pstRoot = NULL;
-  char *pcJson = NULL;
-  size_t uLen = 0u;
-
-  if (NULL == pstDoc)
-  {
-    af_https_send_err(u64ReplyId, 500u, "internal", "内存不足");
-    return;
-  }
-  pstRoot = yyjson_mut_obj(pstDoc);
-  yyjson_mut_doc_set_root(pstDoc, pstRoot);
-  yyjson_mut_obj_add_bool(pstDoc, pstRoot, "ok", true);
-  yyjson_mut_obj_add_strcpy(pstDoc, pstRoot, "session_id", pstResp->acSidHex);
-  yyjson_mut_obj_add_uint(pstDoc, pstRoot, "video_port", pstResp->u16VideoPort);
-  yyjson_mut_obj_add_uint(pstDoc, pstRoot, "input_port", pstResp->u16InputPort);
-  yyjson_mut_obj_add_strcpy(pstDoc, pstRoot, "master_key_b64", pstResp->acMasterB64);
-  yyjson_mut_obj_add_uint(pstDoc, pstRoot, "width", pstResp->u16EncW);
-  yyjson_mut_obj_add_uint(pstDoc, pstRoot, "height", pstResp->u16EncH);
-  yyjson_mut_obj_add_uint(pstDoc, pstRoot, "fps", pstResp->u16Fps);
-  yyjson_mut_obj_add_bool(pstDoc, pstRoot, "chroma444", pstResp->bChroma444 ? true : false);
-  yyjson_mut_obj_add_strcpy(pstDoc, pstRoot, "tls_cert_sha256", pstResp->acCertSha);
-
-  pcJson = dm_json_write_mut_sensitive(pstDoc, &uLen);
-  yyjson_mut_doc_free(pstDoc);
-  if (NULL != pcJson)
-  {
-    (void)af_https_reply(u64ReplyId, 200u, pcJson, (uint32)uLen);
-    dm_json_free_str_sensitive(pcJson);
-  }
-  else
-  {
-    af_https_send_err(u64ReplyId, 500u, "internal", "序列化应答失败");
-  }
-}
-
 static void af__direct_reply_stream_err(dm_in uint64 u64ReplyId, dm_in int iRc)
 {
   uint uiSt = (AF_ERR_STREAM_BUSY == iRc) ? 409u : ((AF_ERR_STREAM_STOPPING == iRc) ? 503u : 500u);
@@ -254,10 +171,10 @@ static void af__direct_reply_stream_err(dm_in uint64 u64ReplyId, dm_in int iRc)
 }
 
 static int af__direct_start_engines(dm_in const af__direct_pending_st *pstPend,
-                                    dm_in uint32 u32VdDispId, dm_in uint16 u16EncW,
-                                    dm_in uint16 u16EncH, dm_io af__direct_ok_resp_st *pstResp)
+                                    dm_in uint32 u32SourceId, dm_in uint16 u16EncW,
+                                    dm_in uint16 u16EncH, dm_io af_ses_direct_ok_resp_st *pstResp)
 {
-  af__direct_keys_st stK;
+  af_ses_direct_keys_st stK;
   af_stream_start_req_st stStrmReq;
   af_stream_start_res_st stStrmRes;
   af_input_start_req_st stInReq;
@@ -269,33 +186,36 @@ static int af__direct_start_engines(dm_in const af__direct_pending_st *pstPend,
   memset(&stStrmReq, 0, sizeof(stStrmReq));
   memset(&stStrmRes, 0, sizeof(stStrmRes));
   memset(&stInReq, 0, sizeof(stInReq));
-  iRc = af__direct_derive_keys(&stK);
+  iRc = af__sess_derive_direct_keys(&stK);
 
-  if (DM_SUCCESS == iRc)
-  {
-    snprintf(stStrmReq.acDevId, sizeof(stStrmReq.acDevId), "%s", pstPend->acDevId);
-    snprintf(stStrmReq.acDevName, sizeof(stStrmReq.acDevName), "%s", pstPend->acDevName);
-    stStrmReq.u32DispId = u32VdDispId;
-    stStrmReq.u16EncW = u16EncW;
-    stStrmReq.u16EncH = u16EncH;
-    stStrmReq.u16Fps = pstPend->u16Fps;
-    stStrmReq.bChroma444 = pstPend->bChroma444;
-    memcpy(stStrmReq.au8SidBe, stK.au8SidBe, sizeof(stK.au8SidBe));
-    memcpy(stStrmReq.au8VidAuthKey, stK.au8VidAuth, sizeof(stK.au8VidAuth));
-    iRc = af_stream_start(&stStrmReq, &stStrmRes);
-    dm_secure_zero(&stStrmReq, sizeof(stStrmReq));
-  }
   if (DM_SUCCESS == iRc)
   {
     memcpy(stInReq.au8SidBe, stK.au8SidBe, sizeof(stK.au8SidBe));
     memcpy(stInReq.au8KeyI2M, stK.au8KeyI2M, sizeof(stK.au8KeyI2M));
     memcpy(stInReq.au8KeyM2I, stK.au8KeyM2I, sizeof(stK.au8KeyM2I));
-    stInReq.u32DispId = u32VdDispId;
+    stInReq.u32DispId = u32SourceId;
+    stInReq.bFollowStream = DM_TRUE;
     iRc = af_input_start(&stInReq, &u16InPort);
     dm_secure_zero(&stInReq, sizeof(stInReq));
+  }
+  if (DM_SUCCESS == iRc)
+  {
+    snprintf(stStrmReq.acDevId, sizeof(stStrmReq.acDevId), "%s", pstPend->acDevId);
+    snprintf(stStrmReq.acDevName, sizeof(stStrmReq.acDevName), "%s", pstPend->acDevName);
+    stStrmReq.u32DispId = u32SourceId;
+    stStrmReq.pfOnView = af_input_set_stream_view;
+    stStrmReq.u16EncW = u16EncW;
+    stStrmReq.u16EncH = u16EncH;
+    stStrmReq.u16Fps = pstPend->u16Fps;
+    stStrmReq.bChroma444 = pstPend->bChroma444;
+    stStrmReq.bNoCursor = pstPend->bNoCursor;
+    memcpy(stStrmReq.au8SidBe, stK.au8SidBe, sizeof(stK.au8SidBe));
+    memcpy(stStrmReq.au8VidAuthKey, stK.au8VidAuth, sizeof(stK.au8VidAuth));
+    iRc = af_stream_start(&stStrmReq, &stStrmRes);
+    dm_secure_zero(&stStrmReq, sizeof(stStrmReq));
     if (DM_SUCCESS != iRc)
     {
-      af_stream_force_stop();
+      af_input_force_stop();
     }
   }
   if (DM_SUCCESS == iRc)
@@ -310,24 +230,31 @@ static int af__direct_start_engines(dm_in const af__direct_pending_st *pstPend,
     }
     else
     {
+      uint16 u16EffFps = (0u != stStrmRes.u16EffFps) ? stStrmRes.u16EffFps : pstPend->u16Fps;
       pstResp->u16VideoPort = stStrmRes.u16VideoPort;
       pstResp->u16InputPort = u16InPort;
       pstResp->u16EncW = u16EncW;
       pstResp->u16EncH = u16EncH;
-      pstResp->u16Fps = pstPend->u16Fps;
+      pstResp->u16Fps = u16EffFps;
       pstResp->bChroma444 = stStrmRes.bEffChroma444;
+      pstResp->bNoCursor = stStrmRes.bEffNoCursor;
+      g_stDirect.u16EffFps = u16EffFps;
+      DM_LOG_INFO("direct start ok (disp=%u %ux%u@%ufps req=%u 444=%d)", u32SourceId,
+                  (unsigned)u16EncW, (unsigned)u16EncH, (unsigned)u16EffFps,
+                  (unsigned)pstPend->u16Fps, stStrmRes.bEffChroma444 ? 1 : 0);
+      af__sess_audio_start(&stK, pstPend->bAudioDown, pstResp);
     }
   }
   dm_secure_zero(&stK, sizeof(stK));
   return iRc;
 }
 
-static void af__direct_on_vd_ready(dm_in int iErr, dm_in uint32 u32VdDispId, dm_in uint16 u16EncW,
+static void af__direct_on_vd_ready(dm_in int iErr, dm_in uint32 u32SourceId, dm_in uint16 u16EncW,
                                    dm_in uint16 u16EncH, dm_io void *pvCtx)
 {
   uint64 u64Seq = (uint64)(uintptr_t)pvCtx;
   af__direct_pending_st stPend;
-  af__direct_ok_resp_st stResp;
+  af_ses_direct_ok_resp_st stResp;
   int iRc = DM_SUCCESS;
 
   if ((!g_stDirect.bPendingStart) || (u64Seq != g_stDirect.stPend.u64ReqSeq))
@@ -338,11 +265,11 @@ static void af__direct_on_vd_ready(dm_in int iErr, dm_in uint32 u32VdDispId, dm_
   g_stDirect.bPendingStart = DM_FALSE;
   memset(&g_stDirect.stPend, 0, sizeof(g_stDirect.stPend));
 
-  if (g_stAfSes.bDraining || (DM_SUCCESS != iErr) || (0u == u32VdDispId))
+  if (g_stAfSes.bDraining || (DM_SUCCESS != iErr) || (0u == u32SourceId))
   {
     g_stDirect.acDirectKey[0] = '\0';
     af_https_send_err(stPend.u64ReplyId, g_stAfSes.bDraining ? 503u : 500u,
-                      g_stAfSes.bDraining ? "draining" : "internal", "虚拟屏未就绪");
+                      g_stAfSes.bDraining ? "draining" : "internal", "日常采集源未就绪");
     return;
   }
   memset(&stResp, 0, sizeof(stResp));
@@ -353,7 +280,7 @@ static void af__direct_on_vd_ready(dm_in int iErr, dm_in uint32 u32VdDispId, dm_
     af_https_send_err(stPend.u64ReplyId, 500u, "CERT_NOT_READY", "TLS 证书指纹未就绪");
     return;
   }
-  iRc = af__direct_start_engines(&stPend, u32VdDispId, u16EncW, u16EncH, &stResp);
+  iRc = af__direct_start_engines(&stPend, u32SourceId, u16EncW, u16EncH, &stResp);
   if (DM_SUCCESS != iRc)
   {
     dm_secure_zero(&stResp, sizeof(stResp));
@@ -362,7 +289,7 @@ static void af__direct_on_vd_ready(dm_in int iErr, dm_in uint32 u32VdDispId, dm_
     af__direct_reply_stream_err(stPend.u64ReplyId, iRc);
     return;
   }
-  af__direct_send_start_ok(stPend.u64ReplyId, &stResp);
+  af__sess_send_start_ok(stPend.u64ReplyId, &stResp);
   dm_secure_zero(&stResp, sizeof(stResp));
   af_store_state_mut()->bUserOff = DM_FALSE;
   (void)af_store_save_async(NULL, NULL);
@@ -425,6 +352,8 @@ static int af__direct_parse_start_opt(dm_in yyjson_val *pstRoot,
     return DM_SUCCESS;
   }
   if ((DM_SUCCESS != af__direct_opt_bool(pstRoot, "chroma444", &pstOpt->bChroma444)) ||
+      (DM_SUCCESS != af__direct_opt_bool(pstRoot, "no_cursor", &pstOpt->bNoCursor)) ||
+      (DM_SUCCESS != af__direct_opt_bool(pstRoot, "audio_down", &pstOpt->bAudioDown)) ||
       (DM_SUCCESS != af__direct_opt_bool(pstRoot, "takeover", &pstOpt->bTakeover)))
   {
     return DM_INVALID;
@@ -593,6 +522,8 @@ static void af__on_direct_start(dm_in const af_https_msg_st *pstMsg)
   g_stDirect.stPend.u32ScrH = stOpt.bHasScreen ? stOpt.u32ScrH : 0u;
   g_stDirect.stPend.u16Fps = stOpt.u16Fps;
   g_stDirect.stPend.bChroma444 = stOpt.bChroma444;
+  g_stDirect.stPend.bNoCursor = stOpt.bNoCursor;
+  g_stDirect.stPend.bAudioDown = stOpt.bAudioDown;
   snprintf(g_stDirect.acDirectKey, sizeof(g_stDirect.acDirectKey), "%s", pcKey);
   if ((!bWaitStop) && (!bWaitSc)) { af__direct_launch_vd(); }
   else if (bWaitSc)
@@ -631,35 +562,23 @@ static void af__on_direct_switch_prodraw(dm_in const af_https_msg_st *pstMsg)
   af_device_st stDev;
   af_sc_snap_st stSc;
   yyjson_doc *pstDoc = NULL;
-  char acReqName[65] = {0};
-  char acTarget[65] = {0};
+  char acReqName[65] = {0}, acTarget[65] = {0};
   bool_t bKbd = DM_FALSE;
   int iRc = DM_SUCCESS;
 
-  if ((!af__direct_check_req(pstMsg, &stDev)) ||
-      (DM_SUCCESS != af_ses_read_json_obj(pstMsg, DM_TRUE, &pstDoc)))
-  {
-    return;
-  }
+  if (!af__direct_check_req(pstMsg, &stDev)) { return; }
+  if (!af_plat_has_sidecar()) { af_https_send_err(pstMsg->u64ReplyId, 409u, "unsupported", "Windows 主机仅支持日常模式"); return; }
+  if (DM_SUCCESS != af_ses_read_json_obj(pstMsg, DM_TRUE, &pstDoc)) { return; }
   if (NULL != pstDoc)
   {
     yyjson_val *pstRoot = yyjson_doc_get_root(pstDoc);
     yyjson_val *pstN = yyjson_obj_get(pstRoot, "sidecar_name");
     yyjson_val *pstK = yyjson_obj_get(pstRoot, "keyboard");
-    if ((NULL != pstN) && yyjson_is_str(pstN))
-    {
-      snprintf(acReqName, sizeof(acReqName), "%s", yyjson_get_str(pstN));
-    }
-    if ((NULL != pstK) && yyjson_is_bool(pstK))
-    {
-      bKbd = yyjson_get_bool(pstK) ? DM_TRUE : DM_FALSE;
-    }
+    if ((NULL != pstN) && yyjson_is_str(pstN)) { snprintf(acReqName, sizeof(acReqName), "%s", yyjson_get_str(pstN)); }
+    if ((NULL != pstK) && yyjson_is_bool(pstK)) { bKbd = yyjson_get_bool(pstK) ? DM_TRUE : DM_FALSE; }
     yyjson_doc_free(pstDoc);
   }
-  if (!af__direct_check_owner(pstMsg->u64ReplyId, stDev.acId, NULL))
-  {
-    return;
-  }
+  if (!af__direct_check_owner(pstMsg->u64ReplyId, stDev.acId, NULL)) { return; }
   af_sidecar_get_snap(&stSc);
   iRc = af_ses_resolve_connect_target(acReqName, &stDev, &stSc, acTarget, sizeof(acTarget));
   if ((AF_ERR_NO_IPAD == iRc) || (AF_ERR_CHOOSE_IPAD == iRc))
@@ -670,12 +589,8 @@ static void af__on_direct_switch_prodraw(dm_in const af_https_msg_st *pstMsg)
   }
   af_display_hold(af_ses_now_ms() + AF_DIRECT_HOLD_MS);
   af_ses_direct_stop_all(DM_TRUE);
-  if (0 != strcmp(stDev.acSidecarName, acTarget))
-  {
-    (void)af_auth_bind_sidecar(stDev.acId, acTarget);
-  }
-  snprintf(af_store_state_mut()->acLastIpad, sizeof(af_store_state_mut()->acLastIpad), "%s",
-           acTarget);
+  if (0 != strcmp(stDev.acSidecarName, acTarget)) { (void)af_auth_bind_sidecar(stDev.acId, acTarget); }
+  snprintf(af_store_state_mut()->acLastIpad, sizeof(af_store_state_mut()->acLastIpad), "%s", acTarget);
   af_store_state_mut()->bUserOff = DM_FALSE;
   (void)af_store_save_async(NULL, NULL);
   g_stDirect.bPendingProdraw = DM_TRUE;
@@ -684,10 +599,7 @@ static void af__on_direct_switch_prodraw(dm_in const af_https_msg_st *pstMsg)
   {
     af_ev_stream_st stCurStrm;
     af_stream_get_snapshot(&stCurStrm);
-    if (AF_STREAM_IDLE == stCurStrm.eCur)
-    {
-      af__direct_arm_prodraw();
-    }
+    if (AF_STREAM_IDLE == stCurStrm.eCur) { af__direct_arm_prodraw(); }
   }
   af_ses_push_menu();
   af_https_send_ok(pstMsg->u64ReplyId, "{\"ok\":true,\"stage\":\"switching\"}");
@@ -715,6 +627,8 @@ void af_ses_direct_drain(void)
   af__direct_cancel_sc_wait();
   af__direct_cancel_prodraw();
   af__direct_abort_pending(503u, "draining", "服务正在关闭");
+  af__sess_audio_stop();
+  g_stDirect.u16EffFps = 0u;
   g_stDirect.acDirectKey[0] = '\0';
 }
 
@@ -758,9 +672,11 @@ void af_ses_direct_stop_all(dm_in bool_t bHoldVd)
   af__direct_cancel_sc_wait();
   af__direct_cancel_prodraw();
   af__direct_abort_pending(409u, "stream_busy", "直连启动已被中断");
+  af__sess_audio_stop();
   af_input_force_stop();
   af_stream_force_stop();
   af_display_direct_stop();
+  g_stDirect.u16EffFps = 0u;
   g_stDirect.acDirectKey[0] = '\0';
 }
 
@@ -777,7 +693,7 @@ void af_ses_direct_on_revoked(dm_in const char *pcDevId)
 void af_ses_direct_on_stream_ev(dm_in const af_ev_stream_st *pstEv)
 {
   if (NULL == pstEv) { return; }
-  if (AF_STREAM_STOPPING == pstEv->eCur) { af_input_force_stop(); }
+  if (AF_STREAM_STOPPING == pstEv->eCur) { af__sess_audio_stop(); af_input_force_stop(); }
   else if (AF_STREAM_IDLE == pstEv->eCur)
   {
     if (g_stDirect.bPendingStart && g_stDirect.bWaitingStop)
@@ -789,8 +705,10 @@ void af_ses_direct_on_stream_ev(dm_in const af_ev_stream_st *pstEv)
     if (g_stDirect.bPendingProdraw) { af__direct_arm_prodraw(); af_ses_push_menu(); return; }
     if ((AF_STREAM_IDLE != pstEv->ePrev) && (!g_stDirect.bPendingStart))
     {
+      af__sess_audio_stop();
       af_input_force_stop();
       af_display_hold(0u); af_display_direct_stop();
+      g_stDirect.u16EffFps = 0u;
       g_stDirect.acDirectKey[0] = '\0';
     }
   }

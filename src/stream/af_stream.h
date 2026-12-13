@@ -12,6 +12,7 @@
 #include <dm/module.h>
 #include <dm/type.h>
 #include "../af_events.h"
+#include "../plat/af_plat.h"
 
 #ifdef __cplusplus
 extern "C"
@@ -27,14 +28,19 @@ typedef struct af_stream_start_req
   uint16 u16EncH;
   uint16 u16Fps;
   bool_t bChroma444;
+  bool_t bNoCursor;
   uint8 au8SidBe[8];
   uint8 au8VidAuthKey[32]; /* k_vid_auth */
+  /* T_core 同步屏障：NULL 清理并暂停；有效首帧后提交同一份几何。 */
+  void (*pfOnView)(dm_in const af_video_view_st *pstView);
 } af_stream_start_req_st;
 
 typedef struct af_stream_start_res
 {
   uint16 u16VideoPort;
+  uint16 u16EffFps;
   bool_t bEffChroma444;
+  bool_t bEffNoCursor;
 } af_stream_start_res_st;
 
 /* 编码帧递交回调（由采集/编码层向 T_video 2 槽邮箱投递，载荷归接收方 dm_free_tag 释放） */
@@ -58,15 +64,19 @@ typedef struct af_stream_cap_cfg
   uint16 u16EncH;
   uint16 u16Fps;
   bool_t bChroma444;
+  bool_t bNoCursor;
   af_stream_frame_cb pfOnFrame;
   af_stream_stop_cb pfOnStopped;
   void *pvUser;
+  uint64 u64Revision;
+  af_video_source_cb pfOnSource;
 } af_stream_cap_cfg_st;
 
 /* 测试注入表（NULL 成员回退真实 af_plat_stream_* 实现，供 L1 无屏幕无权限单测） */
 typedef struct af_stream_ops
 {
-  int (*pfCapStart)(dm_in const af_stream_cap_cfg_st *pstCfg, dm_out bool_t *pbEff444);
+  int (*pfCapStart)(dm_in const af_stream_cap_cfg_st *pstCfg, dm_out bool_t *pbEff444,
+                    dm_out bool_t *pbEffNoCursor);
   void (*pfCapStopAsync)(dm_in uint64 u64Gen, dm_in af_stream_stop_cb pfOnDone, dm_io void *pvUser);
   void (*pfCapStopSync)(void);
   void (*pfCapForceIdr)(dm_in uint64 u64Gen);
@@ -74,6 +84,9 @@ typedef struct af_stream_ops
   void (*pfCapSetBitrate)(dm_in uint64 u64Gen, dm_in uint32 u32AvgBps);
   bool_t (*pfSupports444)(void);
   uint32 u32AuthTimeoutMs; /* 0 = 默认 10000ms */
+  void (*pfCapSwitchSource)(dm_in uint64 u64Gen, dm_in uint32 u32NewDispId, dm_in uint64 u64Revision);
+  bool_t (*pfGetBounds)(dm_in uint32 u32DispId, dm_out af_rect_f_st *pstOut);
+  uint16 (*pfMaxFps)(dm_in uint32 u32DispId);
 } af_stream_ops_st;
 
 extern const dm_module_st g_stAfStreamMod;
@@ -86,6 +99,7 @@ int af_stream_start(dm_in const af_stream_start_req_st *pstReq,
 void af_stream_force_stop(void);
 void af_stream_get_snapshot(dm_out af_ev_stream_st *pstOut);
 bool_t af_stream_is_hevc444_supported(void);
+uint16 af_stream_max_fps(dm_in uint32 u32DispId);
 
 #ifdef __cplusplus
 }

@@ -11,6 +11,11 @@
 
 #include "af_ui_ipc.h"
 
+#ifdef __OBJC__
+@class NSMenu;
+NSMenu *af_shell_display_menu(void);
+#endif
+
 #ifdef __cplusplus
 extern "C"
 {

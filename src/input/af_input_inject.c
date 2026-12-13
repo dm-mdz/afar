@@ -22,14 +22,8 @@ extern "C"
 
 static double af__clamp_d(dm_in double dVal, dm_in double dLo, dm_in double dHi)
 {
-  if (dVal < dLo)
-  {
-    return dLo;
-  }
-  if (dVal > dHi)
-  {
-    return dHi;
-  }
+  if (dVal < dLo) { return dLo; }
+  if (dVal > dHi) { return dHi; }
   return dVal;
 }
 
@@ -43,18 +37,11 @@ static void af__bounds_max(dm_in const af_rect_f_st *pstB, dm_out double *pdMaxX
   *pdMaxY = pstB->dY + dSpanY;
 }
 
-static void af__inj_apply_bounds(dm_io af_inj_ctx_st *pstInj, dm_in uint32 u32DispId,
-                                 dm_in bool_t bCenter)
+static void af__inj_use_bounds(af_inj_ctx_st *pstInj, af_rect_f_st stNew, bool_t bCenter)
 {
-  af_rect_f_st stNew;
   double dMaxX = 0.0;
   double dMaxY = 0.0;
 
-  memset(&stNew, 0, sizeof(stNew));
-  if ((0u == u32DispId) || (!pstInj->stOps.pfGetBounds(u32DispId, &stNew)))
-  {
-    return;
-  }
   if ((!isfinite(stNew.dX)) || (!isfinite(stNew.dY)) || (!isfinite(stNew.dW)) ||
       (!isfinite(stNew.dH)) || (stNew.dW <= 0.0) || (stNew.dH <= 0.0))
   {
@@ -62,63 +49,65 @@ static void af__inj_apply_bounds(dm_io af_inj_ctx_st *pstInj, dm_in uint32 u32Di
   }
   pstInj->stVdBounds = stNew;
   af__bounds_max(&pstInj->stVdBounds, &dMaxX, &dMaxY);
-  if (bCenter)
+  if (bCenter || (pstInj->dCurX < pstInj->stVdBounds.dX) || (pstInj->dCurX > dMaxX) ||
+      (pstInj->dCurY < pstInj->stVdBounds.dY) || (pstInj->dCurY > dMaxY))
   {
-    pstInj->dCurX = pstInj->stVdBounds.dX + ((dMaxX - pstInj->stVdBounds.dX) * 0.5);
-    pstInj->dCurY = pstInj->stVdBounds.dY + ((dMaxY - pstInj->stVdBounds.dY) * 0.5);
-    return;
+    pstInj->dCurX = af__clamp_d(pstInj->stVdBounds.dX + (pstInj->stVdBounds.dW * 0.5),
+                                pstInj->stVdBounds.dX, dMaxX);
+    pstInj->dCurY = af__clamp_d(pstInj->stVdBounds.dY + (pstInj->stVdBounds.dH * 0.5),
+                                pstInj->stVdBounds.dY, dMaxY);
   }
-  pstInj->dCurX = af__clamp_d(pstInj->dCurX, pstInj->stVdBounds.dX, dMaxX);
-  pstInj->dCurY = af__clamp_d(pstInj->dCurY, pstInj->stVdBounds.dY, dMaxY);
 }
 
-static void af__inj_map_abs(dm_io af_inj_ctx_st *pstInj, dm_in float fNx, dm_in float fNy)
+static void af__inj_apply_bounds(af_inj_ctx_st *inj, uint32 display, bool_t center)
+{
+  af_rect_f_st bounds;
+  if (display && inj->stOps.pfGetBounds(display, &bounds))
+  { af__inj_use_bounds(inj, bounds, center); }
+}
+
+static bool_t af__inj_map_point(dm_in const af_inj_ctx_st *pstInj, dm_in float fNx,
+                                dm_in float fNy, dm_out double *pdX, dm_out double *pdY)
 {
   double dNx = isfinite(fNx) ? af__clamp_d((double)fNx, 0.0, 1.0) : 0.0;
   double dNy = isfinite(fNy) ? af__clamp_d((double)fNy, 0.0, 1.0) : 0.0;
-  double dMaxX = 0.0;
-  double dMaxY = 0.0;
-  double dX = 0.0;
-  double dY = 0.0;
+  double dMaxX = 0.0, dMaxY = 0.0;
 
+  if (pstInj->bFollowStream)
+  {
+    const af_rect_f_st *r = &pstInj->stContent;
+    if (!isfinite(fNx) || !isfinite(fNy) || fNx < (float)r->dX || fNy < (float)r->dY ||
+        fNx > (float)(r->dX + r->dW) || fNy > (float)(r->dY + r->dH))
+    { return DM_FALSE; }
+    dNx = (fNx - r->dX) / r->dW;
+    dNy = (fNy - r->dY) / r->dH;
+  }
   af__bounds_max(&pstInj->stVdBounds, &dMaxX, &dMaxY);
-  dX = pstInj->stVdBounds.dX + (dNx * (dMaxX - pstInj->stVdBounds.dX));
-  dY = pstInj->stVdBounds.dY + (dNy * (dMaxY - pstInj->stVdBounds.dY));
-  pstInj->dCurX = af__clamp_d(dX, pstInj->stVdBounds.dX, dMaxX);
-  pstInj->dCurY = af__clamp_d(dY, pstInj->stVdBounds.dY, dMaxY);
+  *pdX = af__clamp_d(pstInj->stVdBounds.dX + (dNx * (dMaxX - pstInj->stVdBounds.dX)),
+                     pstInj->stVdBounds.dX, dMaxX);
+  *pdY = af__clamp_d(pstInj->stVdBounds.dY + (dNy * (dMaxY - pstInj->stVdBounds.dY)),
+                     pstInj->stVdBounds.dY, dMaxY);
+  return DM_TRUE;
+}
+
+static bool_t af__inj_map_abs(dm_io af_inj_ctx_st *pstInj, dm_in float fNx, dm_in float fNy)
+{
+  return af__inj_map_point(pstInj, fNx, fNy, &pstInj->dCurX, &pstInj->dCurY);
 }
 
 static uint8 af__inj_active_drag_btn(dm_in uint8 u8Mask, dm_out uint8 *pu8Kind)
 {
-  if (0u != (u8Mask & 0x01u))
-  {
-    *pu8Kind = 3u;
-    return 0u;
-  }
-  if (0u != (u8Mask & 0x02u))
-  {
-    *pu8Kind = 3u;
-    return 1u;
-  }
-  if (0u != (u8Mask & 0x04u))
-  {
-    *pu8Kind = 3u;
-    return 2u;
-  }
+  if (0u != (u8Mask & 0x01u)) { *pu8Kind = 3u; return 0u; }
+  if (0u != (u8Mask & 0x02u)) { *pu8Kind = 3u; return 1u; }
+  if (0u != (u8Mask & 0x04u)) { *pu8Kind = 3u; return 2u; }
   *pu8Kind = 0u;
   return 0u;
 }
 
 static int32 af__clamp_i32(dm_in int64 i64Val)
 {
-  if (i64Val > (int64)INT32_MAX)
-  {
-    return INT32_MAX;
-  }
-  if (i64Val < (int64)INT32_MIN)
-  {
-    return INT32_MIN;
-  }
+  if (i64Val > (int64)INT32_MAX) { return INT32_MAX; }
+  if (i64Val < (int64)INT32_MIN) { return INT32_MIN; }
   return (int32)i64Val;
 }
 
@@ -200,6 +189,7 @@ static void af__inj_flush_rel(dm_io af_inj_ctx_st *pstInj, dm_io bool_t *pbHasMo
   stEv.i32DeltaY = af__clamp_i32(*pi64Dy);
   stEv.u8Btn = af__inj_active_drag_btn(pstInj->u8BtnMask, &stEv.u8Kind);
   stEv.u64Flags = pstInj->u64ModFlags;
+  af_plat_stream_note_remote_input();
   pstInj->stOps.pfInjectMouse(&stEv);
 
   *pbHasMove = DM_FALSE;
@@ -216,9 +206,12 @@ static void af__inj_handle_mouse_btn(dm_io af_inj_ctx_st *pstInj, dm_in const af
   {
     return;
   }
-  if (pstIt->u.stBtn.bHasAbs)
+  if (pstInj->bFollowStream && !pstIt->u.stBtn.bDown && !(pstInj->u8BtnMask & (1u << u8Btn)))
+  { return; }
+  if (pstIt->u.stBtn.bHasAbs &&
+      !af__inj_map_abs(pstInj, pstIt->u.stBtn.fNx, pstIt->u.stBtn.fNy) && pstIt->u.stBtn.bDown)
   {
-    af__inj_map_abs(pstInj, pstIt->u.stBtn.fNx, pstIt->u.stBtn.fNy);
+    return;
   }
   if (pstIt->u.stBtn.bDown)
   {
@@ -235,6 +228,7 @@ static void af__inj_handle_mouse_btn(dm_io af_inj_ctx_st *pstInj, dm_in const af
   stEv.u8Kind = pstIt->u.stBtn.bDown ? 1u : 2u;
   stEv.u8Btn = u8Btn;
   stEv.u64Flags = pstInj->u64ModFlags;
+  af_plat_stream_note_remote_input();
   pstInj->stOps.pfInjectMouse(&stEv);
 }
 
@@ -247,7 +241,9 @@ static void af__inj_handle_pencil(dm_io af_inj_ctx_st *pstInj, dm_in const af_in
   {
     return;
   }
-  af__inj_map_abs(pstInj, pstIt->u.stPencil.fNx, pstIt->u.stPencil.fNy);
+  if (pstInj->bFollowStream && AF_PENCIL_MOVE == u8Ph && !pstInj->bPencilDown) { return; }
+  if (!af__inj_map_abs(pstInj, pstIt->u.stPencil.fNx, pstIt->u.stPencil.fNy) &&
+      AF_PENCIL_UP != u8Ph && AF_PENCIL_CANCEL != u8Ph) { return; }
   memset(&stEv, 0, sizeof(stEv));
   stEv.dX = pstInj->dCurX;
   stEv.dY = pstInj->dCurY;
@@ -286,7 +282,30 @@ static void af__inj_handle_pencil(dm_io af_inj_ctx_st *pstInj, dm_in const af_in
       pstInj->bPencilDown = DM_TRUE;
     }
   }
+  af_plat_stream_note_remote_input();
   pstInj->stOps.pfInjectPencil(&stEv);
+}
+
+static void af__inj_handle_touch(dm_io af_inj_ctx_st *pstInj, dm_in const af_inj_item_st *pstIt)
+{
+  af_inject_touch_st stEv;
+  uint8 u8Id = pstIt->u.stTouch.u8ContactId;
+  uint8 u8Ph = pstIt->u.stTouch.u8Phase;
+
+  if ((NULL == pstInj->stOps.pfInjectTouch) || (u8Id >= AF_DP_TOUCH_MAX_CONTACTS) ||
+      (u8Ph > AF_TOUCH_CANCEL))
+  { return; }
+  memset(&stEv, 0, sizeof(stEv));
+  if (!af__inj_map_point(pstInj, pstIt->u.stTouch.fNx, pstIt->u.stTouch.fNy, &stEv.dX, &stEv.dY))
+  {
+    if ((AF_TOUCH_UP != u8Ph) && (AF_TOUCH_CANCEL != u8Ph)) { return; }
+    stEv.dX = pstInj->stVdBounds.dX;
+    stEv.dY = pstInj->stVdBounds.dY;
+  }
+  stEv.u8ContactId = u8Id;
+  stEv.u8Phase = u8Ph;
+  af_plat_stream_note_remote_input();
+  pstInj->stOps.pfInjectTouch(&stEv);
 }
 
 static void af__inj_handle_text(dm_io af_inj_ctx_st *pstInj, dm_in const uint8 *pu8Utf8,
@@ -381,6 +400,11 @@ static void af__inj_release_all(dm_io af_inj_ctx_st *pstInj)
     pstInj->bPencilProx = DM_FALSE;
     pstInj->stOps.pfInjectPencil(&stP);
   }
+  if (NULL != pstInj->stOps.pfInjectTouch)
+  {
+    af_inject_touch_st stT = {0.0, 0.0, 0xFFu, AF_TOUCH_CANCEL};
+    pstInj->stOps.pfInjectTouch(&stT);
+  }
   for (i = AF_HID_KEY_LCTRL; i <= AF_HID_KEY_RGUI; i++)
   {
     if (0u != pstInj->au8HeldKeys[i])
@@ -396,23 +420,64 @@ static void af__inj_release_all(dm_io af_inj_ctx_st *pstInj)
   }
 }
 
+static void af__inj_handle_scroll(dm_io af_inj_ctx_st *pstInj, dm_in int32 i32Wx, dm_in int32 i32Wy)
+{
+  af_plat_stream_note_remote_input();
+  if (NULL != pstInj->stOps.pfGetCursorPos)
+  {
+    uint64 u64Now = dm_hrtime();
+    bool_t bNeedCheck =
+        ((0u == pstInj->u64LastScrollCheckNs) ||
+         ((u64Now >= pstInj->u64LastScrollCheckNs) &&
+          ((u64Now - pstInj->u64LastScrollCheckNs) >= AF_INPUT_SCROLL_CHECK_NS)))
+            ? DM_TRUE
+            : DM_FALSE;
+    pstInj->u64LastScrollCheckNs = u64Now;
+    if (bNeedCheck)
+    {
+      double dCx = 0.0;
+      double dCy = 0.0;
+      double dMaxX = 0.0;
+      double dMaxY = 0.0;
+      af__bounds_max(&pstInj->stVdBounds, &dMaxX, &dMaxY);
+      if (pstInj->stOps.pfGetCursorPos(&dCx, &dCy) &&
+          ((dCx < pstInj->stVdBounds.dX) || (dCx > dMaxX) || (dCy < pstInj->stVdBounds.dY) ||
+           (dCy > dMaxY)))
+      {
+        af_inject_mouse_st stM;
+        memset(&stM, 0, sizeof(stM));
+        stM.dX = pstInj->dCurX;
+        stM.dY = pstInj->dCurY;
+        stM.u8Kind = 0u;
+        stM.u64Flags = pstInj->u64ModFlags;
+        pstInj->stOps.pfInjectMouse(&stM);
+      }
+    }
+  }
+  pstInj->stOps.pfInjectScroll(i32Wx, i32Wy, pstInj->u64ModFlags);
+}
+
 static void af__inj_dispatch_item(dm_io af_inj_ctx_st *pstInj, dm_in const af_inj_item_st *pstIt)
 {
   af_inject_mouse_st stM;
+  double dPrevX = pstInj->dCurX;
+  double dPrevY = pstInj->dCurY;
 
   switch (pstIt->eKind)
   {
   case AF_INJ_SCROLL:
-    pstInj->stOps.pfInjectScroll(pstIt->u.stScroll.i32Wx, pstIt->u.stScroll.i32Wy,
-                                 pstInj->u64ModFlags);
+    af__inj_handle_scroll(pstInj, pstIt->u.stScroll.i32Wx, pstIt->u.stScroll.i32Wy);
     break;
   case AF_INJ_MOUSE_ABS:
-    af__inj_map_abs(pstInj, pstIt->u.stAbs.fNx, pstIt->u.stAbs.fNy);
+    if (!af__inj_map_abs(pstInj, pstIt->u.stAbs.fNx, pstIt->u.stAbs.fNy)) { break; }
     memset(&stM, 0, sizeof(stM));
     stM.dX = pstInj->dCurX;
     stM.dY = pstInj->dCurY;
+    stM.i32DeltaX = af__clamp_i32((int64)llround(pstInj->dCurX - dPrevX));
+    stM.i32DeltaY = af__clamp_i32((int64)llround(pstInj->dCurY - dPrevY));
     stM.u8Btn = af__inj_active_drag_btn(pstInj->u8BtnMask, &stM.u8Kind);
     stM.u64Flags = pstInj->u64ModFlags;
+    af_plat_stream_note_remote_input();
     pstInj->stOps.pfInjectMouse(&stM);
     break;
   case AF_INJ_MOUSE_BTN:
@@ -423,6 +488,9 @@ static void af__inj_dispatch_item(dm_io af_inj_ctx_st *pstInj, dm_in const af_in
     break;
   case AF_INJ_PENCIL:
     af__inj_handle_pencil(pstInj, pstIt);
+    break;
+  case AF_INJ_TOUCH:
+    af__inj_handle_touch(pstInj, pstIt);
     break;
   case AF_INJ_TEXT:
     af__inj_handle_text(pstInj, pstIt->u.stText.au8Utf8, pstIt->u.stText.u16Len);
@@ -476,6 +544,8 @@ void af__inj_drain_batch(dm_io af_inj_ctx_st *pstInj)
 
   while (af__inj_pop(pstInj, &stIt))
   {
+    if (AF_INJ_RELEASE_ALL != stIt.eKind && stIt.u64ViewEpoch != atomic_load(&pstInj->u64AcceptEpoch))
+    { continue; }
     if (AF_INJ_REL_MOVE == stIt.eKind)
     {
       i64Dx += (int64)stIt.u.stRel.i32Dx;
@@ -493,6 +563,17 @@ void af__inj_drain_batch(dm_io af_inj_ctx_st *pstInj)
   }
 }
 
+void af__inj_set_view(af_inj_ctx_st *inj, const af_video_view_st *view)
+{
+  dm_mutex_lock(inj->pstWakeMtx);
+  atomic_store(&inj->u64AcceptEpoch, 0);
+  inj->stPendingView = view ? *view : (af_video_view_st){0};
+  inj->bViewPending = DM_TRUE;
+  dm_cond_signal(inj->pstWakeCond);
+  while (inj->bViewPending) { dm_cond_wait(inj->pstWakeCond, inj->pstWakeMtx); }
+  dm_mutex_unlock(inj->pstWakeMtx);
+}
+
 static void af__inj_thread_entry(dm_io void *pvArg)
 {
   af_inj_ctx_st *pstInj = (af_inj_ctx_st *)pvArg;
@@ -501,9 +582,21 @@ static void af__inj_thread_entry(dm_io void *pvArg)
   {
     af__inj_drain_batch(pstInj);
     dm_mutex_lock(pstInj->pstWakeMtx);
-    while (af__inj_is_empty(pstInj) && (!pstInj->bStop))
+    while (af__inj_is_empty(pstInj) && !pstInj->bViewPending && (!pstInj->bStop))
     {
       dm_cond_wait(pstInj->pstWakeCond, pstInj->pstWakeMtx);
+    }
+    if (pstInj->bViewPending)
+    {
+      af__inj_release_all(pstInj);
+      pstInj->stContent = pstInj->stPendingView.stContent;
+      if (pstInj->stContent.dW > 0 && pstInj->stContent.dH > 0)
+      {
+        af__inj_use_bounds(pstInj, pstInj->stPendingView.stBounds, DM_FALSE);
+        atomic_store(&pstInj->u64AcceptEpoch, ++pstInj->u64NextEpoch);
+      }
+      pstInj->bViewPending = DM_FALSE;
+      dm_cond_broadcast(pstInj->pstWakeCond);
     }
     if (pstInj->bStop && af__inj_is_empty(pstInj))
     {
@@ -514,7 +607,7 @@ static void af__inj_thread_entry(dm_io void *pvArg)
   }
 }
 
-bool_t af__inj_push(dm_io af_inj_ctx_st *pstInj, dm_in const af_inj_item_st *pstItem)
+bool_t af__inj_push_epoch(af_inj_ctx_st *pstInj, const af_inj_item_st *pstItem, uint64 epoch)
 {
   uint32 u32Tail = 0u;
   uint32 u32Head = 0u;
@@ -523,6 +616,7 @@ bool_t af__inj_push(dm_io af_inj_ctx_st *pstInj, dm_in const af_inj_item_st *pst
   {
     return DM_FALSE;
   }
+  if (!epoch && AF_INJ_RELEASE_ALL != pstItem->eKind) { return DM_FALSE; }
   u32Tail = atomic_load_explicit(&pstInj->u32Tail, memory_order_relaxed);
   u32Head = atomic_load_explicit(&pstInj->u32Head, memory_order_acquire);
   if ((u32Tail - u32Head) >= AF_INPUT_SPSC_CAP)
@@ -535,8 +629,14 @@ bool_t af__inj_push(dm_io af_inj_ctx_st *pstInj, dm_in const af_inj_item_st *pst
     return DM_FALSE;
   }
   pstInj->pastSlots[u32Tail & AF_INPUT_SPSC_MASK] = *pstItem;
+  pstInj->pastSlots[u32Tail & AF_INPUT_SPSC_MASK].u64ViewEpoch = epoch;
   atomic_store_explicit(&pstInj->u32Tail, u32Tail + 1u, memory_order_release);
   return DM_TRUE;
+}
+
+bool_t af__inj_push(af_inj_ctx_st *inj, const af_inj_item_st *item)
+{
+  return inj && af__inj_push_epoch(inj, item, atomic_load(&inj->u64AcceptEpoch));
 }
 
 void af__inj_wake(dm_io af_inj_ctx_st *pstInj)
@@ -582,6 +682,8 @@ int af__inj_init(dm_out af_inj_ctx_st *pstInj, dm_in const af_input_ops_st *pstO
   atomic_init(&pstInj->u32Head, 0u);
   atomic_init(&pstInj->u32Tail, 0u);
   atomic_init(&pstInj->bPendingReleaseAll, DM_FALSE);
+  pstInj->u64NextEpoch = 1;
+  atomic_init(&pstInj->u64AcceptEpoch, 1);
   af__inj_apply_bounds(pstInj, u32DispId, DM_TRUE);
   return DM_SUCCESS;
 }
@@ -676,6 +778,13 @@ bool_t af__inj_ev_to_item(dm_in const af_dp_ev_t *pstEv, dm_out af_inj_item_st *
     {
       memcpy(pstOut->u.stText.au8Utf8, pstEv->u.text.utf8, pstEv->u.text.utf8_len);
     }
+    return DM_TRUE;
+  case AF_EV_TOUCH:
+    pstOut->eKind = AF_INJ_TOUCH;
+    pstOut->u.stTouch.u8ContactId = pstEv->u.touch.contact_id;
+    pstOut->u.stTouch.u8Phase = pstEv->u.touch.phase;
+    pstOut->u.stTouch.fNx = pstEv->u.touch.nx;
+    pstOut->u.stTouch.fNy = pstEv->u.touch.ny;
     return DM_TRUE;
   default:
     return DM_FALSE;

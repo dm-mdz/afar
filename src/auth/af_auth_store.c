@@ -7,7 +7,6 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "auth"
 
 #include "af_auth_internal.h"
@@ -22,6 +21,36 @@
 #include <string.h>
 
 static _Atomic uint64 g_u64CtEqSteps = 0u;
+static atomic_flag g_bTokSnapLock = ATOMIC_FLAG_INIT;
+static char g_aacTokSnap[AF_DEV_MAX][65];
+static uint32 g_u32TokSnapCnt = 0u;
+
+static void af__tok_snap_lock(void)
+{
+  while (atomic_flag_test_and_set_explicit(&g_bTokSnapLock, memory_order_acquire))
+  {
+  }
+}
+
+static void af__tok_snap_unlock(void)
+{
+  atomic_flag_clear_explicit(&g_bTokSnapLock, memory_order_release);
+}
+
+void af_auth_store_sync_snap(void)
+{
+  uint32 i = 0u;
+  uint32 u32Cnt = (g_stAfAuth.u32DevCnt <= AF_DEV_MAX) ? g_stAfAuth.u32DevCnt : AF_DEV_MAX;
+
+  af__tok_snap_lock();
+  dm_secure_zero(g_aacTokSnap, sizeof(g_aacTokSnap));
+  for (i = 0u; i < u32Cnt; i++)
+  {
+    memcpy(g_aacTokSnap[i], g_stAfAuth.astDevs[i].acTokenHash, 65u);
+  }
+  g_u32TokSnapCnt = u32Cnt;
+  af__tok_snap_unlock();
+}
 
 void af_auth_hex_encode(dm_in const uint8 *pu8In, dm_in size_t uLen, dm_out char *pcOut)
 {
@@ -106,37 +135,14 @@ static bool_t af__is_hex64(dm_in const char *pcStr)
 
 static char *af__read_text_file(dm_in const char *pcPath, dm_out size_t *puLen)
 {
-  FILE *pf = fopen(pcPath, "rb");
-  long lSz = 0;
-  char *pcBuf = NULL;
+  uint8 *pu8Buf = NULL;
 
   *puLen = 0u;
-  if (NULL == pf)
+  if (DM_SUCCESS != af_plat_read_file(pcPath, 1024u * 1024u, &pu8Buf, puLen))
   {
     return NULL;
   }
-  if ((0 != fseek(pf, 0, SEEK_END)) || ((lSz = ftell(pf)) < 0) || (lSz > (1024L * 1024L)))
-  {
-    fclose(pf);
-    return NULL;
-  }
-  rewind(pf);
-  pcBuf = (char *)dm_malloc_tag((size_t)lSz + 1u, DM_MEM_TAG_JSON);
-  if (NULL == pcBuf)
-  {
-    fclose(pf);
-    return NULL;
-  }
-  if ((lSz > 0) && ((size_t)lSz != fread(pcBuf, 1u, (size_t)lSz, pf)))
-  {
-    dm_free_tag(pcBuf);
-    fclose(pf);
-    return NULL;
-  }
-  pcBuf[lSz] = '\0';
-  fclose(pf);
-  *puLen = (size_t)lSz;
-  return pcBuf;
+  return (char *)pu8Buf;
 }
 
 static void af__parse_device_item(dm_in yyjson_val *pstItem)
@@ -195,6 +201,7 @@ int af_auth_store_load(dm_in const char *pcDataDir)
 
   memset(g_stAfAuth.astDevs, 0, sizeof(g_stAfAuth.astDevs));
   g_stAfAuth.u32DevCnt = 0u;
+  af_auth_store_sync_snap();
   if ((NULL == pcDataDir) || ('\0' == pcDataDir[0]))
   {
     return DM_INVALID;
@@ -225,6 +232,7 @@ int af_auth_store_load(dm_in const char *pcDataDir)
     af__parse_device_item(pstItem);
   }
   yyjson_doc_free(pstDoc);
+  af_auth_store_sync_snap();
   return DM_SUCCESS;
 }
 
@@ -372,7 +380,42 @@ bool_t af_auth_store_remove_by_id(dm_in const char *pcDevId, dm_out af_device_st
   }
   g_stAfAuth.u32DevCnt--;
   dm_secure_zero(&g_stAfAuth.astDevs[g_stAfAuth.u32DevCnt], sizeof(af_device_st));
+  af_auth_store_sync_snap();
   return DM_TRUE;
+}
+
+bool_t af_auth_store_probe_bearer(dm_in const char *pcAuthHeader)
+{
+  const char *pcTok = NULL;
+  char acHash[65];
+  bool_t bHit = DM_FALSE;
+  uint32 i = 0u;
+
+  if ((NULL == pcAuthHeader) || (0 != strncmp(pcAuthHeader, "Bearer ", 7u)))
+  {
+    return DM_FALSE;
+  }
+  pcTok = pcAuthHeader + 7;
+  if (!af__is_hex64(pcTok))
+  {
+    return DM_FALSE;
+  }
+  memset(acHash, 0, sizeof(acHash));
+  af_auth_hash_token(pcTok, 64u, acHash);
+  if ('\0' != acHash[0])
+  {
+    af__tok_snap_lock();
+    for (i = 0u; i < g_u32TokSnapCnt; i++)
+    {
+      if (af_auth_ct_eq((const uint8 *)acHash, (const uint8 *)g_aacTokSnap[i], 64u))
+      {
+        bHit = DM_TRUE;
+      }
+    }
+    af__tok_snap_unlock();
+  }
+  dm_secure_zero(acHash, sizeof(acHash));
+  return bHit;
 }
 
 bool_t af_auth_check_https(dm_in const af_https_msg_st *pstMsg, dm_out af_device_st *pstDevOut)

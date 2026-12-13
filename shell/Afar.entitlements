@@ -4,5 +4,7 @@
 <dict>
   <!-- Hardened Runtime requires explicit entitlement to send Apple Events (e.g. remote restart / setup automation). -->
   <key>com.apple.security.automation.apple-events</key><true/>
+  <!-- Hardened Runtime requires explicit entitlement for microphone / virtual audio input access. -->
+  <key>com.apple.security.device.audio-input</key><true/>
 </dict>
 </plist>

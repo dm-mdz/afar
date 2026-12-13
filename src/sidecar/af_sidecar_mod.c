@@ -36,6 +36,8 @@ typedef struct af__sc_main_done
   af__sc_main_op_et eOp;
   int iStatus;
   uint32 u32Cnt;
+  bool_t bRelayReady;
+  uint64 u64RelayGen;
   af_sc_device_st astDevs[AF_SC_DEV_MAX];
   char acErr[128];
 } af__sc_main_done_st;
@@ -46,6 +48,7 @@ typedef struct af__sc_job
   uint32 (*pfScList)(dm_out af_sc_device_st *, dm_in uint32);
   int (*pfScConnect)(dm_in const char *, dm_out char *, dm_in size_t);
   int (*pfScDisconnect)(dm_in const char *, dm_out char *, dm_in size_t);
+  int (*pfScRelayState)(dm_out bool_t *, dm_out uint64 *);
   char acName[65];
 } af__sc_job_st;
 
@@ -55,6 +58,10 @@ typedef struct af__sc_ctx
   char acShowing[65];
   uint32 u32NearbyCnt;
   char aacNearby[AF_SC_DEV_MAX][65];
+  af_sc_empty_reason_et eEmptyReason;
+  uint64 u64RelayGen;
+  char acDiagCode[32];
+  char acDiagHint[192];
   bool_t bPolledOnce;
   bool_t bPolling;
   bool_t bHasConnectDeadline;
@@ -75,6 +82,27 @@ static af_sidecar_ops_st g_stScOps;
 static bool_t g_bScOpsInited = DM_FALSE;
 static uint32 g_u32ScPollMs = 1000u;
 
+#ifdef __APPLE__
+extern int af_priv_sc_relay_state(dm_out bool_t *pbReady, dm_out uint64 *pu64Gen);
+#endif
+
+static int af__sc_default_relay_state(dm_out bool_t *pbReady, dm_out uint64 *pu64Gen)
+{
+#ifdef __APPLE__
+  return af_priv_sc_relay_state(pbReady, pu64Gen);
+#else
+  if (NULL != pbReady)
+  {
+    *pbReady = DM_TRUE;
+  }
+  if (NULL != pu64Gen)
+  {
+    *pu64Gen = 0u;
+  }
+  return DM_NOT_FOUND;
+#endif
+}
+
 static uint64 af__sc_default_now_ms(void)
 {
   return dm_hrtime() / 1000000ULL;
@@ -87,6 +115,7 @@ static void af__sc_init_default_ops(dm_out af_sidecar_ops_st *pstOps)
   pstOps->pfScList = af_plat_sc_list;
   pstOps->pfScConnect = af_plat_sc_connect;
   pstOps->pfScDisconnect = af_plat_sc_disconnect;
+  pstOps->pfScRelayState = af__sc_default_relay_state;
   pstOps->pfNowMs = af__sc_default_now_ms;
 }
 
@@ -123,6 +152,10 @@ void af_sidecar_set_ops(dm_in const af_sidecar_ops_st *pstOps)
   if (NULL != pstOps->pfScDisconnect)
   {
     g_stScOps.pfScDisconnect = pstOps->pfScDisconnect;
+  }
+  if (NULL != pstOps->pfScRelayState)
+  {
+    g_stScOps.pfScRelayState = pstOps->pfScRelayState;
   }
   if (NULL != pstOps->pfNowMs)
   {
@@ -244,6 +277,35 @@ bool_t af_sc_err_throttle_check(dm_io af_sc_err_throttle_st *pstT, dm_in const c
   return DM_TRUE;
 }
 
+void af_sc_classify_empty(dm_in uint32 u32NearbyCnt, dm_in bool_t bRelayReady,
+                          dm_in uint64 u64RelayGen, dm_out af_sc_snap_st *pstOut)
+{
+  if (NULL == pstOut)
+  {
+    return;
+  }
+  pstOut->u64RelayGen = u64RelayGen;
+  if (u32NearbyCnt > 0u)
+  {
+    pstOut->eEmptyReason = AF_SC_EMPTY_NONE;
+    pstOut->acDiagCode[0] = '\0';
+    pstOut->acDiagHint[0] = '\0';
+    return;
+  }
+  if (!bRelayReady)
+  {
+    pstOut->eEmptyReason = AF_SC_EMPTY_RELAY_NOT_READY;
+    snprintf(pstOut->acDiagCode, sizeof(pstOut->acDiagCode), "sidecar_relay_not_ready");
+    snprintf(pstOut->acDiagHint, sizeof(pstOut->acDiagHint),
+             "系统随航服务冷启动尚未完成发现，请先在 Mac 控制中心打开一次「屏幕镜像」或重启 iPad（也可临时改用日常直连）");
+    return;
+  }
+  pstOut->eEmptyReason = AF_SC_EMPTY_NO_NEARBY;
+  snprintf(pstOut->acDiagCode, sizeof(pstOut->acDiagCode), "no_nearby_ipad");
+  snprintf(pstOut->acDiagHint, sizeof(pstOut->acDiagHint),
+           "附近未发现可用 iPad，请确认同 Apple 账号、蓝牙/Wi-Fi 开启且 iPad 未锁屏");
+}
+
 /* ============================ 2. 主线程异步作业与事件发布 ============================ */
 
 static void af__sc_main_job_run(dm_io void *pvCtx)
@@ -256,6 +318,11 @@ static void af__sc_main_job_run(dm_io void *pvCtx)
   if (AF_SC_OP_POLL == pstJob->eOp)
   {
     stDone.u32Cnt = pstJob->pfScList(stDone.astDevs, AF_SC_DEV_MAX);
+    stDone.bRelayReady = DM_TRUE;
+    if ((0u == stDone.u32Cnt) && (NULL != pstJob->pfScRelayState))
+    {
+      (void)pstJob->pfScRelayState(&stDone.bRelayReady, &stDone.u64RelayGen);
+    }
     stDone.iStatus = DM_SUCCESS;
   }
   else if (AF_SC_OP_CONNECT == pstJob->eOp)
@@ -284,6 +351,7 @@ static int af__sc_dispatch_job(dm_in af__sc_main_op_et eOp, dm_in const char *pc
   pstJob->pfScList = pstOps->pfScList;
   pstJob->pfScConnect = pstOps->pfScConnect;
   pstJob->pfScDisconnect = pstOps->pfScDisconnect;
+  pstJob->pfScRelayState = pstOps->pfScRelayState;
   if (NULL != pcName)
   {
     snprintf(pstJob->acName, sizeof(pstJob->acName), "%s", pcName);
@@ -380,6 +448,22 @@ static void af__sc_apply_poll(dm_in const af__sc_main_done_st *pstDone)
     }
   }
   g_stSc.bPolledOnce = DM_TRUE;
+  {
+    af_sc_snap_st stDiagSnap;
+    af_sc_empty_reason_et ePrevReason = g_stSc.eEmptyReason;
+    memset(&stDiagSnap, 0, sizeof(stDiagSnap));
+    af_sc_classify_empty(g_stSc.u32NearbyCnt, pstDone->bRelayReady, pstDone->u64RelayGen,
+                         &stDiagSnap);
+    g_stSc.eEmptyReason = stDiagSnap.eEmptyReason;
+    g_stSc.u64RelayGen = stDiagSnap.u64RelayGen;
+    snprintf(g_stSc.acDiagCode, sizeof(g_stSc.acDiagCode), "%s", stDiagSnap.acDiagCode);
+    snprintf(g_stSc.acDiagHint, sizeof(g_stSc.acDiagHint), "%s", stDiagSnap.acDiagHint);
+    if ((AF_SC_EMPTY_RELAY_NOT_READY == g_stSc.eEmptyReason) &&
+        (AF_SC_EMPTY_RELAY_NOT_READY != ePrevReason))
+    {
+      af__sc_log_err("sidecar_relay_not_ready (device-generation=0)", u64Now);
+    }
+  }
   if ((NULL != pcConnName) && (!bInGrace))
   {
     g_stSc.eState = AF_SC_SHOWING;
@@ -551,6 +635,10 @@ void af_sidecar_get_snap(dm_out af_sc_snap_st *pstOut)
     snprintf(pstOut->aacNearby[i], sizeof(pstOut->aacNearby[i]), "%s", g_stSc.aacNearby[i]);
   }
   pstOut->bInCooldown = af_sidecar_in_cooldown();
+  pstOut->eEmptyReason = g_stSc.eEmptyReason;
+  pstOut->u64RelayGen = g_stSc.u64RelayGen;
+  snprintf(pstOut->acDiagCode, sizeof(pstOut->acDiagCode), "%s", g_stSc.acDiagCode);
+  snprintf(pstOut->acDiagHint, sizeof(pstOut->acDiagHint), "%s", g_stSc.acDiagHint);
 }
 
 int af_sidecar_connect(dm_in const char *pcName, dm_in bool_t bWithRetry)

@@ -13,6 +13,7 @@
 #include "../af_events.h"
 #include "../af_modules.h"
 #include "../af_store.h"
+#include "../audio/af_audio.h"
 #include "../auth/af_auth.h"
 #include "../display/af_display.h"
 #include "../env/af_env.h"
@@ -54,6 +55,7 @@ typedef struct af_ses_ctx
   bool_t bRestartRunning;
   char acRestartError[256];
   uint32 u32InflightSave;
+  uint32 u32InflightClip;
   bool_t bDraining;
   int iDrainHold;
 } af_ses_ctx_st;
@@ -78,6 +80,42 @@ int af_ses_resolve_connect_target(dm_in const char *pcReqName, dm_in const af_de
 void af_ses_save_inflight_inc(void);
 void af_ses_save_inflight_dec(void);
 
+typedef struct af_ses_direct_keys
+{
+  uint8 au8SidBe[8];
+  uint8 au8Master[32];
+  uint8 au8VidAuth[32];
+  uint8 au8KeyI2M[32];
+  uint8 au8KeyM2I[32];
+  uint8 au8AudM2I[32];
+  uint8 au8AudI2M[32];
+} af_ses_direct_keys_st;
+
+typedef struct af_ses_direct_ok_resp
+{
+  char acSidHex[17];
+  char acMasterB64[64];
+  char acCertSha[65];
+  uint16 u16VideoPort;
+  uint16 u16InputPort;
+  uint16 u16AudioPort;
+  uint16 u16EncW;
+  uint16 u16EncH;
+  uint16 u16Fps;
+  bool_t bChroma444;
+  bool_t bNoCursor;
+  bool_t bAudioDown;
+  bool_t bAudioUp;
+  char acAudioErr[32];
+} af_ses_direct_ok_resp_st;
+
+int af__sess_derive_direct_keys(dm_out af_ses_direct_keys_st *pstK);
+void af__sess_audio_start(dm_in const af_ses_direct_keys_st *pstK, dm_in bool_t bWantDown,
+                          dm_io af_ses_direct_ok_resp_st *pstResp);
+void af__sess_audio_stop(void);
+void af__sess_send_start_ok(dm_in uint64 u64ReplyId, dm_in const af_ses_direct_ok_resp_st *pstResp);
+void af__sess_status_add_wired(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_mut_val *pstRoot);
+
 int af_ses_direct_register(void);
 void af_ses_direct_init(void);
 void af_ses_direct_drain(void);
@@ -90,6 +128,12 @@ void af_ses_direct_stop_all(dm_in bool_t bHoldVd);
 void af_ses_direct_on_revoked(dm_in const char *pcDevId);
 void af_ses_direct_on_stream_ev(dm_in const af_ev_stream_st *pstEv);
 void af_ses_direct_on_sc_or_disp_ev(void);
+
+int af_ses_disp_register(void);
+void af_ses_disp_drain(void);
+void af_session_disp_append_status(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_mut_val *pstObj);
+void af_session_disp_fill_menu(dm_io af_menu_snap_st *pstSnap);
+int af_ses_clip_register(void);
 
 #ifdef __cplusplus
 }

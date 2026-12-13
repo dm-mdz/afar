@@ -7,7 +7,6 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "kbd"
 
 #include "af_kbd.h"
@@ -30,7 +29,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 #define AF_KBD_LINK_TAKE_TMR DM_MOD_LINKID(AF_MOD_KBD, 0x02u)
 #define AF_KBD_LINK_TICK_TMR DM_MOD_LINKID(AF_MOD_KBD, 0x03u)
@@ -151,7 +149,7 @@ static af_bt_device_st *af__kbd_find_pair_found(dm_in const char *pcAddr)
   if ((NULL == pcAddr) || ('\0' == pcAddr[0])) { return NULL; }
   for (i = 0u; i < g_stKbd.stPair.u32FoundCnt; i++)
   {
-    if (0 == strcasecmp(g_stKbd.stPair.astFound[i].acAddr, pcAddr)) { return &g_stKbd.stPair.astFound[i]; }
+    if (0 == af_plat_strcasecmp(g_stKbd.stPair.astFound[i].acAddr, pcAddr)) { return &g_stKbd.stPair.astFound[i]; }
   }
   return NULL;
 }
@@ -275,7 +273,7 @@ static void af__kbd_bt_after(dm_io void *pvArg, dm_in int iStatus)
     if ((DM_SUCCESS == iStatus) && (DM_SUCCESS == iRet))
     {
       const af_state_st *pstSt = af_store_state();
-      if (pstSt->bHasKeyboard && (0 == strcasecmp(acAddr, pstSt->stKeyboard.acAddr)))
+      if (pstSt->bHasKeyboard && (0 == af_plat_strcasecmp(acAddr, pstSt->stKeyboard.acAddr)))
       {
         g_stKbd.bHasReleasedAt = DM_TRUE;
         g_stKbd.u64ReleasedAtMs = AF_KBD_NOW_MS();
@@ -499,7 +497,7 @@ static void af__kbd_query_work(dm_io void *pvArg)
   if (!pstJ->bIsSet) { return; }
   for (i = 0u; (i < pstJ->u32Count) && (i < AF_BT_DEV_MAX); i++)
   {
-    if (0 == strcasecmp(pstJ->astDevs[i].acAddr, pstJ->acAddr))
+    if (0 == af_plat_strcasecmp(pstJ->astDevs[i].acAddr, pstJ->acAddr))
     {
       pstJ->bFound = DM_TRUE;
       pstJ->stFound = pstJ->astDevs[i];
@@ -550,7 +548,7 @@ static void af__kbd_query_after(dm_io void *pvArg, dm_in int iStatus)
   else if (pstJ->stFound.bBle) { af_https_send_err(pstJ->u64ReplyId, 400u, "bad_request", "低功耗蓝牙设备无法交接"); }
   else
   {
-    if (pstSt->bHasKeyboard && (0 != strcasecmp(pstSt->stKeyboard.acAddr, pstJ->stFound.acAddr)))
+    if (pstSt->bHasKeyboard && (0 != af_plat_strcasecmp(pstSt->stKeyboard.acAddr, pstJ->stFound.acAddr)))
     {
       char acOld[32];
       AF_KBD_COPY(acOld, pstSt->stKeyboard.acAddr);

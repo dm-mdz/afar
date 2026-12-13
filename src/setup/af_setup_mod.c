@@ -7,7 +7,6 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "setup"
 
 #include "af_setup.h"
@@ -27,8 +26,6 @@
 #include <dm/timer.h>
 
 #include <ctype.h>
-#include <limits.h>
-#include <mach-o/dyld.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,18 +70,13 @@ static af__setup_ctx_st g_stSetup = {.iDrainHold = -1};
 
 static void af__resolve_exe(dm_out char *pcBuf, dm_in size_t uCap)
 {
-  char acRaw[PATH_MAX];
-  char acReal[PATH_MAX];
-  uint32 u32Sz = (uint32)sizeof(acRaw);
-
   if ((NULL != g_stSetup.stOps.pcExePath) && ('\0' != g_stSetup.stOps.pcExePath[0]))
   {
     snprintf(pcBuf, uCap, "%s", g_stSetup.stOps.pcExePath);
     return;
   }
-  if (0 == _NSGetExecutablePath(acRaw, &u32Sz))
+  if (DM_SUCCESS == af_plat_exe_path(pcBuf, uCap))
   {
-    snprintf(pcBuf, uCap, "%s", (NULL != realpath(acRaw, acReal)) ? acReal : acRaw);
     return;
   }
   snprintf(pcBuf, uCap, "/Applications/Afar.app/Contents/MacOS/afar-agent");
@@ -94,15 +86,12 @@ static void af__fill_view_devices(dm_out af_setup_view_st *pstV, dm_in const af_
 {
   af_device_st astDevs[AF_DEV_MAX];
   uint32 u32Cnt = af_auth_list_devices(astDevs, AF_DEV_MAX);
-  time_t tNow = time(NULL);
-  struct tm stNow;
   int iYear = 2026;
+  int iMon = 1;
+  int iDay = 1;
   uint32 i = 0u;
 
-  if (NULL != localtime_r(&tNow, &stNow))
-  {
-    iYear = stNow.tm_year + 1900;
-  }
+  (void)af_plat_localtime((uint64)time(NULL), &iYear, &iMon, &iDay);
   pstV->u32Paired = u32Cnt;
   pstV->u32DevCnt = u32Cnt;
   for (i = 0u; i < u32Cnt; i++)
@@ -357,8 +346,13 @@ static void af__cmd_after(dm_io void *pvArg, dm_in int iStatus)
 static void af__start_admin_cmd(dm_in const char *pcKind)
 {
   af__setup_cmd_job_st *pstJob = NULL;
-  char acExe[PATH_MAX];
+  char acExe[AF_PATH_MAX];
   int iRc = DM_SUCCESS;
+
+  if ((!af_plat_has_sidecar()) && (NULL == g_stSetup.stOps.pfRunCmd))
+  {
+    return;
+  }
 
   if (('\0' != g_stSetup.acBusy[0]) || g_stSetup.bDraining)
   {
@@ -692,11 +686,6 @@ void af_setup_set_ui_cb(dm_in af_setup_push_cb pfPush, dm_in af_setup_win_cb pfW
 {
   g_stSetup.pfPush = pfPush;
   g_stSetup.pfWin = pfWin;
-}
-
-void af_setup_set_ui_cbs(dm_in af_setup_push_cb pfPush, dm_in af_setup_win_cb pfWin)
-{
-  af_setup_set_ui_cb(pfPush, pfWin);
 }
 
 void af_setup_set_ops(dm_in const af_setup_ops_st *pstOps)

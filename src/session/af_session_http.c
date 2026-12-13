@@ -7,7 +7,6 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "session"
 
 #include "af_session_internal.h"
@@ -206,14 +205,17 @@ static void af__status_add_env_disp(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_m
   uint32 i = 0u;
 
   yyjson_mut_obj_add_strcpy(pstDoc, pstRoot, "scale", (NULL != pcScale) ? pcScale : "default");
-  for (i = 0u; i < AF_SCALE_COUNT; i++)
+  if (af_plat_has_virtual_display())
   {
-    yyjson_mut_val *pstItem = yyjson_mut_obj(pstDoc);
-    yyjson_mut_obj_add_str(pstDoc, pstItem, "key", pstDisp->astScales[i].pcKey);
-    yyjson_mut_obj_add_str(pstDoc, pstItem, "label", pstDisp->astScales[i].pcLabel);
-    yyjson_mut_obj_add_uint(pstDoc, pstItem, "w", pstDisp->astScales[i].u32W);
-    yyjson_mut_obj_add_uint(pstDoc, pstItem, "h", pstDisp->astScales[i].u32H);
-    yyjson_mut_arr_add_val(pstScales, pstItem);
+    for (i = 0u; i < AF_SCALE_COUNT; i++)
+    {
+      yyjson_mut_val *pstItem = yyjson_mut_obj(pstDoc);
+      yyjson_mut_obj_add_str(pstDoc, pstItem, "key", pstDisp->astScales[i].pcKey);
+      yyjson_mut_obj_add_str(pstDoc, pstItem, "label", pstDisp->astScales[i].pcLabel);
+      yyjson_mut_obj_add_uint(pstDoc, pstItem, "w", pstDisp->astScales[i].u32W);
+      yyjson_mut_obj_add_uint(pstDoc, pstItem, "h", pstDisp->astScales[i].u32H);
+      yyjson_mut_arr_add_val(pstScales, pstItem);
+    }
   }
   yyjson_mut_obj_add_val(pstDoc, pstRoot, "scales", pstScales);
   if ('\0' != pstEnv->acUser[0]) { snprintf(acUser, sizeof(acUser), "%s", pstEnv->acUser); }
@@ -240,11 +242,22 @@ static void af__status_add_v6(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_mut_val
   yyjson_mut_val *pstCap = yyjson_mut_obj(pstDoc);
 
   yyjson_mut_obj_add_bool(pstDoc, pstCap, "direct", true);
+  yyjson_mut_obj_add_bool(pstDoc, pstCap, "sidecar", af_plat_has_sidecar() ? true : false);
+  yyjson_mut_obj_add_bool(pstDoc, pstCap, "virtual_display",
+                          af_plat_has_virtual_display() ? true : false);
+  yyjson_mut_obj_add_bool(pstDoc, pstCap, "virtual_mic",
+                          af_audio_is_mic_sink_available() ? true : false);
+  yyjson_mut_obj_add_bool(pstDoc, pstCap, "bt_keyboard", af_plat_has_bt_keyboard() ? true : false);
+  yyjson_mut_obj_add_bool(pstDoc, pstCap, "native_touch",
+                          af_plat_has_native_touch() ? true : false);
   yyjson_mut_obj_add_bool(pstDoc, pstCap, "hevc_444",
                           af_stream_is_hevc444_supported() ? true : false);
+  yyjson_mut_obj_add_uint(pstDoc, pstCap, "max_fps", af_stream_max_fps(0u));
   yyjson_mut_obj_add_bool(pstDoc, pstCap, "perm_sc", pstEnv->bPermSc ? true : false);
   yyjson_mut_obj_add_bool(pstDoc, pstCap, "perm_ax", pstEnv->bPermAx ? true : false);
   yyjson_mut_obj_add_val(pstDoc, pstRoot, "capabilities", pstCap);
+  yyjson_mut_obj_add_str(pstDoc, pstRoot, "host_os", af_plat_host_os());
+  yyjson_mut_obj_add_str(pstDoc, pstRoot, "default_display_mode", af_store_default_display_mode());
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "active_mode", pcActiveMode);
   af__add_opt_str(pstDoc, pstRoot, "active_device_id", pcActiveDevId);
 }
@@ -417,6 +430,8 @@ static void af__on_status(dm_in const af_https_msg_st *pstMsg)
   af__status_add_env_disp(pstDoc, pstRoot, &stEnv, &stDisp, pcScale);
   af__status_add_kbd(pstDoc, pstRoot, &stKbd);
   af__status_add_v6(pstDoc, pstRoot, &stEnv, stMode.pcActiveMode, stMode.pcActiveDevId);
+  af_session_disp_append_status(pstDoc, pstRoot);
+  af__sess_status_add_wired(pstDoc, pstRoot);
   pcJson = dm_json_write_mut(pstDoc, &uLen);
   yyjson_mut_doc_free(pstDoc);
   if (NULL != pcJson) { (void)af_https_reply(pstMsg->u64ReplyId, 200u, pcJson, (uint32)uLen); dm_json_free_str(pcJson); }
@@ -518,6 +533,11 @@ static void af__on_connect(dm_in const af_https_msg_st *pstMsg)
     return;
   }
   if (!af_auth_check_https(pstMsg, &stDev)) { return; }
+  if (!af_plat_has_sidecar())
+  {
+    af_https_send_err(pstMsg->u64ReplyId, 409u, "unsupported", "Windows 主机仅支持日常模式");
+    return;
+  }
   if (af_ses_direct_is_active())
   {
     af_https_send_err(pstMsg->u64ReplyId, 409u, "stream_busy", "当前处于直连显示模式");
@@ -752,7 +772,9 @@ int af_ses_http_register(void)
       || (DM_SUCCESS != af_https_route_exact("POST", "/front", af__on_front))
       || (DM_SUCCESS != af_https_route_exact("POST", "/settings", af__on_settings))
       || (DM_SUCCESS != af_https_route_exact("POST", "/restart", af__on_restart))
-      || (DM_SUCCESS != af_ses_direct_register()))
+      || (DM_SUCCESS != af_ses_direct_register())
+      || (DM_SUCCESS != af_ses_disp_register())
+      || (DM_SUCCESS != af_ses_clip_register()))
   {
     return DM_FAILD;
   }

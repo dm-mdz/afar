@@ -13,6 +13,7 @@
 #include <dm/type.h>
 #include "../af_events.h"
 #include "../plat/af_plat.h"
+#include "af_display_layout.h"
 
 #ifdef __cplusplus
 extern "C"
@@ -20,6 +21,7 @@ extern "C"
 #endif
 
 #define AF_SCALE_COUNT 3u
+#define AF_WIN_ENC_MAX_LONG 2880u
 #define AF_EXTRA_SIZES_MAX 16u
 #define AF_PHYS_GUARD_MS 8000u /* 实体屏刚插上 8 秒不做显示配置 */
 #define AF_PHYS_RETRY_MS 3000u /* 每 3 秒恢复一次分辨率 */
@@ -114,6 +116,12 @@ typedef struct af_phys_guard_item
   uint32 u32Retries;
   bool_t bHasRetry;
   uint64 u64LastRetryMs;
+  bool_t bNeedRestore;
+  bool_t bHasYield;
+  uint32 u32YieldW;
+  uint32 u32YieldH;
+  uint32 u32YieldPw;
+  uint32 u32YieldPh;
 } af_phys_guard_item_st;
 
 typedef struct af_phys_guard
@@ -122,6 +130,9 @@ typedef struct af_phys_guard
   uint64 u64GuardUntilMs;
   uint32 u32KnownCnt;
   af_phys_guard_item_st astKnown[AF_DISP_MAX];
+  uint64 u64ScMirGuardUntilMs;
+  uint32 u32ScMirGuardCnt;
+  uint32 au32ScMirGuardIds[AF_DISP_MAX];
 } af_phys_guard_st;
 
 /* 平台操作注入表（用于 L1/L2 无宿主机污染测试；未设置或 NULL 成员回退真实 af_plat_*） */
@@ -135,6 +146,7 @@ typedef struct af_display_ops
                        dm_in bool_t bAllowCgsFallback);
   int (*pfDispSetHidpiUnmirrored)(dm_in uint32 u32DispId, dm_in uint32 u32W, dm_in uint32 u32H);
   int (*pfDispMirror)(dm_in uint32 u32DispId, dm_in uint32 u32MasterId);
+  int (*pfDispApplyLayout)(dm_in const af_plat_disp_origin_st *pastItems, dm_in uint32 u32Count);
   void (*pfDispWatchStart)(dm_in uint uiLinkID);
   void (*pfDispWatchStop)(void);
   int (*pfVdCreate)(dm_in uint32 u32Serial, dm_in uint32 u32MaxPw, dm_in uint32 u32MaxPh,
@@ -196,20 +208,28 @@ typedef struct af_direct_vd_req
   const char *pcScale; /* 可 NULL，省略时读 af_store 既有档位 */
 } af_direct_vd_req_st;
 
-typedef void (*af_vd_ready_cb)(dm_in int iErr, dm_in uint32 u32VdDispId, dm_in uint16 u16EncW,
+typedef void (*af_vd_ready_cb)(dm_in int iErr, dm_in uint32 u32DirectSourceId, dm_in uint16 u16EncW,
                                dm_in uint16 u16EncH, dm_io void *pvCtx);
 
 af_vd_state_et af_vd_eval_state_ex(dm_in const af_vd_eval_in_st *pstIn, dm_out bool_t *pbWantVd);
-af_vd_state_et af_vd_eval_state(dm_in uint32 u32PhysCount, dm_in bool_t bSidecarShowing,
-                                dm_in bool_t bSidecarStable2s, dm_in bool_t bAntiUnplug,
-                                dm_in bool_t bMirror, dm_in bool_t bHoldActive, dm_in bool_t bHasVd,
-                                dm_out bool_t *pbWantVd);
 af_vd_plan_act_et af_vd_plan_step(dm_io af_vd_plan_st *pstPlan, dm_in bool_t bWantVd,
                                   dm_in bool_t bHasVd, dm_in bool_t bHoldActive,
                                   dm_in uint64 u64NowMs);
 
+int af_phys_ui_register(dm_io af_phys_guard_st *pstG);
 void af_phys_guard_init(dm_out af_phys_guard_st *pstG);
 bool_t af_phys_guard_is_active(dm_in const af_phys_guard_st *pstG, dm_in uint64 u64NowMs);
+bool_t af_phys_guard_has_pending_restore(dm_in const af_phys_guard_st *pstG);
+void af_phys_guard_arm_restore(dm_io af_phys_guard_st *pstG);
+void af_phys_guard_clear_sc_mirror(dm_io af_phys_guard_st *pstG);
+void af_phys_guard_arm_sc_mirror(dm_io af_phys_guard_st *pstG,
+                                 dm_in const af_disp_info_st *pastOnline,
+                                 dm_in uint32 u32OnlineCnt, dm_in uint32 u32OurVdId,
+                                 dm_in uint64 u64NowMs);
+bool_t af_phys_guard_fix_sc_mirror(dm_io af_phys_guard_st *pstG,
+                                   dm_in const af_disp_info_st *pastOnline,
+                                   dm_in uint32 u32OnlineCnt, dm_in uint32 u32OurVdId,
+                                   dm_in const af_display_ops_st *pstOps);
 uint32 af_phys_guard_update(dm_io af_phys_guard_st *pstG, dm_in const af_disp_info_st *pastOnline,
                             dm_in uint32 u32OnlineCnt, dm_in uint32 u32OurVdId,
                             dm_in uint64 u64NowMs);
@@ -256,6 +276,18 @@ int af_display_ensure_direct_vd(dm_in const af_direct_vd_req_st *pstReq,
 void af_display_direct_stop(void);
 uint32 af_display_get_vd_id(void);
 bool_t af_display_has_sidecar_disp(void);
+
+/* 无虚拟屏宿主（Windows V1）实体屏等比偶数限幅与切屏接口 */
+void af_disp_calc_phys_enc_size(dm_in uint32 u32SrcW, dm_in uint32 u32SrcH,
+                                dm_out uint16 *pu16EncW, dm_out uint16 *pu16EncH);
+void af_display_phys_reset(void);
+uint32 af_display_get_active_phys(void);
+int af_display_select_phys(dm_in uint32 u32DispId);
+int af_display_phys_ensure_direct(dm_in const af_display_ops_st *pstOps, dm_in af_vd_ready_cb pfCb,
+                                  dm_io void *pvCtx, dm_out uint32 *pu32DispIdOut);
+void af_display_phys_reconcile(dm_in const af_display_ops_st *pstOps, dm_out uint32 *pu32PhysCnt,
+                               dm_out uint32 *pu32DispId, dm_out uint32 *pu32W,
+                               dm_out uint32 *pu32H);
 
 /* 测试注入与诊断接口 */
 void af_display_set_ops(dm_in const af_display_ops_st *pstOps);

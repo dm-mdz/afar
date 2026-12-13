@@ -84,6 +84,7 @@ APP_BIN        :=
 # ----------------------------------------------------------------------------
 include public/third/libuv.mk
 include public/third/mbedtls.mk
+include public/third/opus.mk
 include public/dm/libdm/libdm.mk
 include public/dm/plug/dmc/dmc.mk
 include public/dm/plug/dmcmd/dmcmd.mk
@@ -97,6 +98,7 @@ include public/dm/plug/dmcmd/dmcmd.mk
 -include $(sort $(wildcard shell/*.mk))
 -include $(sort $(filter-out src/main.mk,$(wildcard src/*.mk)))
 -include $(wildcard src/main.mk)
+$(OBJ)/test/%.o: CFLAGS += -Itest
 
 # 编译规则放在所有 .mk 之后，确保 $(MAKEFILE_LIST) 捕获全部清单变更
 $(OBJ)/%.o: %.c $(MAKEFILE_LIST)
@@ -110,7 +112,7 @@ $(OBJ)/%.m.o: %.m $(MAKEFILE_LIST)
 .PHONY: all libs app tests aqua-tests stress-tests list-tests list-aqua-tests list-stress-tests
 
 all: libs $(if $(APP_BIN),app) $(DMCMD_BIN)
-libs: $(LIBUV_LIB) $(MBEDTLS_LIBS) $(LIBDM_NET_LIB) $(LIBDM_JSON_LIB) $(LIBDM_CRYPTO_LIB) $(LIBDM_CORE_LIB) $(LLHTTP_LIB) $(LIBDMC_PROTO_LIB) $(LIBDMC_CLIENT_LIB) $(AF_DIRECT_PROTO_LIB)
+libs: $(LIBUV_LIB) $(MBEDTLS_LIBS) $(OPUS_LIB) $(LIBDM_NET_LIB) $(LIBDM_JSON_LIB) $(LIBDM_CRYPTO_LIB) $(LIBDM_CORE_LIB) $(LLHTTP_LIB) $(LIBDMC_PROTO_LIB) $(LIBDMC_CLIENT_LIB) $(AF_DIRECT_PROTO_LIB) $(AF_AUDIO_LIB)
 app: $(APP_BIN)
 tests: $(TEST_BINS)
 aqua-tests: $(AQUA_TEST_BINS)

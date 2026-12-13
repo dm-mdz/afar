@@ -19,6 +19,12 @@ extern "C"
 
 #define AF_IPAD_MAP_MAX 16u
 #define AF_DISP_MODES_SAVE 16u
+#ifndef AF_LAYOUT_MAX
+#define AF_LAYOUT_MAX 8u
+#endif
+#ifndef AF_LAYOUT_SAVE_MAX
+#define AF_LAYOUT_SAVE_MAX 16u
+#endif
 
 typedef struct af_config
 {
@@ -63,6 +69,21 @@ typedef struct af_disp_mode_entry
   uint32 au32Mode[5];
 } af_disp_mode_entry_st;
 
+typedef struct af_layout_save_item
+{
+  char acKey[64];
+  int32 i32X;
+  int32 i32Y;
+  bool_t bMain;
+} af_layout_save_item_st;
+
+typedef struct af_layout_save_entry
+{
+  char acComboKey[24];
+  uint32 u32ItemCnt;
+  af_layout_save_item_st astItems[AF_LAYOUT_MAX];
+} af_layout_save_entry_st;
+
 typedef struct af_state
 {
   char acName[65];
@@ -88,6 +109,9 @@ typedef struct af_state
   af_disp_mode_entry_st astDispModes[AF_DISP_MODES_SAVE];
   af_orig_ss_st stOrigSs;
   bool_t bAntiUnplug;
+  char acDefaultDisplayMode[16];
+  uint32 u32LayoutCnt;
+  af_layout_save_entry_st astLayouts[AF_LAYOUT_SAVE_MAX];
 } af_state_st;
 
 int af_store_load(dm_in const char *pcDataDir);
@@ -96,6 +120,8 @@ const af_config_st *af_store_cfg(void);
 af_config_st *af_store_cfg_mut(void);
 af_state_st *af_store_state_mut(void);
 const af_state_st *af_store_state(void);
+const char *af_store_default_display_mode(void);
+int af_store_set_default_display_mode(dm_in const char *pcMode);
 int af_store_write_atomic(dm_in const char *pcPath, dm_in const void *pvData, dm_in size_t uLen);
 
 typedef void (*af_store_saved_cb)(dm_in int iStatus, dm_io void *pvCtx);

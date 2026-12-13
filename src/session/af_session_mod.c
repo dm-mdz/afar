@@ -7,7 +7,6 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "session"
 
 #include "af_session_internal.h"
@@ -118,7 +117,8 @@ void af_ses_save_inflight_dec(void)
 
 void af_ses_drain_check(void)
 {
-  if ((!g_stAfSes.bDraining) || g_stAfSes.bRestartRunning || (g_stAfSes.u32InflightSave > 0u))
+  if ((!g_stAfSes.bDraining) || g_stAfSes.bRestartRunning || (g_stAfSes.u32InflightSave > 0u) ||
+      (g_stAfSes.u32InflightClip > 0u))
   {
     return;
   }
@@ -196,9 +196,11 @@ void af_ses_push_menu(void)
   pstS->bDirectActive = bDirect;
   pstS->bPermSc = stEnv.bPermSc;
   pstS->bPermAx = stEnv.bPermAx;
+  pstS->u32ActiveDispId = af_display_get_active_phys();
   pstS->bBootAuto = (af_store_cfg()->bAutoConnect && (!af_store_state()->bNoBootConnect)) ? DM_TRUE : DM_FALSE;
   pstS->bAntiUnplug = af_store_state()->bAntiUnplug;
   pstS->u32TodoCount = g_stAfSes.u32TodoCount;
+  af_session_disp_fill_menu(pstS);
   snprintf(pstS->acVersion, sizeof(pstS->acVersion), "%s", AF_VERSION);
   if (bDirect)
   {
@@ -362,45 +364,43 @@ static void af__trim_err(dm_in const char *pcSrc, dm_out char *pcDst, dm_in size
 static void af__restart_work(dm_io void *pvArg)
 {
   af__restart_job_st *pstJ = (af__restart_job_st *)pvArg;
-  const char *apcDef[] = {"/usr/bin/defaults", "write", "com.apple.loginwindow",
-                          "TALLogoutSavesState", "-bool", pstJ->bReopen ? "true" : "false", NULL};
-  const char *apcSysEv[] = {
-      "/usr/bin/osascript", "-e",
-      "tell application \"System Events\" to restart with state saving preference", NULL};
-  const char *apcLw[] = {"/usr/bin/osascript", "-e",
-                         "tell application \"loginwindow\" to \xC2\xAB""event aevtrest\xC2\xBB",
-                         NULL};
-  char acOut1[256] = {0};
-  char acOut2[256] = {0};
-  int iExit = -1;
-  int iRc = DM_SUCCESS;
-
-  iRc = pstJ->pfRunCmd(apcDef, NULL, &g_bAfQuitting, acOut1, sizeof(acOut1), AF_SES_RESTART_MS,
-                       &iExit);
-  if ((DM_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
-
-  acOut1[0] = '\0';
-  iExit = -1;
-  iRc = pstJ->pfRunCmd(apcSysEv, NULL, &g_bAfQuitting, acOut1, sizeof(acOut1), AF_SES_RESTART_MS,
-                       &iExit);
-  if ((DM_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
-  if ((DM_SUCCESS == iRc) && (0 == iExit))
+  if ((!af_plat_has_sidecar()) && (af_plat_run_cmd_cancellable == pstJ->pfRunCmd))
   {
-    pstJ->bOk = DM_TRUE;
+    if (DM_SUCCESS == af_plat_system_restart())
+    {
+      pstJ->bOk = DM_TRUE;
+    }
+    else
+    {
+      snprintf(pstJ->acErr, sizeof(pstJ->acErr), "重启主机失败");
+    }
     return;
   }
-
-  iExit = -1;
-  iRc = pstJ->pfRunCmd(apcLw, NULL, &g_bAfQuitting, acOut2, sizeof(acOut2), AF_SES_RESTART_MS,
-                       &iExit);
-  if ((DM_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
-  if ((DM_SUCCESS == iRc) && (0 == iExit))
   {
-    pstJ->bOk = DM_TRUE;
-    return;
+    const char *apcDef[] = {"/usr/bin/defaults", "write", "com.apple.loginwindow",
+                            "TALLogoutSavesState", "-bool", pstJ->bReopen ? "true" : "false", NULL};
+    const char *apcSysEv[] = {
+        "/usr/bin/osascript", "-e",
+        "tell application \"System Events\" to restart with state saving preference", NULL};
+    const char *apcLw[] = {"/usr/bin/osascript", "-e",
+                           "tell application \"loginwindow\" to \xC2\xAB""event aevtrest\xC2\xBB",
+                           NULL};
+    char acOut1[256] = {0};
+    char acOut2[256] = {0};
+    int iExit = -1;
+    int iRc = pstJ->pfRunCmd(apcDef, NULL, &g_bAfQuitting, acOut1, sizeof(acOut1), AF_SES_RESTART_MS, &iExit);
+    if ((DM_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
+    acOut1[0] = '\0'; iExit = -1;
+    iRc = pstJ->pfRunCmd(apcSysEv, NULL, &g_bAfQuitting, acOut1, sizeof(acOut1), AF_SES_RESTART_MS, &iExit);
+    if ((DM_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
+    if ((DM_SUCCESS == iRc) && (0 == iExit)) { pstJ->bOk = DM_TRUE; return; }
+    iExit = -1;
+    iRc = pstJ->pfRunCmd(apcLw, NULL, &g_bAfQuitting, acOut2, sizeof(acOut2), AF_SES_RESTART_MS, &iExit);
+    if ((DM_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
+    if ((DM_SUCCESS == iRc) && (0 == iExit)) { pstJ->bOk = DM_TRUE; return; }
+    af__trim_err(('\0' != acOut1[0]) ? acOut1 : acOut2, pstJ->acErr, sizeof(pstJ->acErr));
+    if ('\0' == pstJ->acErr[0]) { snprintf(pstJ->acErr, sizeof(pstJ->acErr), "重启主机失败"); }
   }
-  af__trim_err(('\0' != acOut1[0]) ? acOut1 : acOut2, pstJ->acErr, sizeof(pstJ->acErr));
-  if ('\0' == pstJ->acErr[0]) { snprintf(pstJ->acErr, sizeof(pstJ->acErr), "重启 Mac 失败"); }
 }
 
 static void af__restart_after(dm_io void *pvArg, dm_in int iStatus)
@@ -584,6 +584,9 @@ static int af__on_ui_action(dm_io void *pvArg)
       af_env_start_fast_perm_poll(120000u);
       af_ses_ops()->pfRunOnMain(af__ses_open_url_trampoline, (void *)AF_SES_URL_PERM_AX);
       break;
+    case AF_MENU_SELECT_DISP:
+      (void)af_display_select_phys(stAct.u32Val);
+      break;
     default: break;
   }
   af_ses_push_menu();
@@ -759,9 +762,11 @@ static void af__ses_drain(dm_io dm_drain_st *pstDrain)
   g_stAfSes.bDraining = DM_TRUE;
   af_ses_front_stop();
   af_ses_direct_drain();
+  af_ses_disp_drain();
   af_ses_ops()->pfBonjourStop();
   if (g_stAfSes.bRestartRunning) { atomic_store(&g_bAfQuitting, DM_TRUE); }
-  if (g_stAfSes.bRestartRunning || (g_stAfSes.u32InflightSave > 0u))
+  if (g_stAfSes.bRestartRunning || (g_stAfSes.u32InflightSave > 0u) ||
+      (g_stAfSes.u32InflightClip > 0u))
   {
     int iHold = dm_drain_hold(pstDrain);
     if (iHold > 0) { g_stAfSes.iDrainHold = iHold; }

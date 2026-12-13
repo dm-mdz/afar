@@ -48,7 +48,6 @@ typedef struct af_cli_ops
 void af_cli_set_ops(dm_in const af_cli_ops_st *pstOps);
 void af_cli_default_data_dir(dm_out char *pcBuf, dm_in size_t uCap);
 bool_t af_cli_is_external_vol(dm_in const char *pcPath);
-bool_t af_cli_is_subcommand(dm_in const char *pcArg);
 int af_cli_wake_existing(dm_in const char *pcDataDir);
 int af_cli_install_agent(dm_in const char *pcExePath);
 int af_cli_run(dm_in int argc, dm_in char **argv);

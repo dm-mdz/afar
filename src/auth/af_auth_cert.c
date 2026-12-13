@@ -7,7 +7,6 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "auth"
 
 #include "af_auth_internal.h"
@@ -19,49 +18,30 @@
 #include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
 
-#include <errno.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #define AF_CERT_FILE_MAX (64u * 1024u)
 
 static int af__cert_read_file(dm_in const char *pcPath, dm_out uint8 **ppu8Out,
                               dm_out size_t *puLen)
 {
-  FILE *pf = NULL;
-  long lSz = 0;
-  uint8 *pu8Buf = NULL;
+  int iRc = DM_SUCCESS;
 
   *ppu8Out = NULL;
   *puLen = 0u;
-  pf = fopen(pcPath, "rb");
-  if (NULL == pf)
+  iRc = af_plat_read_file(pcPath, AF_CERT_FILE_MAX, ppu8Out, puLen);
+  if (DM_SUCCESS != iRc)
   {
-    return (ENOENT == errno) ? DM_NOT_FOUND : DM_IO;
+    return (DM_TOO_BIG == iRc) ? DM_INVALID : iRc;
   }
-  if ((0 != fseek(pf, 0, SEEK_END)) || ((lSz = ftell(pf)) <= 0) || ((size_t)lSz > AF_CERT_FILE_MAX))
+  if (0u == *puLen)
   {
-    fclose(pf);
+    dm_secure_zero(*ppu8Out, 1u);
+    dm_free_tag(*ppu8Out);
+    *ppu8Out = NULL;
     return DM_INVALID;
   }
-  rewind(pf);
-  pu8Buf = (uint8 *)dm_malloc_tag((size_t)lSz, DM_MEM_TAG_SECRET);
-  if (NULL == pu8Buf)
-  {
-    fclose(pf);
-    return DM_ALLOC;
-  }
-  if ((size_t)lSz != fread(pu8Buf, 1u, (size_t)lSz, pf))
-  {
-    dm_secure_zero(pu8Buf, (size_t)lSz);
-    dm_free_tag(pu8Buf);
-    fclose(pf);
-    return DM_IO;
-  }
-  fclose(pf);
-  *ppu8Out = pu8Buf;
-  *puLen = (size_t)lSz;
   return DM_SUCCESS;
 }
 
@@ -222,7 +202,7 @@ int af_auth_ensure_tls_cert(dm_in const char *pcDataDir, dm_out uint8 au8Fp[32])
   {
     return DM_FAILD;
   }
-  (void)mkdir(pcDataDir, 0700);
+  (void)af_plat_mkdir_private(pcDataDir);
   snprintf(acCertPath, sizeof(acCertPath), "%s/tls-cert.der", pcDataDir);
   snprintf(acKeyPath, sizeof(acKeyPath), "%s/tls-key.der", pcDataDir);
 

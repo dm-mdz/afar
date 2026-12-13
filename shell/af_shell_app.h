@@ -66,6 +66,13 @@ af_bundle_action_et af_shell_launch_bundle_ex(dm_in const char *pcAppPath,
 af_bundle_action_et af_shell_launch_bundle(dm_in const char *pcAppPath, dm_in const char *pcExePath,
                                            dm_in const char *pcNewVer,
                                            dm_in const af_bundle_launch_cb_st *pstCb);
+#define AF_SHELL_WIN_SETUP   (1u << 0)
+#define AF_SHELL_WIN_ARRANGE (1u << 1)
+
+void af_shell_policy_set_win(dm_in uint32 u32WinBit, dm_in bool_t bVisible);
+uint32 af_shell_policy_visible_mask(void);
+bool_t af_shell_policy_is_regular(void);
+
 int af_shell_run_app(dm_in const af_shell_run_cfg_st *pstCfg);
 
 #ifdef __cplusplus

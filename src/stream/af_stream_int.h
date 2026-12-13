@@ -38,15 +38,25 @@ extern "C"
 #define AF_STREAM_AUTH_TIMEOUT_MS 10000u
 #define AF_STREAM_PEER_TIMEOUT_MS 5000u
 #define AF_STREAM_REQ_IDR_MIN_MS 200u
-#define AF_STREAM_PENDING_SLOTS 2u
+#define AF_STREAM_PENDING_SLOTS 8u
+#define AF_STREAM_TX_BURST_MAX 48u
+#define AF_STREAM_TX_BATCH_CAP 64u
+/* Target socket buffer sizes; awaiting dm_udp buffer-size API in locked public/dm/ */
 #define AF_STREAM_UDP_SNDBUF (1024u * 1024u)
 #define AF_STREAM_UDP_RCVBUF (256u * 1024u)
 #define AF_STREAM_CTL_WIRE_LEN (AF_DP_UDP_OUTER_LEN + AF_DP_VID_CTL_LEN + AF_DP_AEAD_TAG_LEN)
 
-#define AF_STREAM_BR_DEFAULT_BPS 10000000u
-#define AF_STREAM_BR_MIN_BPS 5000000u
-#define AF_STREAM_BR_STEP_UP_BPS 1000000u
-#define AF_STREAM_BR_LOSS_DOWN_PM 30u
+#define AF_STREAM_BR_DEFAULT_BPS AF_DEFAULT_BITRATE_BPS
+#define AF_STREAM_BR_60_420_BPS AF_DEFAULT_BITRATE_BPS
+#define AF_STREAM_BR_120_420_BPS 18000000u
+#define AF_STREAM_BR_60_444_BPS 18000000u
+#define AF_STREAM_BR_120_444_BPS 26000000u
+#define AF_STREAM_BR_ABS_MAX_BPS 40000000u
+#define AF_STREAM_BR_LADDER_LEN 4u
+#define AF_STREAM_BR_MIN_BPS 4000000u
+#define AF_STREAM_BR_STEP_UP_BPS 2000000u
+#define AF_STREAM_BR_LOSS_DOWN_PM 10u
+#define AF_STREAM_BR_DROP_DOWN_MIN 1u
 #define AF_STREAM_BR_EVAL_NS (500ULL * 1000000ULL)
 #define AF_STREAM_BR_STEADY_NS (3000ULL * 1000000ULL)
 
@@ -56,7 +66,8 @@ typedef enum af__stream_cb_kind
   AF_ST_EV_TX_DROPPED = 2,
   AF_ST_EV_CAP_STOPPED = 3,
   AF_ST_EV_CAP_STOP_DONE = 4,
-  AF_ST_EV_SET_BITRATE = 5
+  AF_ST_EV_SET_BITRATE = 5,
+  AF_ST_EV_SOURCE = 6
 } af__stream_cb_kind_et;
 
 typedef struct af__stream_cb_msg
@@ -64,6 +75,8 @@ typedef struct af__stream_cb_msg
   af__stream_cb_kind_et eKind;
   uint64 u64Gen;
   int iReason;
+  uint64 u64Revision;
+  af_video_view_st stView;
 } af__stream_cb_msg_st;
 
 typedef struct af__stream_tx_cfg
@@ -72,6 +85,8 @@ typedef struct af__stream_tx_cfg
   uint8 au8SidBe[8];
   uint8 au8VidAuthKey[32];
   uint32 u32AuthTimeoutMs;
+  uint16 u16EffFps;
+  bool_t bChroma444;
 } af__stream_tx_cfg_st;
 
 typedef struct af__stream_tx_stats
@@ -134,7 +149,11 @@ typedef struct af__stream_tx
   mbedtls_chachapoly_context stAead;
   af_dp_replay_t stRxReplay;
 
+  uint32 au32BrLadder[AF_STREAM_BR_LADDER_LEN];
   uint32 u32CurBitrateBps;
+  uint16 u16BrEffFps;
+  bool_t bBrChroma444;
+  bool_t bBrWiredPeer;
   uint64 u64BrLastEvalNs;
   uint64 u64BrSteadyStartNs;
   uint64 u64BrLastDropSnap;
@@ -158,6 +177,17 @@ void af__stream_tx_invalidate_gen(void);
 void af__stream_tx_stop_join(void);
 void af__stream_tx_submit(dm_in const af_stream_enc_frame_st *pstFrame);
 void af__stream_tx_get_stats(dm_out af__stream_tx_stats_st *pstOut);
+void af__tx_post_core(dm_in af__stream_cb_kind_et eKind, dm_in int iReason);
+void af__tx_br_fill_ladder(dm_in uint16 u16EffFps, dm_in bool_t bChroma444,
+                           dm_out uint32 au32Out[AF_STREAM_BR_LADDER_LEN]);
+bool_t af__tx_br_is_link_local(dm_in const dm_sockaddr_st *pstAddr);
+uint32 af__tx_br_boost_wired_bps(dm_in uint32 u32BaseBps);
+void af__tx_br_init(dm_in uint16 u16EffFps, dm_in bool_t bChroma444);
+void af__tx_br_set_profile(dm_in uint16 u16EffFps, dm_in bool_t bChroma444);
+void af__tx_br_reset_on_auth(void);
+bool_t af__tx_br_eval_at(dm_in uint32 u32LossPermille, dm_in uint64 u64NowNs,
+                         dm_in uint64 u64DropNow, dm_out uint32 *pu32Next);
+void af__tx_br_eval(dm_in uint32 u32LossPermille);
 
 #ifdef __cplusplus
 }

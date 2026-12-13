@@ -37,11 +37,12 @@ extern "C"
 
 #define AF_HTTPS_ROUTES_MAX 32u
 #define AF_HTTPS_SLOTS_MAX 64u
-#define AF_HTTPS_IN_BIO_MAX 65536u
+#define AF_HTTPS_IN_BIO_MAX 131072u
 #define AF_HTTPS_AUTH_MAX 4096u
 #define AF_HTTPS_PATH_MAX 256u
 #define AF_HTTPS_CERT_FILE_MAX 65536u
 #define AF_HTTPS_BODY_HARD_MAX (16u * 1024u * 1024u)
+#define AF_HTTPS_CLIP_IMG_MAX (10u * 1024u * 1024u)
 #define AF_HTTPS_TX_QUEUE_MAX (4u * 1024u * 1024u)
 #define AF_HTTPS_ADDR_MAX 64u
 #define AF_HTTPS_FS_PATH_MAX 1024u
@@ -117,6 +118,8 @@ typedef struct af__https_conn
   llhttp_settings_t stParseSet;
   bool_t bCurHdrAuth;
   bool_t bSeenAuth;
+  bool_t bClipAuthChecked;
+  bool_t bClipAuthOk;
   char acCurHdrName[32];
   uint32 u32CurHdrNameLen;
 } af__https_conn_st;
@@ -155,6 +158,7 @@ typedef struct af__https_srv
   bool_t bStop;
   _Atomic uint16 u16BoundPort;
   _Atomic(af_https_on_free_fn) pfTestOnFree;
+  _Atomic(af_https_auth_probe_fn) pfLargeAuthProbe;
 
   mbedtls_entropy_context stEntropy;
   mbedtls_ctr_drbg_context stDrbg;

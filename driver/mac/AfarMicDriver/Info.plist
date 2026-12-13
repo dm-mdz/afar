@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>AfarMicDriver</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.afar.driver.AfarMicDriver</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>AfarMicDriver</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>AudioServerPlugIn_SandboxSafe</key>
+	<true/>
+	<key>CFPlugInFactories</key>
+	<dict>
+		<key>8E9B3C41-7A62-4F55-9C2E-1B0D5A8E4F15</key>
+		<string>AfarMicDriver_Create</string>
+	</dict>
+	<key>CFPlugInTypes</key>
+	<dict>
+		<key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+		<array>
+			<string>8E9B3C41-7A62-4F55-9C2E-1B0D5A8E4F15</string>
+		</array>
+	</dict>
+</dict>
+</plist>

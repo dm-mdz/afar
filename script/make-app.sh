@@ -100,10 +100,12 @@ PLIST_BUDDY="/usr/libexec/PlistBuddy"
 
 PLIST_TMPL="${ROOT_DIR}/shell/Info.mac.plist"
 SETUP_HTML_SRC="${ROOT_DIR}/shell/ui/setup.html"
+ARRANGE_HTML_SRC="${ROOT_DIR}/shell/ui/arrange.html"
 APP_ICON_SRC="${ROOT_DIR}/shell/AppIcon.icns"
 ENTITLEMENTS_SRC="${ROOT_DIR}/shell/Afar.entitlements"
 [[ -f "${PLIST_TMPL}" ]] || die "missing Info.plist template: ${PLIST_TMPL}"
 [[ -f "${SETUP_HTML_SRC}" ]] || die "missing setup.html: ${SETUP_HTML_SRC}"
+[[ -f "${ARRANGE_HTML_SRC}" ]] || die "missing arrange.html: ${ARRANGE_HTML_SRC}"
 [[ -f "${APP_ICON_SRC}" ]] || die "missing AppIcon.icns: ${APP_ICON_SRC}"
 [[ -f "${ENTITLEMENTS_SRC}" ]] || die "missing Afar.entitlements: ${ENTITLEMENTS_SRC}"
 
@@ -160,6 +162,7 @@ RES_DIR="${CONTENTS_DIR}/Resources"
 INFO_PLIST="${CONTENTS_DIR}/Info.plist"
 APP_BIN="${MACOS_DIR}/afar-agent"
 APP_SETUP_HTML="${RES_DIR}/setup.html"
+APP_ARRANGE_HTML="${RES_DIR}/arrange.html"
 APP_ICON_DST="${RES_DIR}/AppIcon.icns"
 
 # 3. Assemble Afar.app bundle
@@ -172,6 +175,9 @@ chmod 0755 "${APP_BIN}"
 
 cp "${SETUP_HTML_SRC}" "${APP_SETUP_HTML}"
 chmod 0644 "${APP_SETUP_HTML}"
+
+cp "${ARRANGE_HTML_SRC}" "${APP_ARRANGE_HTML}"
+chmod 0644 "${APP_ARRANGE_HTML}"
 
 cp "${APP_ICON_SRC}" "${APP_ICON_DST}"
 chmod 0644 "${APP_ICON_DST}"
@@ -199,6 +205,9 @@ say "validating Info.plist and resources..."
 plutil -lint "${INFO_PLIST}" >/dev/null
 if ! cmp -s "${SETUP_HTML_SRC}" "${APP_SETUP_HTML}"; then
   die "bundled setup.html does not match ${SETUP_HTML_SRC}"
+fi
+if ! cmp -s "${ARRANGE_HTML_SRC}" "${APP_ARRANGE_HTML}"; then
+  die "bundled arrange.html does not match ${ARRANGE_HTML_SRC}"
 fi
 if ! cmp -s "${APP_ICON_SRC}" "${APP_ICON_DST}"; then
   die "bundled AppIcon.icns does not match ${APP_ICON_SRC}"

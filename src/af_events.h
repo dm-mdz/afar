@@ -50,6 +50,11 @@ typedef struct af_ev_display
   bool_t bHasScDisp;
   uint32 u32VdW;
   uint32 u32VdH;
+  int32 i32VdX;
+  int32 i32VdY;
+  uint32 u32LayoutGen;
+  uint32 u32DirectSourceId; /* 当前日常画面的源屏；0 表示无源。VD 身份、几何仍由上列字段表示。 */
+  uint64 u64EmitNs;         /* AF-026: dm_hrtime() 发布时间戳，过滤流启动前入队的陈旧事件 */
 } af_ev_display_st;
 
 typedef enum af_sc_state
@@ -97,6 +102,15 @@ typedef struct af_ev_input_sec
 {
   bool_t bSecureInput;
 } af_ev_input_sec_st;
+
+typedef struct af_ev_audio
+{
+  bool_t bBound;
+  bool_t bDownOn;
+  bool_t bCapRunning;
+  uint8 u8StatusCode;
+  uint16 u16AudioPort;
+} af_ev_audio_st;
 
 #ifdef __cplusplus
 }

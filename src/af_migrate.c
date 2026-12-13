@@ -7,10 +7,10 @@
  ******************************************************************************
  */
 
-#define _DARWIN_C_SOURCE
 #define DM_LOG_MOD "migrate"
 
 #include "af_migrate.h"
+#include "af_modules.h"
 #include "af_store.h"
 #include "plat/af_plat.h"
 
@@ -24,8 +24,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 static af_migrate_ops_st g_stMigOps;
 
@@ -43,43 +41,19 @@ void af_migrate_set_ops(dm_in const af_migrate_ops_st *pstOps)
 
 static bool_t af__file_exists(dm_in const char *pcPath)
 {
-  struct stat stSb;
-  return (0 == stat(pcPath, &stSb)) ? DM_TRUE : DM_FALSE;
+  return af_plat_file_exists(pcPath);
 }
 
 static char *af__read_all(dm_in const char *pcPath, dm_out size_t *puLen)
 {
-  FILE *pf = fopen(pcPath, "rb");
-  long lSz = 0;
-  char *pcBuf = NULL;
+  uint8 *pu8Buf = NULL;
 
   *puLen = 0u;
-  if (NULL == pf)
+  if (DM_SUCCESS != af_plat_read_file(pcPath, 1024u * 1024u, &pu8Buf, puLen))
   {
     return NULL;
   }
-  if ((0 != fseek(pf, 0, SEEK_END)) || ((lSz = ftell(pf)) < 0) || (lSz > (1024L * 1024L)))
-  {
-    fclose(pf);
-    return NULL;
-  }
-  rewind(pf);
-  pcBuf = (char *)dm_malloc_tag((size_t)lSz + 1u, DM_MEM_TAG_JSON);
-  if (NULL == pcBuf)
-  {
-    fclose(pf);
-    return NULL;
-  }
-  if ((lSz > 0) && ((size_t)lSz != fread(pcBuf, 1u, (size_t)lSz, pf)))
-  {
-    dm_free_tag(pcBuf);
-    fclose(pf);
-    return NULL;
-  }
-  pcBuf[lSz] = '\0';
-  fclose(pf);
-  *puLen = (size_t)lSz;
-  return pcBuf;
+  return (char *)pu8Buf;
 }
 
 /* ============================ 1. config.toml -> config.json ============================ */
@@ -311,7 +285,7 @@ static void af__parse_config_toml_text(dm_in const char *pcText, dm_out af_confi
   pstCfg->bMirror = DM_TRUE;
   pstCfg->au32IpadPixels[0] = 2360u;
   pstCfg->au32IpadPixels[1] = 1640u;
-  pstCfg->u16Port = 47911u;
+  pstCfg->u16Port = AF_DEFAULT_PORT;
 
   while ('\0' != *pcP)
   {
@@ -444,7 +418,7 @@ static bool_t af__migrate_config_toml(dm_in const char *pcDataDir, dm_out bool_t
   }
   if (!af__file_exists(acBak))
   {
-    (void)rename(acToml, acBak);
+    (void)af_plat_file_rename(acToml, acBak);
   }
   return DM_TRUE;
 }
