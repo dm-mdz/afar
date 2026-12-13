@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" alt="Afar 0.6.2 Demo — Turn your iPad into a free low-latency touch display & wireless mic for macOS and Windows" width="760">
+  <img src="assets/showcase.png" alt="Afar 0.6.2 Real iPad UI — Wireless 60fps HEVC touch display & 48kHz wireless mic for macOS and Windows" width="800">
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@
 3. **点一下开用**：同一 Wi-Fi 或插一根 USB-C 线，在 iPad 上输入一次性配对码，**1 秒连接变成触控副屏**。
 
 <p align="center">
-  <img src="assets/hero.jpg" alt="Headless Mac & Windows + iPad Setup" width="720">
+  <img src="assets/hero.jpg" alt="Steer your Mac mini and Windows PC wirelessly from bed with an iPad and voice input" width="760">
 </p>
 
 ### 为什么选 Afar v0.6.2？（一表看懂差距）
