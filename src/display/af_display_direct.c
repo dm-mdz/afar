@@ -48,6 +48,7 @@ extern void af__disp_mod_sync_vd_geom(dm_in const af_disp_info_st *pastOnline, d
 extern void af__disp_mod_apply_phys_snap(dm_in uint32 u32PhysCnt, dm_in uint32 u32DispId,
                                          dm_in uint32 u32W, dm_in uint32 u32H);
 extern void af__disp_mod_reconcile(void);
+extern bool_t af__disp_vd_backoff_ctl(dm_in int iOp, dm_in int iStatus, dm_in uint64 u64NowMs);
 
 typedef struct af__disp_direct_ctx
 {
@@ -80,7 +81,14 @@ void af__disp_cancel_vd_wait(void)
 
 void af__disp_direct_reset(void)
 {
+  if (g_stDir.bDirectStreaming)
+  {
+    DM_LOG_INFO("direct display stop (phys_fb=%d mirror_phys=%d vd=%u)",
+                g_stDir.bDirectPhysFallback ? 1 : 0, g_stDir.bDirectMirrorPhys ? 1 : 0,
+                (unsigned)af__disp_mod_vd_id());
+  }
   af__disp_cancel_vd_wait();
+  (void)af__disp_vd_backoff_ctl(0, 0, 0u);
   memset(&g_stDir, 0, sizeof(g_stDir));
 }
 
@@ -219,12 +227,14 @@ int af__disp_direct_exit_mirror_phys(dm_in af_layout_done_cb pfDone, dm_io void 
   if (!af__disp_direct_is_mirror_phys()) { return DM_INVALID; }
   if (af__disp_mod_is_busy(&bDraining)) { return bDraining ? DM_SHUTTING_DOWN : AF_ERR_LAYOUT_BUSY; }
   af__disp_layout_save_default_mode("extend");
+  DM_LOG_INFO("direct display exit mirror_phys -> creating VD");
   g_stDir.bDirectPhysFallback = DM_FALSE;
   g_stDir.bDirectMirrorPhys = DM_FALSE;
   g_stDir.bExitingMirrorPhys = DM_TRUE;
   g_stDir.pfExitCb = pfDone;
   g_stDir.pvExitCtx = pvCtx;
   af__disp_mod_set_vd_id(0u);
+  (void)af__disp_vd_backoff_ctl(0, 0, 0u);
   af__disp_mod_start_create();
   return DM_SUCCESS;
 }
@@ -281,6 +291,7 @@ void af__disp_direct_on_vd_done(dm_in int iStatus)
     uint32 u32Src = af_mode_direct_source(astScreens, u32Cnt, u32VdId);
     if (0u != u32Src)
     {
+      DM_LOG_INFO("direct display VD ready (vd=%u src=%u)", (unsigned)u32VdId, (unsigned)u32Src);
       af__disp_mod_sync_vd_geom(astScreens, u32Cnt);
       af__disp_mod_publish_source(u32Src);
       af__disp_fire_direct_cb(DM_SUCCESS);
@@ -290,6 +301,7 @@ void af__disp_direct_on_vd_done(dm_in int iStatus)
     af__disp_begin_vd_wait();
     return;
   }
+  DM_LOG_WARN("direct display VD done failed (status=%d vd=%u)", iStatus, (unsigned)u32VdId);
   if (g_stDir.bExitingMirrorPhys)
   {
     af__disp_fail_exit_cb((DM_SUCCESS != iStatus) ? iStatus : DM_FAILD, DM_TRUE);
@@ -379,6 +391,7 @@ bool_t af__disp_direct_check_phys_loss(void)
   g_stDir.bDirectMirrorPhys = DM_FALSE;
   if (0u == af__disp_mod_vd_handle()) { af__disp_mod_set_vd_id(0u); }
   af_display_phys_reset();
+  (void)af__disp_vd_backoff_ctl(0, 0, 0u);
   af__disp_mod_start_create();
   return DM_TRUE;
 }
@@ -438,12 +451,14 @@ static bool_t af__disp_try_mirror_phys_start(dm_in const af_direct_vd_req_st *ps
   if (DM_SUCCESS !=
       af_display_phys_ensure_direct(pstOps, af__disp_mirror_phys_cb, &stWrap, &u32SelId))
   {
+    DM_LOG_WARN("direct display mirror_phys start failed (phys=%u)", (unsigned)u32PhysId);
     g_stDir.bDirectPhysFallback = DM_FALSE;
     g_stDir.bDirectMirrorPhys = DM_FALSE;
     return DM_FALSE;
   }
   if (g_stDir.bDirectStreaming)
   {
+    DM_LOG_INFO("direct display mirror_phys active (src=%u)", (unsigned)u32SelId);
     af__disp_mod_set_vd_id(u32SelId);
     if (0u != u64VdHandle) { af__disp_mod_start_destroy(u64VdHandle, DM_FALSE); }
     af__disp_mod_publish_source(u32SelId);
@@ -463,6 +478,7 @@ int af_display_ensure_direct_vd(dm_in const af_direct_vd_req_st *pstReq,
   { return DM_INVALID; }
   if (af__disp_mod_is_draining()) { return DM_SHUTTING_DOWN; }
   af__disp_cancel_vd_wait();
+  (void)af__disp_vd_backoff_ctl(0, 0, 0u);
   if ((!af_plat_has_virtual_display()) && (pstOps->pfVdCreate == af_plat_vd_create))
   {
     int iRc = DM_SUCCESS;
@@ -507,6 +523,12 @@ int af_display_ensure_direct_vd(dm_in const af_direct_vd_req_st *pstReq,
 
 void af_display_direct_stop(void)
 {
+  if (g_stDir.bDirectStreaming)
+  {
+    DM_LOG_INFO("direct display stop (phys_fb=%d mirror_phys=%d vd=%u)",
+                g_stDir.bDirectPhysFallback ? 1 : 0, g_stDir.bDirectMirrorPhys ? 1 : 0,
+                (unsigned)af__disp_mod_vd_id());
+  }
   af__disp_cancel_vd_wait();
   af__disp_mod_arm_sc_mirror_guard();
   g_stDir.bDirectStreaming = DM_FALSE;

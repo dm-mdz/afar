@@ -280,6 +280,8 @@ void af_plat_request_accessibility(void);
 bool_t af_plat_disp_bounds(dm_in uint32 u32DispId, dm_out af_rect_f_st *pstOut);
 bool_t af_plat_cursor_pos(dm_out double *pdX, dm_out double *pdY);
 bool_t af_plat_is_secure_input(void);
+bool_t af_plat_is_screen_locked(void);
+int af_plat_unlock_session(dm_in const char *pcPassword);
 bool_t af_plat_hevc444_supported(void);
 uint16 af_plat_disp_max_fps(dm_in uint32 u32DispId);
 
@@ -397,7 +399,54 @@ int af_plat_audio_watch_start(dm_in af_plat_aud_ev_cb pfOnEv, dm_io void *pvUser
 void af_plat_audio_watch_stop(void);
 
 /* 11. AF-064 跨平台剪贴板写入 PNG 图片（均 <= 5 参） */
+typedef int (*af_plat_clip_png_fn)(dm_in const uint8 *pu8Png, dm_in uint32 u32Len);
+void af_plat_set_clip_hook(dm_in af_plat_clip_png_fn pfFn);
 int af_plat_clipboard_set_png(dm_in const uint8 *pu8Png, dm_in uint32 u32Len);
+
+/* 12. AF-094 跨平台输入/视频只读诊断快照与 L3 追踪契约（均 <= 2 参，零敏感凭据） */
+typedef struct af_plat_input_diag
+{
+  uint64 u64MouseEv;     /* 鼠标移动/按下/抬起/拖动总注入次数 */
+  uint64 u64DragEv;      /* 鼠标/触控拖动事件次数 */
+  uint64 u64ScrollEv;    /* 滚轮注入次数 */
+  uint64 u64KeyEv;       /* 键盘与 Unicode 注入次数 */
+  uint64 u64TouchEv;     /* 触控事件注入次数 */
+  uint64 u64InjectFail;  /* 注入失败次数（CGEvent/SendInput/libei 失败或无 AX 权限） */
+  uint64 u64OverlaySkip; /* 跳过全屏/无标题叠加窗次数（Mac 触控） */
+  uint64 u64AxPenetrate; /* AX-PID 跨层穿透次数（Mac 触控） */
+  bool_t bTraceActive;   /* 平台输入 L3 追踪当前是否处于开启态 */
+} af_plat_input_diag_st;
+
+typedef struct af_plat_stream_diag
+{
+  uint64 u64FramesCap;  /* 平台采集回调收帧总数 */
+  uint64 u64FramesEnc;  /* 平台送编/输出编码帧总数 */
+  uint64 u64FramesDrop; /* 平台采集/编码丢弃帧总数 */
+  uint64 u64IdrReq;     /* 请求 IDR 关键帧次数 */
+  uint64 u64IdrOut;     /* 实际输出 IDR 关键帧次数 */
+  uint64 u64IdleSharp;  /* 清晰补帧/静止提锐次数 */
+  uint64 u64SwitchCnt;  /* 切源/切屏/桌面切换次数 */
+  uint64 u64ErrCnt;     /* 采集/编码/Portal 异常次数 */
+  uint32 u32EncW;       /* 当前编码宽度（像素） */
+  uint32 u32EncH;       /* 当前编码高度（像素） */
+  bool_t bActive;       /* 当前平台采集编码流是否处于运行态 */
+  bool_t bChroma444;    /* 当前实际生效 4:4:4 色彩采样状态 */
+} af_plat_stream_diag_st;
+
+typedef void (*af_plat_input_diag_fn)(dm_out af_plat_input_diag_st *pstOut);
+typedef void (*af_plat_stream_diag_fn)(dm_out af_plat_stream_diag_st *pstOut);
+typedef int (*af_plat_trace_set_fn)(dm_in const char *pcTarget, dm_in uint32 u32Sec);
+
+typedef struct af_plat_diag_ops
+{
+  af_plat_input_diag_fn pfInputDiag;
+  af_plat_stream_diag_fn pfStreamDiag;
+  af_plat_trace_set_fn pfTraceSet;
+} af_plat_diag_ops_st;
+
+void af_plat_input_diag_get(dm_out af_plat_input_diag_st *pstOut);
+void af_plat_stream_diag_get(dm_out af_plat_stream_diag_st *pstOut);
+int af_plat_trace_set(dm_in const char *pcTarget, dm_in uint32 u32Sec);
 
 #ifdef __cplusplus
 }

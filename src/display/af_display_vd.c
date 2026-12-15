@@ -7,13 +7,98 @@
  ******************************************************************************
  */
 
+#define DM_LOG_MOD "display"
+
 #include "af_display.h"
+#include <dm/log.h>
 
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 /* ============================ 1. want_vd 5 态机与 VdPlan ============================ */
+
+typedef struct af__vd_backoff
+{
+  uint32 u32FailStreak;
+  uint64 u64NextRetryMs;
+} af__vd_backoff_st;
+
+static af__vd_backoff_st g_stVdBackoff;
+static const char *g_pcVdHostOsOverride = NULL;
+
+void af_vd_set_host_os_for_test(dm_in const char *pcHostOs)
+{
+  g_pcVdHostOsOverride = pcHostOs;
+}
+
+af_vd_state_et af_vd_eval_state_for_os(dm_in const af_vd_eval_in_st *pstIn,
+                                       dm_in const char *pcHostOs, dm_out bool_t *pbWantVd)
+{
+  bool_t bIsLinux = ((NULL != pcHostOs) && (0 == strcmp(pcHostOs, "linux"))) ? DM_TRUE : DM_FALSE;
+
+  if (bIsLinux)
+  {
+    bool_t bDirect = ((NULL != pstIn) && pstIn->bDirectStreaming) ? DM_TRUE : DM_FALSE;
+    if (NULL != pbWantVd)
+    {
+      *pbWantVd = bDirect;
+    }
+    return bDirect ? AF_VD_DIRECT_STREAM : AF_VD_PHYSICAL_ONLY;
+  }
+  return af_vd_eval_state_ex(pstIn, pbWantVd);
+}
+
+af_vd_state_et af__disp_vd_eval_for_mod(dm_in const af_vd_eval_in_st *pstIn, dm_in bool_t bRealPlat,
+                                        dm_out bool_t *pbWantVd)
+{
+  const char *pcHostOs = NULL;
+
+  if (NULL != g_pcVdHostOsOverride)
+  {
+    pcHostOs = g_pcVdHostOsOverride;
+  }
+  else if (bRealPlat)
+  {
+    pcHostOs = af_plat_host_os();
+  }
+  return af_vd_eval_state_for_os(pstIn, pcHostOs, pbWantVd);
+}
+
+bool_t af__disp_vd_backoff_ctl(dm_in int iOp, dm_in int iStatus, dm_in uint64 u64NowMs)
+{
+  static const uint64 kau64Delays[4] = {2000ULL, 5000ULL, 15000ULL, 30000ULL};
+
+  if (0 == iOp)
+  {
+    g_stVdBackoff.u32FailStreak = 0u;
+    g_stVdBackoff.u64NextRetryMs = 0ULL;
+    return DM_TRUE;
+  }
+  if (1 == iOp)
+  {
+    if (0u == g_stVdBackoff.u32FailStreak)
+    {
+      return DM_TRUE;
+    }
+    return (u64NowMs >= g_stVdBackoff.u64NextRetryMs) ? DM_TRUE : DM_FALSE;
+  }
+  if (DM_SUCCESS == iStatus)
+  {
+    g_stVdBackoff.u32FailStreak = 0u;
+    g_stVdBackoff.u64NextRetryMs = 0ULL;
+    return DM_TRUE;
+  }
+  {
+    uint32 u32Idx = (g_stVdBackoff.u32FailStreak < 3u) ? g_stVdBackoff.u32FailStreak : 3u;
+    uint64 u64Delay = kau64Delays[u32Idx];
+    g_stVdBackoff.u32FailStreak++;
+    g_stVdBackoff.u64NextRetryMs = u64NowMs + u64Delay;
+    DM_LOG_WARN("vd create failed (rc=%d streak=%u backoff_ms=%llu)", iStatus,
+                (unsigned)g_stVdBackoff.u32FailStreak, (unsigned long long)u64Delay);
+  }
+  return DM_FALSE;
+}
 
 af_vd_state_et af_vd_eval_state_ex(dm_in const af_vd_eval_in_st *pstIn, dm_out bool_t *pbWantVd)
 {
@@ -476,9 +561,12 @@ static int af__scale_hot_rebuild(dm_in const af_display_ops_st *pstOps,
       *pu32VdDispId = u32NewDisp;
       *pu64VdHandle = u64NewHandle;
       *pu32VdSerial = u32NewSerial;
+      DM_LOG_INFO("vd scale hot rebuild ok (serial=%u style=%u disp=%u)", (unsigned)u32NewSerial,
+                  (unsigned)u32Style, (unsigned)u32NewDisp);
       return DM_SUCCESS;
     }
   }
+  DM_LOG_WARN("vd scale hot rebuild failed (serial=%u)", (unsigned)u32NewSerial);
   return DM_FAILD;
 }
 
@@ -523,6 +611,8 @@ int af_disp_scale_fallback_exec(dm_in const af_display_ops_st *pstOps,
     {
       (void)pstOps->pfDispMirror(u32SidecarDispId, *pu32VdDispId);
     }
+    DM_LOG_INFO("vd scale fallback step=2 ok (want=%s disp=%u)", pcWantKey,
+                (unsigned)(*pu32VdDispId));
     return DM_SUCCESS;
   }
   /* ③ 序列号 1 <-> 2 热重建（先写法 0 再写法 1） */
@@ -533,6 +623,8 @@ int af_disp_scale_fallback_exec(dm_in const af_display_ops_st *pstOps,
     return DM_SUCCESS;
   }
   /* ④ 全部失败：尽力回退 default 并记录错误 */
+  DM_LOG_WARN("vd scale fallback exhausted (want=%s disp=%u), reverting default", pcWantKey,
+              (unsigned)(*pu32VdDispId));
   if (NULL != pstOps->pfDispSetMode)
   {
     stWant.u32W = astPresets[1].u32W;

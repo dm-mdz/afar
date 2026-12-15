@@ -61,7 +61,8 @@ static void af__ses_init_default_ops(dm_out af_session_ops_st *pstOps)
   static const af_session_ops_st stDef = {
       af_plat_run_on_main, af_plat_bonjour_start, af_plat_bonjour_stop,
       af_plat_host_name,   af_plat_current_user,  af_plat_notify,
-      af_plat_run_cmd_cancellable, af__ses_default_now_ms, 1000u
+      af_plat_run_cmd_cancellable, af__ses_default_now_ms, 1000u,
+      af_plat_is_screen_locked
   };
   *pstOps = stDef;
 }
@@ -88,6 +89,7 @@ void af_session_set_ops(dm_in const af_session_ops_st *pstOps)
   if (NULL != pstOps->pfRunCmd) { g_stSesOps.pfRunCmd = pstOps->pfRunCmd; }
   if (NULL != pstOps->pfNowMs) { g_stSesOps.pfNowMs = pstOps->pfNowMs; }
   if (pstOps->u32FrontTickMs > 0u) { g_stSesOps.u32FrontTickMs = pstOps->u32FrontTickMs; }
+  if (NULL != pstOps->pfIsScreenLocked) { g_stSesOps.pfIsScreenLocked = pstOps->pfIsScreenLocked; }
 }
 
 void af_ses_get_mac_name(dm_out char *pcOut, dm_in size_t uCap)
@@ -299,7 +301,7 @@ static int af__ses_on_front_timer(dm_io void *pvArg)
   eAct = af_front_step(&g_stAfSes.stFront, af_ses_now_ms(), bConn, bAvail);
   if (AF_FRONT_CONNECT == eAct)
   {
-    (void)af_sidecar_connect(g_stAfSes.stFront.acName, DM_TRUE);
+    (void)af_sidecar_connect(g_stAfSes.stFront.acName, DM_FALSE);
   }
   else if (AF_FRONT_DONE == eAct)
   {
@@ -439,42 +441,7 @@ int af_ses_start_restart_job(dm_in bool_t bReopen)
   return iRc;
 }
 
-/* ============================ 开机自连、CLI RPC 与菜单 9 动作 ============================ */
-
-static void af__ses_try_auto_connect(dm_in const char *pcAppeared)
-{
-  const af_config_st *pstCfg = af_store_cfg();
-  const af_state_st *pstSt = af_store_state();
-  af_sc_snap_st stSc;
-  const char *pcTarget = NULL;
-
-  if (af_ses_direct_is_active() || (!pstCfg->bAutoConnect) || pstSt->bNoBootConnect || pstSt->bUserOff
-      || g_stAfSes.stFront.bActive || af_sidecar_in_cooldown() || g_stAfSes.bDraining)
-  {
-    return;
-  }
-  af_sidecar_get_snap(&stSc);
-  if (AF_SC_IDLE != stSc.eState) { return; }
-  if ((NULL != pcAppeared) && ('\0' != pcAppeared[0]))
-  {
-    if ('\0' != pstCfg->acIpadName[0])
-    {
-      if (0 == strcmp(pstCfg->acIpadName, pcAppeared)) { pcTarget = pcAppeared; }
-    }
-    else if ('\0' != pstSt->acLastIpad[0])
-    {
-      if (0 == strcmp(pstSt->acLastIpad, pcAppeared)) { pcTarget = pcAppeared; }
-    }
-    else { pcTarget = pcAppeared; }
-  }
-  else
-  {
-    if (af__name_in_nearby(&stSc, pstCfg->acIpadName)) { pcTarget = pstCfg->acIpadName; }
-    else if (af__name_in_nearby(&stSc, pstSt->acLastIpad)) { pcTarget = pstSt->acLastIpad; }
-    else if (1u == stSc.u32NearbyCnt) { pcTarget = stSc.aacNearby[0]; }
-  }
-  if (NULL != pcTarget) { (void)af_sidecar_connect(pcTarget, DM_FALSE); }
-}
+/* ============================ CLI RPC 与菜单 9 动作 ============================ */
 
 static void af__cli_disc_on_saved(dm_in int iStatus, dm_io void *pvCtx)
 {
@@ -536,7 +503,7 @@ static void af__menu_connect(void)
            pcTarget);
   (void)af_store_save_async(NULL, NULL);
   af_kbd_notify_connect(pcTarget, pstSt->bKeyboardAuto);
-  (void)af_sidecar_connect(pcTarget, DM_TRUE);
+  (void)af_sidecar_connect(pcTarget, DM_FALSE);
 }
 
 static int af__on_ui_action(dm_io void *pvArg)
@@ -618,7 +585,6 @@ static int af__on_ready(dm_io void *pvArg)
   u16Port = af_https_get_port();
   if (0u == u16Port) { u16Port = af_store_cfg()->u16Port; }
   (void)af_ses_ops()->pfBonjourStart(acName, u16Port);
-  af__ses_try_auto_connect(NULL);
   af_ses_push_menu();
   return DM_SUCCESS;
 }
@@ -692,9 +658,13 @@ static int af__on_sidecar_ev(dm_io void *pvArg)
   if ((NULL != pstMsg) && (NULL != pstMsg->pu8Data) && (pstMsg->u32Len >= sizeof(stEv)))
   {
     memcpy(&stEv, pstMsg->pu8Data, sizeof(stEv));
-    if (stEv.bNewAppear && ('\0' != stEv.acAppeared[0]))
+    if ((AF_SC_SHOWING == stEv.ePrev) && (AF_SC_IDLE == stEv.eCur) && (!af_store_state()->bUserOff))
     {
-      af__ses_try_auto_connect(stEv.acAppeared);
+      af_store_state_mut()->bUserOff = DM_TRUE;
+      if (!g_stAfSes.bDraining)
+      {
+        (void)af_store_save_async(NULL, NULL);
+      }
     }
   }
   af_ses_direct_on_sc_or_disp_ev();

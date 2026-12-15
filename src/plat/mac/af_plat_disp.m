@@ -7,8 +7,11 @@
  ******************************************************************************
  */
 
+#define DM_LOG_MOD "plat_disp"
+
 #include <dm.h>
 #include <dm/link.h>
+#include <dm/log.h>
 #include "plat/af_plat.h"
 #include "plat/mac/private/af_priv_internal.h"
 #include "plat/af_objc_undef.h"
@@ -364,13 +367,31 @@ int af_plat_disp_set_mode(uint32 u32DispId, const af_disp_mode_st *pstWant, bool
     CGDisplayModeRelease(pMode);
     if (kCGErrorSuccess == eErr)
     {
+      DM_LOG_INFO("set_mode disp=%u %ux%u (%ux%u) ok", (unsigned)u32DispId, (unsigned)pstWant->u32W,
+                  (unsigned)pstWant->u32H, (unsigned)pstWant->u32Pw, (unsigned)pstWant->u32Ph);
       return DM_SUCCESS;
     }
+    DM_LOG_WARN("set_mode CG failed disp=%u %ux%u err=%d fallback=%d", (unsigned)u32DispId,
+                (unsigned)pstWant->u32W, (unsigned)pstWant->u32H, (int)eErr,
+                (int)bAllowCgsFallback);
   }
   if (bAllowCgsFallback)
   {
-    return af_priv_cgs_set_mode(u32DispId, pstWant);
+    int iCgsRc = af_priv_cgs_set_mode(u32DispId, pstWant);
+    if (DM_SUCCESS != iCgsRc)
+    {
+      DM_LOG_WARN("set_mode CGS fallback failed disp=%u %ux%u rc=%d", (unsigned)u32DispId,
+                  (unsigned)pstWant->u32W, (unsigned)pstWant->u32H, iCgsRc);
+    }
+    else
+    {
+      DM_LOG_INFO("set_mode CGS fallback ok disp=%u %ux%u", (unsigned)u32DispId,
+                  (unsigned)pstWant->u32W, (unsigned)pstWant->u32H);
+    }
+    return iCgsRc;
   }
+  DM_LOG_WARN("set_mode failed disp=%u %ux%u (%ux%u)", (unsigned)u32DispId, (unsigned)pstWant->u32W,
+              (unsigned)pstWant->u32H, (unsigned)pstWant->u32Pw, (unsigned)pstWant->u32Ph);
   return DM_FAILD;
 }
 
@@ -383,12 +404,17 @@ int af_plat_disp_set_exact_mode(uint32 u32DispId, const af_disp_mode_st *pstWant
   CGDisplayModeRef pMode = af__find_cg_mode(u32DispId, pstWant, YES);
   if (NULL == pMode)
   {
+    DM_LOG_WARN("set_exact_mode not found disp=%u %ux%u (%ux%u@%u)", (unsigned)u32DispId,
+                (unsigned)pstWant->u32W, (unsigned)pstWant->u32H, (unsigned)pstWant->u32Pw,
+                (unsigned)pstWant->u32Ph, (unsigned)pstWant->u32Hz100);
     return DM_NOT_FOUND;
   }
   CGError eErr = CGDisplaySetDisplayMode(u32DispId, pMode, NULL);
   CGDisplayModeRelease(pMode);
   if (kCGErrorSuccess != eErr)
   {
+    DM_LOG_WARN("set_exact_mode CG failed disp=%u %ux%u err=%d", (unsigned)u32DispId,
+                (unsigned)pstWant->u32W, (unsigned)pstWant->u32H, (int)eErr);
     return DM_FAILD;
   }
   pMode = CGDisplayCopyDisplayMode(u32DispId);
@@ -397,7 +423,16 @@ int af_plat_disp_set_exact_mode(uint32 u32DispId, const af_disp_mode_st *pstWant
   {
     CGDisplayModeRelease(pMode);
   }
-  return bApplied ? DM_SUCCESS : DM_FAILD;
+  if (!bApplied)
+  {
+    DM_LOG_WARN("set_exact_mode verify mismatch disp=%u %ux%u", (unsigned)u32DispId,
+                (unsigned)pstWant->u32W, (unsigned)pstWant->u32H);
+    return DM_FAILD;
+  }
+  DM_LOG_INFO("set_exact_mode disp=%u %ux%u (%ux%u) ok", (unsigned)u32DispId,
+              (unsigned)pstWant->u32W, (unsigned)pstWant->u32H, (unsigned)pstWant->u32Pw,
+              (unsigned)pstWant->u32Ph);
+  return DM_SUCCESS;
 }
 
 int af_plat_disp_set_hidpi_unmirrored(uint32 u32DispId, uint32 u32W, uint32 u32H)
@@ -414,11 +449,14 @@ int af_plat_disp_set_hidpi_unmirrored(uint32 u32DispId, uint32 u32W, uint32 u32H
   pMode = af__find_cg_mode(u32DispId, &stWant, NO);
   if (NULL == pMode)
   {
+    DM_LOG_WARN("set_hidpi_unmirrored mode not found disp=%u %ux%u", (unsigned)u32DispId,
+                (unsigned)u32W, (unsigned)u32H);
     return DM_NOT_FOUND;
   }
   if (kCGErrorSuccess != CGBeginDisplayConfiguration(&pCfg))
   {
     CGDisplayModeRelease(pMode);
+    DM_LOG_WARN("set_hidpi_unmirrored begin cfg failed disp=%u", (unsigned)u32DispId);
     return DM_FAILD;
   }
   if ((kCGErrorSuccess != CGConfigureDisplayMirrorOfDisplay(pCfg, u32DispId, kCGNullDirectDisplay))
@@ -426,13 +464,19 @@ int af_plat_disp_set_hidpi_unmirrored(uint32 u32DispId, uint32 u32W, uint32 u32H
   {
     CGDisplayModeRelease(pMode);
     (void)CGCancelDisplayConfiguration(pCfg);
+    DM_LOG_WARN("set_hidpi_unmirrored cfg failed disp=%u %ux%u", (unsigned)u32DispId,
+                (unsigned)u32W, (unsigned)u32H);
     return DM_FAILD;
   }
   CGDisplayModeRelease(pMode);
   if (kCGErrorSuccess != CGCompleteDisplayConfiguration(pCfg, kCGConfigurePermanently))
   {
+    DM_LOG_WARN("set_hidpi_unmirrored commit failed disp=%u %ux%u", (unsigned)u32DispId,
+                (unsigned)u32W, (unsigned)u32H);
     return DM_FAILD;
   }
+  DM_LOG_INFO("set_hidpi_unmirrored disp=%u %ux%u ok", (unsigned)u32DispId, (unsigned)u32W,
+              (unsigned)u32H);
   return DM_SUCCESS;
 }
 
@@ -534,12 +578,14 @@ int af_plat_disp_mirror(uint32 u32DispId, uint32 u32MasterId)
   }
   if (kCGErrorSuccess != CGCompleteDisplayConfiguration(pCfg, kCGConfigurePermanently))
   {
+    DM_LOG_WARN("mirror commit failed disp=%u root=%u", (unsigned)u32DispId, (unsigned)u32MasterId);
     return DM_FAILD;
   }
   if (u32KeepCnt > 0u)
   {
     af__disp_restore_dragged_ext(astKeep, u32KeepCnt);
   }
+  DM_LOG_INFO("mirror disp=%u root=%u ok", (unsigned)u32DispId, (unsigned)u32MasterId);
   return DM_SUCCESS;
 }
 
@@ -627,6 +673,14 @@ int af_plat_disp_apply_layout(dm_in const af_plat_disp_origin_st *pastItems, dm_
   {
     /* 主屏切换在单次事务内易触发 WindowServer 回退副屏坐标；二阶段锁回精确原点 */
     (void)af__disp_commit_layout(pastItems, u32Count, DM_TRUE);
+  }
+  if (DM_SUCCESS != iRc)
+  {
+    DM_LOG_WARN("apply_layout cnt=%u failed rc=%d", (unsigned)u32Count, iRc);
+  }
+  else
+  {
+    DM_LOG_INFO("apply_layout cnt=%u ok", (unsigned)u32Count);
   }
   return iRc;
 }

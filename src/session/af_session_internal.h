@@ -115,6 +115,7 @@ void af__sess_audio_start(dm_in const af_ses_direct_keys_st *pstK, dm_in bool_t 
 void af__sess_audio_stop(void);
 void af__sess_send_start_ok(dm_in uint64 u64ReplyId, dm_in const af_ses_direct_ok_resp_st *pstResp);
 void af__sess_status_add_wired(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_mut_val *pstRoot);
+int af__sess_diag_register(void);
 
 int af_ses_direct_register(void);
 void af_ses_direct_init(void);

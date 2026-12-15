@@ -34,6 +34,10 @@ else()
   set(AF_FIRST_PARTY_FLAGS -std=c11 -Wall -Wextra -Werror)
   set(AF_DM_FLAGS -std=c11 -Wall -Wextra)
   set(AF_THIRD_FLAGS -std=c11)
+  if(UNIX AND NOT APPLE)
+    list(APPEND AF_FIRST_PARTY_FLAGS -D_GNU_SOURCE $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
+    list(APPEND AF_DM_FLAGS -D_GNU_SOURCE)
+  endif()
 endif()
 
 set(AF_DM_DEFS "")
@@ -67,6 +71,9 @@ foreach(_mb mbedcrypto mbedx509 mbedtls)
   if(TARGET ${_mb})
     target_include_directories(${_mb} PUBLIC "${AF_THIRD_DIR}")
     target_compile_definitions(${_mb} PUBLIC "MBEDTLS_USER_CONFIG_FILE=\"mbedtls_user_config.h\"")
+    if(UNIX AND NOT APPLE)
+      target_compile_options(${_mb} PRIVATE -O2)
+    endif()
   endif()
 endforeach()
 
@@ -102,13 +109,23 @@ if(WIN32)
     "${AF_DM_DIR}/src/os/os_info.c"
     "${AF_DM_DIR}/src/os/os_win.c"
   )
+elseif(APPLE)
+  set(AF_DM_OS_SRC
+    "${AF_DM_DIR}/src/os/os_common.c"
+    "${AF_DM_DIR}/src/os/os_info.c"
+    "${AF_DM_DIR}/src/os/os_mac.c"
+  )
 else()
-  file(GLOB_RECURSE AF_DM_OS_SRC "${AF_DM_DIR}/src/os/*.c")
+  set(AF_DM_OS_SRC
+    "${AF_DM_DIR}/src/os/os_common.c"
+    "${AF_DM_DIR}/src/os/os_info.c"
+    "${AF_DM_DIR}/src/os/os_linux.c"
+  )
 endif()
 
 add_library(libdm_core STATIC ${AF_DM_INFRA_SRC} ${AF_DM_RUNTIME_SRC} ${AF_DM_OS_SRC})
 target_include_directories(libdm_core
-  PUBLIC "${AF_DM_DIR}/include" "${AF_THIRD_DIR}/yyjson/src"
+  SYSTEM PUBLIC "${AF_DM_DIR}/include" "${AF_THIRD_DIR}/yyjson/src"
   PRIVATE "${AF_DM_DIR}/src" "${AF_THIRD_DIR}/libuv/include"
 )
 target_compile_options(libdm_core PRIVATE ${AF_DM_FLAGS})
@@ -161,12 +178,16 @@ target_include_directories(libdmc_proto PUBLIC "${AF_DMC_DIR}/include" "${AF_DM_
 target_compile_options(libdmc_proto PRIVATE ${AF_DM_FLAGS})
 target_compile_definitions(libdmc_proto PUBLIC ${AF_DM_DEFS})
 
-add_library(libdmc_client STATIC
+set(AF_DMC_CLIENT_SRC
   "${AF_DMC_DIR}/src/dmc_transport.c"
   "${AF_DMC_DIR}/src/dmc_transport_serial.c"
   "${AF_DMC_DIR}/src/dmc_client.c"
   "${AF_DMC_DIR}/src/dmc_client_rpc.c"
 )
+if(UNIX AND NOT APPLE)
+  list(APPEND AF_DMC_CLIENT_SRC "${AF_DMC_DIR}/src/dmc_serial_linux_baud.c")
+endif()
+add_library(libdmc_client STATIC ${AF_DMC_CLIENT_SRC})
 target_include_directories(libdmc_client
   PUBLIC "${AF_DMC_DIR}/include" "${AF_DM_DIR}/include" "${AF_THIRD_DIR}/yyjson/src"
 )
@@ -175,6 +196,9 @@ target_compile_definitions(libdmc_client PUBLIC ${AF_DM_DEFS})
 target_link_libraries(libdmc_client PUBLIC libdmc_proto libdm_json libdm_core)
 
 set(AF_LIBDM_LIBS libdm_net libdm_json libdm_crypto libdm_core af_llhttp mbedtls mbedx509 mbedcrypto uv_a)
+if(UNIX AND NOT APPLE)
+  list(APPEND AF_LIBDM_LIBS m dl pthread)
+endif()
 
 # ----------------------------------------------------------------------------
 # 3. Apache-2.0 standalone direct protocol library
@@ -209,6 +233,7 @@ if(WIN32)
     src/plat/win/af_win_cursor.c
     src/plat/win/af_win_stream.c
     src/plat/win/af_win_stream_pipe.c
+    src/plat/win/af_win_stream_diag.c
     src/plat/win/af_win_cap_worker.c
     src/plat/win/af_win_wgc.c
     src/plat/win/af_win_ayuv.c
@@ -230,6 +255,52 @@ if(WIN32)
   )
   target_compile_options(af_plat PRIVATE ${AF_FIRST_PARTY_FLAGS})
   target_link_libraries(af_plat PUBLIC af_direct_proto ${AF_LIBDM_LIBS} ${AF_WIN_SYS_LIBS})
+elseif(UNIX AND NOT APPLE)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(AF_LIN_PLAT REQUIRED IMPORTED_TARGET
+    gio-2.0
+    gio-unix-2.0
+    libpipewire-0.3
+    libva
+    libva-drm
+    libdrm
+    avahi-client
+    libei-1.0
+    xkbcommon
+    egl
+  )
+  add_library(af_plat STATIC
+    src/plat/af_mac_touch_fsm.c
+    src/plat/linux/af_lin_os.c
+    src/plat/linux/af_lin_env.c
+    src/plat/linux/af_lin_svc.c
+    src/plat/linux/af_lin_mdns.c
+    src/plat/linux/af_lin_usb.c
+    src/plat/linux/af_lin_clip.c
+    src/plat/linux/af_lin_stubs.c
+    src/plat/linux/af_lin_portal.c
+    src/plat/linux/af_lin_unlock.c
+    src/plat/linux/af_lin_disp.c
+    src/plat/linux/af_lin_disp_state.c
+    src/plat/linux/af_lin_disp_layout.c
+    src/plat/linux/af_lin_vd.c
+    src/plat/linux/af_lin_inject.c
+    src/plat/linux/af_lin_touch.c
+    src/plat/linux/af_lin_pw_cap.c
+    src/plat/linux/af_lin_hevc_nalu.c
+    src/plat/linux/af_lin_enc.c
+    src/plat/linux/af_lin_enc_nvenc.c
+    src/plat/linux/af_lin_enc_vaapi.c
+    src/plat/linux/af_lin_stream.c
+    src/plat/linux/af_lin_audio.c
+    src/plat/linux/af_lin_audio_up.c
+  )
+  target_include_directories(af_plat PRIVATE
+    "${AF_ROOT}/src"
+    "${AF_ROOT}/src/plat/linux"
+  )
+  target_compile_options(af_plat PRIVATE ${AF_FIRST_PARTY_FLAGS})
+  target_link_libraries(af_plat PUBLIC af_direct_proto ${AF_LIBDM_LIBS} PkgConfig::AF_LIN_PLAT m dl pthread)
 endif()
 
 # ----------------------------------------------------------------------------
@@ -248,6 +319,7 @@ add_library(af_auth STATIC
   src/auth/af_auth_cert.c
   src/auth/af_auth_store.c
   src/auth/af_auth_pair.c
+  src/auth/af_auth_unlock.c
   src/auth/af_auth_mod.c
 )
 target_include_directories(af_auth PRIVATE "${AF_ROOT}/src")
@@ -364,6 +436,26 @@ if(WIN32)
   target_include_directories(af_shell PRIVATE "${AF_ROOT}/src" "${AF_ROOT}/shell")
   target_compile_options(af_shell PRIVATE ${AF_FIRST_PARTY_FLAGS})
   target_link_libraries(af_shell PUBLIC af_base af_plat libdmc_client ${AF_LIBDM_LIBS} gdiplus dwmapi)
+elseif(UNIX AND NOT APPLE)
+  pkg_check_modules(AF_LIN_SHELL REQUIRED IMPORTED_TARGET
+    gtk4
+    webkitgtk-6.0
+    gio-2.0
+    gio-unix-2.0
+  )
+  add_library(af_shell STATIC
+    shell/linux/af_lin_app.c
+    shell/linux/af_lin_tray.c
+    shell/linux/af_lin_win.c
+    shell/linux/af_lin_arrange.c
+  )
+  target_include_directories(af_shell PRIVATE
+    "${AF_ROOT}/src"
+    "${AF_ROOT}/shell"
+    "${AF_ROOT}/shell/linux"
+  )
+  target_compile_options(af_shell PRIVATE ${AF_FIRST_PARTY_FLAGS})
+  target_link_libraries(af_shell PUBLIC af_base af_plat libdmc_client ${AF_LIBDM_LIBS} PkgConfig::AF_LIN_SHELL)
 endif()
 
 # ----------------------------------------------------------------------------
@@ -414,6 +506,10 @@ if(AF_BUILD_TESTS AND EXISTS "${AF_ROOT}/test")
   endif()
   af_add_unit_test(test_auth test/unit/test_auth.c
     af_auth af_base af_plat libdmc_client ${AF_LIBDM_LIBS}
+  )
+  af_add_unit_test(test_unlock_status test/unit/test_unlock_status.c
+    af_session af_auth af_env af_display af_sidecar af_power af_kbd af_stream af_input af_audio
+    af_base af_plat af_direct_proto opus ${AF_LIBDM_LIBS}
   )
   af_add_unit_test(test_stream test/unit/test_stream.c
     af_stream af_base af_plat af_direct_proto ${AF_LIBDM_LIBS}
@@ -480,6 +576,36 @@ if(AF_BUILD_TESTS AND EXISTS "${AF_ROOT}/test")
     target_include_directories(test_win_ui PRIVATE
       "${AF_ROOT}/shell"
       "${AF_ROOT}/shell/win"
+    )
+  endif()
+
+  # Optional Linux W0/W1 dedicated test targets (auto-registered once present)
+  if(UNIX AND NOT APPLE AND EXISTS "${AF_ROOT}/test/linux/test_lin_os.c")
+    af_add_unit_test(test_lin_os test/linux/test_lin_os.c
+      af_base af_plat ${AF_LIBDM_LIBS}
+    )
+    target_include_directories(test_lin_os PRIVATE "${AF_ROOT}/src/plat/linux")
+  endif()
+  if(UNIX AND NOT APPLE AND EXISTS "${AF_ROOT}/test/linux/test_lin_disp_inject.c")
+    af_add_unit_test(test_lin_disp_inject test/linux/test_lin_disp_inject.c
+      af_display af_input af_base af_plat af_direct_proto ${AF_LIBDM_LIBS}
+    )
+    target_include_directories(test_lin_disp_inject PRIVATE "${AF_ROOT}/src/plat/linux")
+  endif()
+  if(UNIX AND NOT APPLE AND EXISTS "${AF_ROOT}/test/linux/test_lin_stream.c")
+    af_add_unit_test(test_lin_stream test/linux/test_lin_stream.c
+      af_stream af_base af_plat af_direct_proto ${AF_LIBDM_LIBS}
+    )
+    target_include_directories(test_lin_stream PRIVATE "${AF_ROOT}/src/plat/linux")
+  endif()
+  if(UNIX AND NOT APPLE AND EXISTS "${AF_ROOT}/test/linux/test_lin_audio_ui.c")
+    af_add_unit_test(test_lin_audio_ui test/linux/test_lin_audio_ui.c
+      af_shell af_audio af_base af_plat af_direct_proto opus libdmc_client ${AF_LIBDM_LIBS}
+    )
+    target_include_directories(test_lin_audio_ui PRIVATE
+      "${AF_ROOT}/src/plat/linux"
+      "${AF_ROOT}/shell"
+      "${AF_ROOT}/shell/linux"
     )
   endif()
 endif()

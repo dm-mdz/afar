@@ -97,6 +97,7 @@ static void af__in_on_wd_timeout(dm_io dm_loop_timer_st *pstTimer, dm_io void *p
   }
   memset(&stRel, 0, sizeof(stRel));
   stRel.eKind = AF_INJ_RELEASE_ALL;
+  af_diag_inc(&pstS->u64WdTrig);
   (void)af__inj_push(&pstS->stInj, &stRel);
   af__inj_wake(&pstS->stInj);
   (void)dm_queue_post_async(AF_LINK_INPUT_WD_EV, NULL, 0u);
@@ -170,6 +171,7 @@ static void af__in_maybe_req_idr(dm_io af_input_sess_st *pstS, dm_in uint8 u8Fla
   if ((0u == pstS->u64LastIdrNs) || ((u64Now - pstS->u64LastIdrNs) >= AF_INPUT_IDR_THROTTLE_NS))
   {
     pstS->u64LastIdrNs = u64Now;
+    af_diag_inc(&pstS->u64IdrReq);
     (void)dm_queue_post_async(AF_LINK_STREAM_REQ_IDR, NULL, 0u);
   }
 }
@@ -223,17 +225,31 @@ static void af__in_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in int iErr,
     return;
   }
   uPlainLen = pstRx->uLen - AF_DP_UDP_OUTER_LEN - AF_DP_AEAD_TAG_LEN;
+  af_diag_inc(&pstS->u64UdpRxPkts);
   af_dp_aead_nonce(au8Nonce, AF_DP_DIR_I2M, u64PktSeq);
   if (0 != mbedtls_chachapoly_auth_decrypt(&pstS->stRxAead, uPlainLen, au8Nonce, pstRx->pu8Data,
                                            AF_DP_UDP_OUTER_LEN,
                                            pstRx->pu8Data + AF_DP_UDP_OUTER_LEN + uPlainLen,
                                            pstRx->pu8Data + AF_DP_UDP_OUTER_LEN, au8Plain))
   {
+    af_diag_inc(&pstS->u64AeadFail);
+    if (af_diag_l3_enabled(&g_u64AfInTraceUntilNs) &&
+        af_diag_warn_allow(&pstS->u64WarnNs, AF_DIAG_WARN_WIN_NS))
+    {
+      DM_LOG_WARN("af_input aead drop (seq=%llu len=%zu)", (unsigned long long)u64PktSeq,
+                  uPlainLen);
+    }
     return;
   }
   if ((AF_DP_OK != af_dp_replay_check(&pstS->stReplay, u64PktSeq, &iIsNewest)) ||
       (AF_DP_OK != af_dp_in_decode(&stPkt, au8Plain, uPlainLen)))
   {
+    af_diag_inc(&pstS->u64ReplayDrop);
+    if (af_diag_l3_enabled(&g_u64AfInTraceUntilNs) &&
+        af_diag_warn_allow(&pstS->u64WarnNs, AF_DIAG_WARN_WIN_NS))
+    {
+      DM_LOG_WARN("af_input replay/decode drop (seq=%llu)", (unsigned long long)u64PktSeq);
+    }
     dm_secure_zero(au8Plain, uPlainLen);
     return;
   }
@@ -398,11 +414,14 @@ static int af__input_on_sec_tmr(dm_io void *pvArg)
 
 static int af__input_on_wd_ev(dm_io void *pvArg)
 {
+  uint32 u32Cnt = 0u;
+
   (void)pvArg;
-  atomic_fetch_add_explicit(&g_stAfInMod.u32WdEvCnt, 1u, memory_order_relaxed);
-  if (NULL != g_stAfInMod.pstSess)
+  u32Cnt = atomic_fetch_add_explicit(&g_stAfInMod.u32WdEvCnt, 1u, memory_order_relaxed) + 1u;
+  if ((NULL != g_stAfInMod.pstSess) &&
+      af_diag_warn_allow(&g_stAfInMod.pstSess->u64WarnNs, AF_DIAG_WARN_WIN_NS))
   {
-    DM_LOG_DEBUG("af_input watchdog triggered RELEASE_ALL");
+    DM_LOG_WARN("af_input watchdog triggered RELEASE_ALL (cnt=%u)", (unsigned)u32Cnt);
   }
   return DM_SUCCESS;
 }
@@ -449,6 +468,7 @@ static void af__in_destroy_sess(dm_io af_input_sess_st *pstS)
     pstS->pstInputThread = NULL;
   }
   af__inj_stop_and_fini(&pstS->stInj);
+  af__in_diag_log_stop(pstS);
   if (NULL != pstS->pstCtlMtx)
   {
     dm_mutex_destroy(pstS->pstCtlMtx);
@@ -590,6 +610,7 @@ int af_input_start(dm_in const af_input_start_req_st *pstReq, dm_out uint16 *pu1
   iErr = (DM_SUCCESS == iErr) ? af__in_launch_input_thread(pstS) : iErr;
   if (DM_SUCCESS != iErr)
   {
+    DM_LOG_WARN("af_input start failed (rc=%d disp=%u)", iErr, (unsigned)pstS->u32DispId);
     af__in_destroy_sess(pstS);
     return iErr;
   }
@@ -603,6 +624,8 @@ int af_input_start(dm_in const af_input_start_req_st *pstReq, dm_out uint16 *pu1
                        g_stAfInMod.u64SessGen, &g_stAfInMod.u32SecTimer);
   }
   *pu16InputPort = pstS->u16Port;
+  DM_LOG_INFO("af_input start ok (port=%u disp=%u follow=%d)", (unsigned)pstS->u16Port,
+              (unsigned)pstS->u32DispId, pstReq->bFollowStream ? 1 : 0);
   return DM_SUCCESS;
 }
 
@@ -642,6 +665,11 @@ uint32 af__input_wd_ev_count(void)
 void af__input_reset_wd_ev_count(void)
 {
   atomic_store_explicit(&g_stAfInMod.u32WdEvCnt, 0u, memory_order_release);
+}
+
+const af_input_sess_st *af__in_get_active_sess(void)
+{
+  return g_stAfInMod.pstSess;
 }
 
 /* ============================ DM 模块注册 ============================ */

@@ -10,6 +10,7 @@
 #define DM_LOG_MOD "auth"
 
 #include "af_auth_internal.h"
+#include "base/af_diag.h"
 #include <dm/event.h>
 #include <dm/json.h>
 #include <dm/log.h>
@@ -19,6 +20,7 @@
 #include <string.h>
 
 af_auth_ctx_st g_stAfAuth = {.iDrainHold = -1};
+static _Atomic uint64 g_u64Auth401WarnNs = 0ULL;
 
 static const dm_err_entry_st g_astAfAuthErrMap[] = {
     {AF_ERR_BAD_REQ, "bad_request"},        {AF_ERR_UNAUTH, "unauthorized"},
@@ -44,6 +46,11 @@ void af_auth_set_clock_fn(dm_in af_auth_clock_fn pfClock)
 void af_auth_set_od_verify_fn(dm_in af_auth_od_verify_fn pfVerify)
 {
   g_stAfAuth.pfOdVerify = pfVerify;
+}
+
+void af_auth_set_unlock_fn(dm_in af_auth_unlock_fn pfUnlock)
+{
+  g_stAfAuth.pfUnlock = pfUnlock;
 }
 
 int af_auth_set_data_dir(dm_in const char *pcDataDir)
@@ -204,6 +211,10 @@ void af_https_send_err(dm_in uint64 u64ReplyId, dm_in uint uiStatus, dm_in const
   char *pcJson = NULL;
   size_t uLen = 0u;
 
+  if ((401u == uiStatus) && af_diag_warn_allow(&g_u64Auth401WarnNs, AF_DIAG_WARN_WIN_NS))
+  {
+    DM_LOG_WARN("https 401 unauthorized rejected (code=%s)", (NULL != pcCode) ? pcCode : "unauth");
+  }
   if (NULL == pstDoc)
   {
     static const char acFallback[] = "{\"code\":\"internal\",\"error\":\"internal\"}";
@@ -438,10 +449,13 @@ static void af__pw_after(dm_io void *pvArg, dm_in int iStatus)
     {
       g_stAfAuth.u64PwLockedUntilMs = af_auth_now_ms() + AF_PW_LOCK_MS;
     }
+    DM_LOG_WARN("auth login verify failed (fails=%u locked=%d)", (unsigned)g_stAfAuth.u32PwFails,
+                (0u != g_stAfAuth.u64PwLockedUntilMs) ? 1 : 0);
     af_https_send_err(u64Rid, 400u, "wrong_password", "密码不对");
     af_auth_inflight_dec();
     return;
   }
+  DM_LOG_WARN("auth login verify error (rc=%d)", iOdRc);
   af_https_send_err(u64Rid, 500u, "internal", "系统密码校验异常");
   af_auth_inflight_dec();
 }
@@ -546,6 +560,7 @@ static void af__on_unpair(dm_in const af_https_msg_st *pstMsg)
     af_https_send_ok(pstMsg->u64ReplyId, "{\"ok\":true}");
     return;
   }
+  DM_LOG_INFO("auth device unpaired via https (dev_cnt=%u)", (unsigned)g_stAfAuth.u32DevCnt);
   af_auth_publish_ev(AF_AUTH_EV_REVOKED, stRemoved.acId, stRemoved.acName, stRemoved.acSidecarName);
   pu64Rid = (uint64 *)dm_malloc_tag(sizeof(uint64), DM_MEM_TAG_JSON);
   if ((NULL != pu64Rid) && (*pu64Rid = pstMsg->u64ReplyId,
@@ -634,6 +649,7 @@ static int af__on_ui_unpair(dm_io void *pvArg)
   pcId = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(pstDoc), "id"));
   if ((NULL != pcId) && af_auth_store_remove_by_id(pcId, &stRemoved))
   {
+    DM_LOG_INFO("auth device unpaired via ui (dev_cnt=%u)", (unsigned)g_stAfAuth.u32DevCnt);
     (void)af_auth_store_save_async(NULL, NULL);
     af_auth_publish_ev(AF_AUTH_EV_REVOKED, stRemoved.acId, stRemoved.acName,
                        stRemoved.acSidecarName);
@@ -679,6 +695,7 @@ static int af__auth_init(void)
       (DM_SUCCESS != af_https_route_exact("POST", "/pair/start", af_auth_pair_on_start)) ||
       (DM_SUCCESS != af_https_route_exact("POST", "/pair/finish", af_auth_pair_on_finish)) ||
       (DM_SUCCESS != af_https_route_exact("POST", "/password", af__on_password)) ||
+      (DM_SUCCESS != af_https_route_exact("POST", "/unlock", af_auth_on_unlock)) ||
       (DM_SUCCESS != af_https_route_exact("POST", "/unpair", af__on_unpair)) ||
       (DM_SUCCESS !=
        dm_link_register_handler(AF_LINK_CLI_PAIR_CODE, af__on_cli_pair_code, NULL, NULL)) ||

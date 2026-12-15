@@ -3,7 +3,7 @@
  * @file    af_audio_rx.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-015 主机音频上行接收（AUD_I2M Opus 解码、2-3 帧轻量抖动环、FEC/PLC 与虚拟麦写入）。
+ * @brief   AF-015 主机音频上行接收（AUD_I2M Opus 解码、16 槽抖动环、FEC/PLC 与虚拟麦写入）。
  ******************************************************************************
  */
 
@@ -16,7 +16,7 @@ extern "C"
 
 #include <string.h>
 
-#define AF_AUDIO_UP_JUMP_MAX 16
+#define AF_AUDIO_UP_JUMP_MAX 32
 
 static uint32 af__rx_seq_next(dm_in uint32 u32Seq)
 {
@@ -84,10 +84,20 @@ static int af__rx_dec_alloc_init(void)
 
 void af__audio_rx_stop(void)
 {
+  bool_t bWasActive = g_stAfAud.stRx.bUpRunning || g_stAfAud.stRx.bMicOpened;
+
   if (g_stAfAud.stRx.bMicOpened)
   {
     if (NULL != g_stAfAud.stRx.stMicOps.pfClose) { g_stAfAud.stRx.stMicOps.pfClose(); }
     g_stAfAud.stRx.bMicOpened = DM_FALSE;
+  }
+  if (bWasActive)
+  {
+    DM_LOG_INFO("af_audio uplink RX stopped: rx_pkts=%u mic_writes=%u plc=%u jitter_drops=%u",
+                (unsigned)atomic_load(&g_stAfAud.stRx.u32RxDataPkts),
+                (unsigned)atomic_load(&g_stAfAud.stRx.u32RxMicWrites),
+                (unsigned)atomic_load(&g_stAfAud.stRx.u32RxPlcFrames),
+                (unsigned)atomic_load(&g_stAfAud.stRx.u32RxJitterDrops));
   }
   af__rx_dec_free();
   af__rx_clear_jitter();

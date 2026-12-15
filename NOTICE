@@ -1,7 +1,7 @@
 Afar (MDZ)
 Copyright 2026 MDZ
 
-The Afar Host Agent (macOS & Windows), accompanying host virtual drivers
+The Afar Host Agent (macOS, Windows & Linux), accompanying host virtual drivers
 (driver/mac/AfarMicDriver, driver/win/AfarVDD), and the wire protocol library
 (public/proto/af_direct_proto) are licensed under the Apache License, Version 2.0.
 

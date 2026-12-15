@@ -10,7 +10,7 @@ ClassGuid={4d36e968-e325-11ce-bfc1-08002be10318}
 ClassVer=2.0
 Provider=%ManufacturerName%
 CatalogFile=AfarVDD.cat
-DriverVer=12/12/2026,0.6.2.2
+DriverVer=12/14/2026,0.6.3.0
 PnpLockdown=1
 
 [Manufacturer]

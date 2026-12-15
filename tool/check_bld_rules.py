@@ -54,6 +54,14 @@ WIN_HDR_RE = re.compile(
     re.M | re.I,
 )
 
+LINUX_HDR_RE = re.compile(
+    r'^\s*#\s*(?:include|import)\s*[<"](?:pipewire/[^>"]*|spa/[^>"]*|dbus/[^>"]*|'
+    r'va/[^>"]*|libei\.h|avahi-client/[^>"]*|avahi-common/[^>"]*|'
+    r'xf86drm\.h|drm_fourcc\.h|gbm\.h|gio/[^>"]*|gtk/[^>"]*|webkit/[^>"]*|'
+    r'xkbcommon/[^>"]*|linux/input-event-codes\.h|EGL/[^>"]*)[>"]',
+    re.M,
+)
+
 UV_INC_RE = re.compile(r'^\s*#\s*(?:include|import)\s*[<"]uv(?:\.h|/)', re.M)
 DM_INC_RE = re.compile(r'^\s*#\s*(?:include|import)\s*[<"]dm(?:\.h|/)', re.M)
 INCLUDE_RE = re.compile(r'^\s*#\s*(include|import)\s*([<"])([^>"]+)[>"]', re.M)

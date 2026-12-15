@@ -67,6 +67,7 @@ struct af_win_cap_worker
   _Atomic uint32 u32CurRedrawSeq;
   _Atomic int32 i32ExitEv;
   _Atomic int32 i32ExitHr;
+  uint64 u64StartUs;
   wchar_t awcBoundDesk[128];
 };
 
@@ -379,6 +380,19 @@ static bool_t af__cap_probe_tiny_dirty(dm_io IDXGIOutputDuplication *pDupl,
   return af_win_cap_dirty_is_tiny(astDirty, uDirtyBytes / (UINT)sizeof(RECT), u32SrcW, u32SrcH);
 }
 
+static void af__cap_log_first_frame(dm_in const af_win_cap_worker_st *pstW)
+{
+  uint64 u64NowUs = dm_hrtime() / 1000ULL;
+  uint64 u64ElMs =
+      (u64NowUs >= pstW->u64StartUs) ? ((u64NowUs - pstW->u64StartUs) / 1000ULL) : 0ULL;
+  char acDesk[64];
+
+  af__cap_wide_or_unk(pstW->awcBoundDesk, acDesk, sizeof(acDesk));
+  DM_LOG_INFO("cap_worker bound desk=%s src=%ux%u first_frame=%llums", acDesk,
+              atomic_load(&pstW->u32ActualW), atomic_load(&pstW->u32ActualH),
+              (unsigned long long)u64ElMs);
+}
+
 static bool_t af__cap_step_frame(dm_io af_win_cap_worker_st *pstW, dm_io af__cap_dev_st *pstDev,
                                  dm_io bool_t *pbHaveDesk, dm_io uint64 *pu64LastDeskMs)
 {
@@ -431,6 +445,10 @@ static bool_t af__cap_step_frame(dm_io af_win_cap_worker_st *pstW, dm_io af__cap
     {
       bTinyDirty = af__cap_probe_tiny_dirty(pstDev->pDupl, &stFi, atomic_load(&pstW->u32ActualW),
                                             atomic_load(&pstW->u32ActualH));
+    }
+    else
+    {
+      af__cap_log_first_frame(pstW);
     }
     *pbHaveDesk = DM_TRUE;
     atomic_store(&pstW->bHaveDesk, DM_TRUE);
@@ -502,6 +520,7 @@ static unsigned __stdcall af__cap_worker_thread(void *pvArg)
   int iRc = DM_FAILD;
 
   /* 入口第一条 Win32 调用：纯净线程零 UI/COM/WinRT 状态，先绑当前活动桌面 */
+  pstW->u64StartUs = dm_hrtime() / 1000ULL;
   bAttached = af_win_attach_input_desktop_ex(
       &bBoundDef, pstW->awcBoundDesk, sizeof(pstW->awcBoundDesk) / sizeof(pstW->awcBoundDesk[0]));
   (void)SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);

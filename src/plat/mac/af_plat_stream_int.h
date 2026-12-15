@@ -10,6 +10,7 @@
 #define AF_PLAT_STREAM_INT_H
 
 #include <dm.h>
+#include "base/af_diag.h"
 #include "plat/af_plat.h"
 #include <stdatomic.h>
 #include "plat/af_objc_undef.h"
@@ -37,7 +38,24 @@ typedef struct af__plat_stream_ctx
   uint64 u64LastPtsUs;
 } af__plat_stream_ctx_st;
 
+typedef struct af__plat_stream_diag
+{
+  _Atomic uint64 u64FramesCap;
+  _Atomic uint64 u64FramesEnc;
+  _Atomic uint64 u64FramesDrop;
+  _Atomic uint64 u64IdrReq;
+  _Atomic uint64 u64IdrOut;
+  _Atomic uint64 u64IdleSharp;
+  _Atomic uint64 u64SwitchCnt;
+  _Atomic uint64 u64ErrCnt;
+  _Atomic uint32 u32EncW;
+  _Atomic uint32 u32EncH;
+  _Atomic bool_t bActive;
+  _Atomic bool_t bChroma444;
+} af__plat_stream_diag_st;
+
 extern af__plat_stream_ctx_st g_stAfPs;
+extern af__plat_stream_diag_st g_stAfPsDiag;
 extern _Atomic uint64 g_u64PsGen;
 extern _Atomic uint64 g_u64PsRev;
 extern _Atomic uint64 g_u64PsFirstKeyRev;
@@ -63,5 +81,7 @@ void af__ps_vt_encode_buf(dm_in CVPixelBufferRef pBuf, dm_in bool_t bForceKey,
 void af__ps_vt_teardown_locked(void);
 void af__ps_activity_begin(void);
 void af__ps_activity_end(void);
+void af__ps_diag_log_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_in bool_t bEff444,
+                           dm_in int iErr);
 
 #endif /* AF_PLAT_STREAM_INT_H */

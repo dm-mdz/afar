@@ -7,6 +7,8 @@
  ******************************************************************************
  */
 
+#define DM_LOG_MOD "win_clip"
+
 #include "af_win_int.h"
 
 #include <objidl.h>
@@ -208,12 +210,27 @@ static int af__win_clip_make_stream(dm_in const uint8 *pu8Png, dm_in uint32 u32L
   return DM_SUCCESS;
 }
 
+static uint8 af__win_clip_blend_white(dm_in uint8 u8Ch, dm_in uint8 u8Alpha)
+{
+  if (255u == u8Alpha)
+  {
+    return u8Ch;
+  }
+  if (0u == u8Alpha)
+  {
+    return 255u;
+  }
+  return (uint8)((((uint32)u8Ch * (uint32)u8Alpha) + (255u * (255u - (uint32)u8Alpha)) + 127u) /
+                 255u);
+}
+
 static int af__win_clip_copy_dib(dm_in const af__gdip_bmp_data_st *pstData, dm_in uint32 u32W,
                                  dm_in uint32 u32H, dm_out uint8 **ppu8Dib,
                                  dm_out uint32 *pu32DibLen)
 {
-  uint32 u32RowBytes = u32W * 4u;
-  uint32 u32PixBytes = u32RowBytes * u32H;
+  uint32 u32SrcRowBytes = u32W * 4u;
+  uint32 u32DstRowBytes = ((u32W * 3u) + 3u) & ~3u;
+  uint32 u32PixBytes = u32DstRowBytes * u32H;
   uint32 u32Total = (uint32)sizeof(BITMAPINFOHEADER) + u32PixBytes;
   uint8 *pu8Dib = NULL;
   BITMAPINFOHEADER *pstHdr = NULL;
@@ -223,22 +240,21 @@ static int af__win_clip_copy_dib(dm_in const af__gdip_bmp_data_st *pstData, dm_i
   uint64 u64AbsStride = (i64Stride < 0) ? (uint64)(-i64Stride) : (uint64)i64Stride;
 
   if ((NULL == pstData->Scan0) || ((uint32)pstData->Width != u32W) ||
-      ((uint32)pstData->Height != u32H) || (u64AbsStride < (uint64)u32RowBytes))
+      ((uint32)pstData->Height != u32H) || (u64AbsStride < (uint64)u32SrcRowBytes))
   {
     return DM_INVALID;
   }
-  pu8Dib = (uint8 *)dm_malloc_tag(u32Total, AF_WIN_CLIP_TAG);
+  pu8Dib = (uint8 *)dm_calloc_tag(1u, u32Total, AF_WIN_CLIP_TAG);
   if (NULL == pu8Dib)
   {
     return DM_ALLOC;
   }
   pstHdr = (BITMAPINFOHEADER *)(void *)pu8Dib;
-  memset(pstHdr, 0, sizeof(*pstHdr));
   pstHdr->biSize = (DWORD)sizeof(BITMAPINFOHEADER);
   pstHdr->biWidth = (LONG)u32W;
   pstHdr->biHeight = (LONG)u32H;
   pstHdr->biPlanes = 1u;
-  pstHdr->biBitCount = 32u;
+  pstHdr->biBitCount = 24u;
   pstHdr->biCompression = BI_RGB;
   pstHdr->biSizeImage = (DWORD)u32PixBytes;
   pu8Dst = pu8Dib + sizeof(BITMAPINFOHEADER);
@@ -247,7 +263,17 @@ static int af__win_clip_copy_dib(dm_in const af__gdip_bmp_data_st *pstData, dm_i
     uint32 u32SrcY = (u32H - 1u) - u32DstY;
     const uint8 *pu8SrcRow =
         (const uint8 *)pstData->Scan0 + ((ptrdiff_t)u32SrcY * (ptrdiff_t)pstData->Stride);
-    memcpy(pu8Dst + ((size_t)u32DstY * (size_t)u32RowBytes), pu8SrcRow, (size_t)u32RowBytes);
+    uint8 *pu8DstRow = pu8Dst + ((size_t)u32DstY * (size_t)u32DstRowBytes);
+    uint32 u32X = 0u;
+    for (u32X = 0u; u32X < u32W; u32X++)
+    {
+      const uint8 *pu8Px = pu8SrcRow + ((size_t)u32X * 4u);
+      uint8 *pu8Out = pu8DstRow + ((size_t)u32X * 3u);
+      uint8 u8A = pu8Px[3];
+      pu8Out[0] = af__win_clip_blend_white(pu8Px[0], u8A);
+      pu8Out[1] = af__win_clip_blend_white(pu8Px[1], u8A);
+      pu8Out[2] = af__win_clip_blend_white(pu8Px[2], u8A);
+    }
   }
   *ppu8Dib = pu8Dib;
   *pu32DibLen = u32Total;
@@ -263,6 +289,7 @@ int af_win_clip_png_to_dib(dm_in const uint8 *pu8Png, dm_in uint32 u32Len,
   UINT uH = 0u;
   af__gdip_rect_st stRect;
   af__gdip_bmp_data_st stData;
+  int iGdipSt = 0;
   int iRc = DM_SUCCESS;
 
   if ((NULL == ppu8Dib) || (NULL == pu32DibLen))
@@ -277,21 +304,26 @@ int af_win_clip_png_to_dib(dm_in const uint8 *pu8Png, dm_in uint32 u32Len,
   }
   if (!af__win_clip_ensure_api())
   {
+    DM_LOG_WARN("clipboard GDI+/ole32 init failed gle=%lu", (unsigned long)GetLastError());
     return DM_IO;
   }
   iRc = af__win_clip_make_stream(pu8Png, u32Len, &pStream);
   if (DM_SUCCESS != iRc)
   {
+    DM_LOG_WARN("clipboard IStream create failed rc=%d gle=%lu", iRc, (unsigned long)GetLastError());
     return iRc;
   }
-  if ((0 != g_stClipApi.pfCreateFromStream(pStream, &pBmp)) || (NULL == pBmp))
+  iGdipSt = g_stClipApi.pfCreateFromStream(pStream, &pBmp);
+  if ((0 != iGdipSt) || (NULL == pBmp))
   {
+    DM_LOG_WARN("GdipCreateBitmapFromStream failed st=%d png=%uB", iGdipSt, (unsigned)u32Len);
     (void)IStream_Release(pStream);
     return DM_INVALID;
   }
   if ((0 != g_stClipApi.pfGetWidth(pBmp, &uW)) || (0 != g_stClipApi.pfGetHeight(pBmp, &uH)) ||
       (!af__win_clip_dims_ok((uint32)uW, (uint32)uH)))
   {
+    DM_LOG_WARN("clipboard invalid decoded dims %ux%u", (unsigned)uW, (unsigned)uH);
     (void)g_stClipApi.pfDisposeImage(pBmp);
     (void)IStream_Release(pStream);
     return DM_INVALID;
@@ -301,14 +333,16 @@ int af_win_clip_png_to_dib(dm_in const uint8 *pu8Png, dm_in uint32 u32Len,
   stRect.Width = (INT)uW;
   stRect.Height = (INT)uH;
   memset(&stData, 0, sizeof(stData));
-  if (0 == g_stClipApi.pfLockBits(pBmp, &stRect, AF_WIN_GDIP_LOCK_READ, AF_WIN_GDIP_FMT_32ARGB,
-                                  &stData))
+  iGdipSt = g_stClipApi.pfLockBits(pBmp, &stRect, AF_WIN_GDIP_LOCK_READ, AF_WIN_GDIP_FMT_32ARGB,
+                                   &stData);
+  if (0 == iGdipSt)
   {
     iRc = af__win_clip_copy_dib(&stData, (uint32)uW, (uint32)uH, ppu8Dib, pu32DibLen);
     (void)g_stClipApi.pfUnlockBits(pBmp, &stData);
   }
   else
   {
+    DM_LOG_WARN("GdipBitmapLockBits failed st=%d %ux%u", iGdipSt, (unsigned)uW, (unsigned)uH);
     iRc = DM_INVALID;
   }
   (void)g_stClipApi.pfDisposeImage(pBmp);
@@ -316,69 +350,144 @@ int af_win_clip_png_to_dib(dm_in const uint8 *pu8Png, dm_in uint32 u32Len,
   return iRc;
 }
 
-static bool_t af__win_clip_open_retry(void)
+static HWND af__win_clip_create_owner_wnd(void)
+{
+  HWND hWnd = CreateWindowExW(0u, L"STATIC", L"", 0u, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+
+  if (NULL != hWnd)
+  {
+    return hWnd;
+  }
+  DM_LOG_WARN("CreateWindowExW(HWND_MESSAGE) failed gle=%lu, trying fallback",
+              (unsigned long)GetLastError());
+  hWnd = CreateWindowExW(0u, L"STATIC", L"", 0u, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+  if (NULL == hWnd)
+  {
+    DM_LOG_WARN("CreateWindowExW fallback failed gle=%lu", (unsigned long)GetLastError());
+  }
+  return hWnd;
+}
+
+static bool_t af__win_clip_open_retry(dm_in HWND hClipWnd)
 {
   uint32 u32Try = 0u;
+  DWORD dwLastErr = 0u;
 
   for (u32Try = 0u; u32Try < AF_WIN_CLIP_OPEN_TRIES; u32Try++)
   {
-    if (OpenClipboard(NULL))
+    if (OpenClipboard(hClipWnd))
     {
       return DM_TRUE;
     }
+    dwLastErr = GetLastError();
     if ((u32Try + 1u) < AF_WIN_CLIP_OPEN_TRIES)
     {
       Sleep(AF_WIN_CLIP_OPEN_WAIT_MS);
     }
   }
+  DM_LOG_WARN("OpenClipboard failed after %u tries gle=%lu", (unsigned)AF_WIN_CLIP_OPEN_TRIES,
+              (unsigned long)dwLastErr);
   return DM_FALSE;
+}
+
+static bool_t af__win_clip_commit(dm_in HWND hClipWnd, dm_io HGLOBAL *phDib, dm_io HGLOBAL *phPng,
+                                  dm_out bool_t *pbPngSet)
+{
+  UINT uPngFmt = RegisterClipboardFormatW(L"PNG");
+  bool_t bOk = DM_FALSE;
+
+  *pbPngSet = DM_FALSE;
+  if (!af__win_clip_open_retry(hClipWnd))
+  {
+    return DM_FALSE;
+  }
+  if (!EmptyClipboard())
+  {
+    DM_LOG_WARN("EmptyClipboard failed gle=%lu", (unsigned long)GetLastError());
+    (void)CloseClipboard();
+    return DM_FALSE;
+  }
+  if (NULL != SetClipboardData(CF_DIB, *phDib))
+  {
+    *phDib = NULL;
+    bOk = DM_TRUE;
+  }
+  else
+  {
+    DM_LOG_WARN("SetClipboardData(CF_DIB) failed gle=%lu", (unsigned long)GetLastError());
+  }
+  if (bOk && (0u != uPngFmt))
+  {
+    if (NULL != SetClipboardData(uPngFmt, *phPng))
+    {
+      *phPng = NULL;
+      *pbPngSet = DM_TRUE;
+    }
+    else
+    {
+      DM_LOG_WARN("SetClipboardData(PNG) failed gle=%lu", (unsigned long)GetLastError());
+    }
+  }
+  (void)CloseClipboard();
+  return bOk;
 }
 
 int af_plat_clipboard_set_png(dm_in const uint8 *pu8Png, dm_in uint32 u32Len)
 {
   uint8 *pu8Dib = NULL;
   uint32 u32DibLen = 0u;
+  uint32 u32W = 0u;
+  uint32 u32H = 0u;
   HGLOBAL hDib = NULL;
   HGLOBAL hPng = NULL;
-  UINT uPngFmt = 0u;
+  HWND hClipWnd = NULL;
+  bool_t bPngSet = DM_FALSE;
   bool_t bOk = DM_FALSE;
   int iRc = DM_SUCCESS;
 
   iRc = af_win_clip_png_to_dib(pu8Png, u32Len, &pu8Dib, &u32DibLen);
   if (DM_SUCCESS != iRc)
   {
+    DM_LOG_WARN("clipboard png decode failed rc=%d png=%uB", iRc, (unsigned)u32Len);
     return iRc;
   }
+  u32W = (uint32)((const BITMAPINFOHEADER *)(const void *)pu8Dib)->biWidth;
+  u32H = (uint32)((const BITMAPINFOHEADER *)(const void *)pu8Dib)->biHeight;
   hDib = af__win_clip_alloc_hglobal(pu8Dib, u32DibLen);
   dm_free_tag(pu8Dib);
   hPng = af__win_clip_alloc_hglobal(pu8Png, u32Len);
   if ((NULL == hDib) || (NULL == hPng))
   {
-    if (NULL != hDib) { (void)GlobalFree(hDib); }
-    if (NULL != hPng) { (void)GlobalFree(hPng); }
+    DM_LOG_WARN("clipboard GlobalAlloc failed gle=%lu dib=%uB png=%uB",
+                (unsigned long)GetLastError(), (unsigned)u32DibLen, (unsigned)u32Len);
+    if (NULL != hDib)
+    {
+      (void)GlobalFree(hDib);
+    }
+    if (NULL != hPng)
+    {
+      (void)GlobalFree(hPng);
+    }
     return DM_IO;
   }
-  uPngFmt = RegisterClipboardFormatW(L"PNG");
-  if (!af__win_clip_open_retry())
+  hClipWnd = af__win_clip_create_owner_wnd();
+  bOk = af__win_clip_commit(hClipWnd, &hDib, &hPng, &bPngSet);
+  if (NULL != hClipWnd)
+  {
+    (void)DestroyWindow(hClipWnd);
+  }
+  if (NULL != hDib)
   {
     (void)GlobalFree(hDib);
-    (void)GlobalFree(hPng);
-    return DM_IO;
   }
-  if (EmptyClipboard())
+  if (NULL != hPng)
   {
-    if (NULL != SetClipboardData(CF_DIB, hDib))
-    {
-      hDib = NULL;
-      bOk = DM_TRUE;
-    }
-    if (bOk && (0u != uPngFmt) && (NULL != SetClipboardData(uPngFmt, hPng)))
-    {
-      hPng = NULL;
-    }
+    (void)GlobalFree(hPng);
   }
-  (void)CloseClipboard();
-  if (NULL != hDib) { (void)GlobalFree(hDib); }
-  if (NULL != hPng) { (void)GlobalFree(hPng); }
+  if (bOk)
+  {
+    DM_LOG_INFO("clipboard image set: %ux%u png=%uB dib=%uB png_fmt=%d", (unsigned)u32W,
+                (unsigned)u32H, (unsigned)u32Len, (unsigned)u32DibLen, bPngSet ? 1 : 0);
+  }
   return bOk ? DM_SUCCESS : DM_IO;
 }

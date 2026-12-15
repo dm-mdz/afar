@@ -56,6 +56,8 @@ extern void af__disp_direct_on_vd_done(dm_in int iStatus);
 extern int af__disp_direct_poll_wait(void);
 extern bool_t af__disp_direct_check_phys_loss(void);
 extern void af__disp_direct_reconcile_phys(void);
+extern af_vd_state_et af__disp_vd_eval_for_mod(dm_in const af_vd_eval_in_st *pstIn, dm_in bool_t bRealPlat, dm_out bool_t *pbWantVd);
+extern bool_t af__disp_vd_backoff_ctl(dm_in int iOp, dm_in int iStatus, dm_in uint64 u64NowMs);
 
 typedef struct af__disp_ctx
 {
@@ -324,8 +326,7 @@ static void af__disp_start_create(void)
   const char *pcName = af__disp_active_key();
   const char *pcWant = af_disp_store_target_scale(pcName);
 
-  if (g_stDisp.bVdCreateInflight || g_stDisp.bVdDestroyInflight || g_stDisp.bScaleBusy ||
-      g_stDisp.bLayoutBusy || g_stDisp.bDraining || af__disp_direct_is_waiting()) { return; }
+  if (af__disp_mod_is_busy(NULL) || (!af__disp_vd_backoff_ctl(1, 0, pstOps->pfNowMs()))) { return; }
   pstJob = (af__disp_create_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), AF_DISP_MEMTAG);
   if (NULL == pstJob) { af__disp_fire_direct_cb(DM_ALLOC); return; }
   af_disp_store_resolve_presets(pcName, astP);
@@ -515,7 +516,7 @@ static void af__disp_reconcile(void)
   { af__disp_algo_sync_scale(pstVdInfo, af__disp_active_key(), g_stDisp.acActualScale, sizeof(g_stDisp.acActualScale)); }
   else { g_stDisp.acActualScale[0] = '\0'; }
   stIn = (af_vd_eval_in_st){g_stDisp.u32PhysCount, g_stDisp.bSidecarShowing, bStable2s, pstSt->bAntiUnplug, pstCfg->bMirror, bHold, bHasVd, bDirect};
-  g_stDisp.eVdState = af_vd_eval_state_ex(&stIn, &bWantVd);
+  g_stDisp.eVdState = af__disp_vd_eval_for_mod(&stIn, (pstOps->pfVdCreate == af_plat_vd_create) ? DM_TRUE : DM_FALSE, &bWantVd);
   bGuard = af_phys_guard_is_active(&g_stDisp.stGuard, u64Now);
   bTopoChg = af__disp_layout_reconcile(astOnline, u32OnlineCnt, bGuard, af_phys_guard_has_pending_restore(&g_stDisp.stGuard), &g_stDisp.u32LayoutGen);
   source = af__disp_eval_source(astOnline, u32OnlineCnt);
@@ -539,6 +540,7 @@ static void af__disp_reconcile(void)
 static void af__disp_done_create(dm_in const af__disp_main_done_st *pstDone)
 {
   g_stDisp.bVdCreateInflight = DM_FALSE;
+  (void)af__disp_vd_backoff_ctl(2, pstDone->iStatus, af__disp_ops()->pfNowMs());
   if (DM_SUCCESS == pstDone->iStatus)
   {
     g_stDisp.u32VdSerial = pstDone->u32Serial; g_stDisp.u32VdDispId = pstDone->u32DispId; g_stDisp.u64VdHandle = pstDone->u64Handle;
@@ -627,6 +629,7 @@ static int af__disp_on_reconf(void *pvArg)
     return DM_SUCCESS;
   }
   if ((NULL != pstMsg) && (AF_DISP_VD_WAIT_TAG == pstMsg->u64Tag)) { return DM_SUCCESS; }
+  if ((NULL == pstMsg) || (AF_DISP_TIMER_TAG != pstMsg->u64Tag)) { (void)af__disp_vd_backoff_ctl(0, 0, 0u); }
   af__disp_reconcile();
   return DM_SUCCESS;
 }

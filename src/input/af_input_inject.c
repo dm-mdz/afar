@@ -13,13 +13,11 @@ extern "C"
 #endif
 
 #include "input/af_input_int.h"
-
 #include <limits.h>
 #include <math.h>
 #include <string.h>
 
 /* ============================ 坐标与边界辅助 ============================ */
-
 static double af__clamp_d(dm_in double dVal, dm_in double dLo, dm_in double dHi)
 {
   if (dVal < dLo) { return dLo; }
@@ -462,6 +460,7 @@ static void af__inj_dispatch_item(dm_io af_inj_ctx_st *pstInj, dm_in const af_in
   af_inject_mouse_st stM;
   double dPrevX = pstInj->dCurX;
   double dPrevY = pstInj->dCurY;
+  af_diag_inc(&pstInj->u64DispatchEv);
 
   switch (pstIt->eKind)
   {
@@ -545,7 +544,10 @@ void af__inj_drain_batch(dm_io af_inj_ctx_st *pstInj)
   while (af__inj_pop(pstInj, &stIt))
   {
     if (AF_INJ_RELEASE_ALL != stIt.eKind && stIt.u64ViewEpoch != atomic_load(&pstInj->u64AcceptEpoch))
-    { continue; }
+    {
+      af_diag_inc(&pstInj->u64EpochDrop);
+      continue;
+    }
     if (AF_INJ_REL_MOVE == stIt.eKind)
     {
       i64Dx += (int64)stIt.u.stRel.i32Dx;
@@ -626,6 +628,7 @@ bool_t af__inj_push_epoch(af_inj_ctx_st *pstInj, const af_inj_item_st *pstItem, 
       atomic_store_explicit(&pstInj->bPendingReleaseAll, DM_TRUE, memory_order_release);
       return DM_TRUE;
     }
+    af_diag_inc(&pstInj->u64SpscFull);
     return DM_FALSE;
   }
   pstInj->pastSlots[u32Tail & AF_INPUT_SPSC_MASK] = *pstItem;

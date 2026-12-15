@@ -153,6 +153,17 @@ int af_plat_od_verify(const char *pcUser, const char *pcPass)
   return -2;
 }
 
+bool_t af_plat_is_screen_locked(void)
+{
+  return DM_FALSE;
+}
+
+int af_plat_unlock_session(dm_in const char *pcPassword)
+{
+  (void)pcPassword;
+  return DM_UNSUPPORTED;
+}
+
 bool_t af_plat_keychain_has_legacy_pw(void)
 {
   return DM_FALSE;
@@ -168,4 +179,9 @@ void af_plat_request_screen_capture(void)
 
 void af_plat_request_accessibility(void)
 {
+}
+
+void af_plat_set_clip_hook(dm_in af_plat_clip_png_fn pfFn)
+{
+  (void)pfFn;
 }

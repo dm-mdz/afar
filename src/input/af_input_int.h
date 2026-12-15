@@ -25,6 +25,7 @@
 #include "af_direct_proto.h"
 #include "af_events.h"
 #include "af_modules.h"
+#include "base/af_diag.h"
 #include "input/af_input.h"
 
 #include <mbedtls/chachapoly.h>
@@ -154,6 +155,9 @@ typedef struct af_inj_ctx
   bool_t bPencilProx;
   uint64 u64ModFlags;
   uint64 u64LastScrollCheckNs;
+  _Atomic uint64 u64SpscFull;
+  _Atomic uint64 u64EpochDrop;
+  _Atomic uint64 u64DispatchEv;
 } af_inj_ctx_st;
 
 struct af__in_boot;
@@ -204,9 +208,33 @@ typedef struct af_input_sess
   /* T_core 独占状态 */
   bool_t bLastSecInput;
 
+  /* AF-094 L1 无锁诊断计数与 L2 限流时间戳 */
+  _Atomic uint64 u64UdpRxPkts;
+  _Atomic uint64 u64AeadFail;
+  _Atomic uint64 u64ReplayDrop;
+  _Atomic uint64 u64IdrReq;
+  _Atomic uint64 u64WdTrig;
+  _Atomic uint64 u64WarnNs;
+
   /* T_inject 无锁 SPSC 环与消费者 */
   af_inj_ctx_st stInj;
 } af_input_sess_st;
+
+typedef struct af_input_diag_snap
+{
+  uint64 u64UdpRxPkts;
+  uint64 u64AeadFail;
+  uint64 u64ReplayDrop;
+  uint64 u64SpscFull;
+  uint64 u64EpochDrop;
+  uint64 u64IdrReq;
+  uint64 u64WdTrig;
+  uint64 u64DispatchEv;
+  bool_t bActive;
+  bool_t bTraceActive;
+} af_input_diag_snap_st;
+
+extern _Atomic uint64 g_u64AfInTraceUntilNs;
 
 /* T_input UDP 双栈绑定与加密下行辅函数（供 W1 拆入 af_input_udp.c） */
 void af__in_send_m2i_pkt(dm_io af_input_sess_st *pstS, dm_in const af_dp_in_pkt_t *pstPkt);
@@ -231,6 +259,10 @@ bool_t af__inj_ev_to_item(dm_in const af_dp_ev_t *pstEv, dm_out af_inj_item_st *
 /* 内部诊断观测（供 L1 单测校验 T_core 看门狗回调计数与会话清理状态） */
 uint32 af__input_wd_ev_count(void);
 void af__input_reset_wd_ev_count(void);
+const af_input_sess_st *af__in_get_active_sess(void);
+void af__in_diag_log_stop(dm_in const af_input_sess_st *pstS);
+void af_input_get_diag_snap(dm_out af_input_diag_snap_st *pstOut);
+int af_input_trace_set(dm_in uint32 u32Sec);
 
 #ifdef __cplusplus
 }

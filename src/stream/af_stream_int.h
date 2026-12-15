@@ -24,6 +24,7 @@
 
 #include "af_direct_proto.h"
 #include "af_modules.h"
+#include "base/af_diag.h"
 #include "stream/af_stream.h"
 
 #include <mbedtls/chachapoly.h>
@@ -165,10 +166,31 @@ typedef struct af__stream_tx
   _Atomic uint64 u64SendAgainCnt;
   _Atomic uint64 u64DroppedPCnt;
   _Atomic uint64 u64TxPktCnt;
+  _Atomic uint64 u64AeadFailCnt;
+  _Atomic uint64 u64ReplayDropCnt;
+  _Atomic uint64 u64BrWarnNs;
   _Atomic bool_t bLoopAlive;
   _Atomic bool_t bCurActive;
   _Atomic bool_t bHasPeerAtomic;
 } af__stream_tx_st;
+
+typedef struct af_stream_diag_snap
+{
+  af_stream_state_et eState;
+  uint64 u64Gen;
+  uint32 u32DispId;
+  uint16 u16VideoPort;
+  uint16 u16EffFps;
+  bool_t bChroma444;
+  bool_t bHasPeer;
+  uint32 u32CurBitrateBps;
+  uint64 u64TxPktCnt;
+  uint64 u64DroppedPCnt;
+  uint64 u64SendAgainCnt;
+  uint64 u64AeadFailCnt;
+  uint64 u64ReplayDropCnt;
+  uint64 u64IdrReqCnt;
+} af_stream_diag_snap_st;
 
 extern af__stream_tx_st g_stAfTx;
 
@@ -188,6 +210,7 @@ void af__tx_br_reset_on_auth(void);
 bool_t af__tx_br_eval_at(dm_in uint32 u32LossPermille, dm_in uint64 u64NowNs,
                          dm_in uint64 u64DropNow, dm_out uint32 *pu32Next);
 void af__tx_br_eval(dm_in uint32 u32LossPermille);
+void af_stream_get_diag_snap(dm_out af_stream_diag_snap_st *pstOut);
 
 #ifdef __cplusplus
 }

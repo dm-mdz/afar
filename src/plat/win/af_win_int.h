@@ -38,9 +38,15 @@ typedef struct af_win_wgc_open_res
   bool_t bEffNoCursor;
 } af_win_wgc_open_res_st;
 
-#define AF_WIN_YUV_RING    6u
-#define AF_WIN_DEFAULT_BPS AF_DEFAULT_BITRATE_BPS
-#define AF_WIN_HEVC_PS_MAX 512u
+#define AF_WIN_YUV_RING          6u
+#define AF_WIN_DEFAULT_BPS       AF_DEFAULT_BITRATE_BPS
+#define AF_WIN_HEVC_PS_MAX       512u
+#define AF_WIN_IDLE_SHARP_US     150000ULL
+#define AF_WIN_SHARP_MAX_WAIT_US 250000ULL
+#define AF_WIN_MF_ABS_MAX_BPS      40000000u
+#define AF_WIN_MF_NORM_MAX_QP      30u
+#define AF_WIN_MF_NORM_QUALITY     82u
+#define AF_WIN_MF_QUALITY_VS_SPEED 0u
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
@@ -205,10 +211,50 @@ typedef struct af_win_pipe_pace
   bool_t bDirtyPending;
   bool_t bIdleArmed;
   bool_t bSharpActive;
+  bool_t bDeskSettlePending;
+  bool_t bDeskChgPending;
   uint64 u64LastEncUs;
   uint64 u64IdleAtUs;
-  uint64 u64DeskRefreshAtUs;
+  uint64 u64SharpDeadlineUs;
 } af_win_pipe_pace_st;
+
+typedef enum af_win_sharp_trigger
+{
+  AF_WIN_SHARP_NONE = 0,
+  AF_WIN_SHARP_IDLE = 1,
+  AF_WIN_SHARP_BOUNDED = 2
+} af_win_sharp_trigger_et;
+
+typedef struct af_win_stream_diag
+{
+  _Atomic uint64 u64FramesEnc;
+  _Atomic uint64 u64IdrReq;
+  _Atomic uint64 u64IdrOut;
+  _Atomic uint64 u64IdrMiss;
+  _Atomic uint64 u64IdleSharp;
+  _Atomic uint64 u64SharpBounded;
+  _Atomic uint64 u64KeepSharpTiny;
+  _Atomic uint64 u64DeskSwitches;
+  _Atomic uint64 u64DeskSettles;
+  _Atomic uint64 u64MfFlushes;
+  _Atomic uint64 u64MfFlushFails;
+  _Atomic uint64 u64DeskSwStartUs;
+} af_win_stream_diag_st;
+
+typedef struct af_win_stream_diag_snap
+{
+  uint64 u64FramesEnc;
+  uint64 u64IdrReq;
+  uint64 u64IdrOut;
+  uint64 u64IdrMiss;
+  uint64 u64IdleSharp;
+  uint64 u64SharpBounded;
+  uint64 u64KeepSharpTiny;
+  uint64 u64DeskSwitches;
+  uint64 u64DeskSettles;
+  uint64 u64MfFlushes;
+  uint64 u64MfFlushFails;
+} af_win_stream_diag_snap_st;
 
 typedef struct af_win_pipe_cur
 {
@@ -226,6 +272,7 @@ typedef struct af_win_pipe
   af_win_pipe_enc_st stEnc;
   af_win_pipe_pace_st stPace;
   af_win_pipe_cur_st stCur;
+  af_win_stream_diag_st stDiag;
 } af_win_pipe_st;
 
 typedef struct af_win_pipe_init
@@ -272,6 +319,7 @@ int af_win_mf_open(dm_in const af_win_mf_cfg_st *pstCfg, dm_out af_win_mf_enc_st
                    dm_out bool_t *pbEff444);
 int af_win_mf_submit(dm_io af_win_mf_enc_st *pstEnc, dm_io struct ID3D11Texture2D *pTex,
                      dm_in uint64 u64CapUs, dm_in bool_t bForceKey, dm_in uint32 u32ExtraFlags);
+int af_win_mf_flush(dm_io af_win_mf_enc_st *pstEnc);
 void af_win_mf_close(dm_io af_win_mf_enc_st *pstEnc);
 HANDLE af_win_mf_in_event(dm_in const af_win_mf_enc_st *pstEnc);
 HANDLE af_win_mf_out_event(dm_in const af_win_mf_enc_st *pstEnc);
@@ -279,6 +327,16 @@ void af_win_mf_set_bitrate(dm_io af_win_mf_enc_st *pstEnc, dm_in uint32 u32AvgBp
 int af_win_mf_drain(dm_io af_win_mf_enc_st *pstEnc, dm_in af_plat_vid_frame_cb pfOnFrame,
                     dm_in uint64 u64Gen, dm_io void *pvUser);
 bool_t af_win_mf_is_fatal(dm_in const af_win_mf_enc_st *pstEnc);
+void af_win_mf_get_stats(dm_in const af_win_mf_enc_st *pstEnc, dm_out uint64 *pu64IdrOut,
+                         dm_out uint64 *pu64IdrMiss);
+bool_t af_win_warn_allow(dm_io _Atomic uint64 *pu64LastMs);
+void af_win_mf_emit_out(dm_in const af_win_hevc_conv_out_st *pstOut, dm_in uint64 u64Gen,
+                        dm_in uint64 u64CapUs, dm_in af_plat_vid_frame_cb pfOnFrame,
+                        dm_io void *pvUser);
+void af_win_mf_record_idr_outcome(dm_in bool_t bWantIdr, dm_in uint32 u32FrameFlags,
+                                  dm_io _Atomic uint64 *pu64IdrOut,
+                                  dm_io _Atomic uint64 *pu64IdrMiss,
+                                  dm_io _Atomic uint64 *pu64WarnMs);
 int af_win_mf_token_commit(dm_io _Atomic uint32 *pu32Need, dm_in uint32 u32Prev, dm_in HRESULT hr);
 uint32 af_win_mf_cqp_for_bps(dm_in uint32 u32BaseAvgBps);
 uint64 af_win_mf_pack_qp(dm_in uint32 u32Qp);
@@ -350,6 +408,24 @@ void af_win_stream_on_worker_restarted(dm_io af_win_pipe_st *pstP, dm_in bool_t 
 bool_t af_win_stream_backoff_wait(dm_in HANDLE hStopEv, dm_in uint32 u32Ms);
 void af_win_stream_commit_encode_res(dm_io bool_t *pbDirty, dm_io _Atomic bool_t *pbForceIdr,
                                      dm_in bool_t bSentKey, dm_in int iSubmitRc);
+bool_t af_win_stream_should_keep_sharp(dm_in const af_win_pipe_st *pstP, dm_in bool_t bWantIdr,
+                                       dm_in bool_t bTinyDirty);
+void af_win_stream_on_encode_pace(dm_io af_win_pipe_st *pstP, dm_in bool_t bKeepSharp,
+                                  dm_in bool_t bTinyDirty, dm_in bool_t bWantIdr,
+                                  dm_in uint64 u64NowUs);
+af_win_sharp_trigger_et af_win_stream_eval_sharp_trigger(dm_in const af_win_pipe_st *pstP,
+                                                         dm_in uint64 u64NowUs,
+                                                         dm_in bool_t bCurTinyDirty);
+void af_win_stream_commit_sharp_ex(dm_io af_win_pipe_st *pstP, dm_in int iIdleRc,
+                                   dm_in bool_t bBounded, dm_in uint64 u64NowUs);
+void af_win_stream_commit_idle_sharp(dm_io af_win_pipe_st *pstP, dm_in int iIdleRc);
+void af_win_stream_diag_note_desk_sw_start(dm_io af_win_pipe_st *pstP, dm_in uint64 u64NowUs);
+void af_win_stream_diag_on_desk_recovery(dm_io af_win_pipe_st *pstP, dm_in uint32 u32Retries,
+                                         dm_in int iFlushRc, dm_in uint64 u64FlushMs);
+void af_win_stream_diag_harvest_mf(dm_io af_win_pipe_st *pstP);
+void af_win_stream_diag_snapshot(dm_in const af_win_pipe_st *pstP,
+                                 dm_out af_win_stream_diag_snap_st *pstOut);
+void af_win_stream_diag_log_stop(dm_in const af_win_pipe_st *pstP);
 bool_t af_win_stream_host_cur_visible(void);
 bool_t af_win_stream_eval_cursor_step(dm_io af_win_pipe_st *pstP, dm_in int32 i32CurX,
                                       dm_in int32 i32CurY, dm_in uint64 u64NowNs,
@@ -454,8 +530,9 @@ void af_win_touch_set_vdesk_origin_override(dm_in bool_t bEnable, dm_in LONG lOr
 void af_win_touch_heartbeat_tick_for_test(void);
 void af_win_touch_reset_state(void);
 uint32 af_win_touch_active_count(void);
+void af_win_touch_diag_get(dm_out af_plat_input_diag_st *pstOut);
 
-/* AF-064 Windows 剪贴板 PNG 内存解码为 32bpp CF_DIB（均 <= 5 参） */
+/* AF-064 / AF-091 Windows 剪贴板 PNG 内存解码为 24bpp BI_RGB CF_DIB（均 <= 5 参） */
 int af_win_clip_png_to_dib(dm_in const uint8 *pu8Png, dm_in uint32 u32Len,
                            dm_out uint8 **ppu8Dib, dm_out uint32 *pu32DibLen);
 

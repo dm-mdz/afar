@@ -242,6 +242,7 @@ void af__tx_br_eval(dm_in uint32 u32LossPermille)
   dm_mutex_st *pstMtx = g_stAfTx.pstMtx;
   uint64 u64NowNs = dm_hrtime();
   uint64 u64DropNow = atomic_load(&g_stAfTx.u64DroppedPCnt);
+  uint32 u32Prev = 0u;
   uint32 u32Next = 0u;
   bool_t bPost = DM_FALSE;
 
@@ -249,6 +250,7 @@ void af__tx_br_eval(dm_in uint32 u32LossPermille)
   {
     dm_mutex_lock(pstMtx);
   }
+  u32Prev = g_stAfTx.u32CurBitrateBps;
   bPost = af__tx_br_eval_at(u32LossPermille, u64NowNs, u64DropNow, &u32Next);
   if (NULL != pstMtx)
   {
@@ -256,6 +258,12 @@ void af__tx_br_eval(dm_in uint32 u32LossPermille)
   }
   if (bPost)
   {
+    if (af_diag_warn_allow(&g_stAfTx.u64BrWarnNs, AF_DIAG_WARN_WIN_NS))
+    {
+      DM_LOG_INFO("af_stream_br %s (%u -> %u bps loss_pm=%u)",
+                  (u32Next < u32Prev) ? "down" : "up", (unsigned)u32Prev, (unsigned)u32Next,
+                  (unsigned)u32LossPermille);
+    }
     af__tx_post_core(AF_ST_EV_SET_BITRATE, (int)u32Next);
   }
 }

@@ -25,6 +25,7 @@ typedef struct af__stream_ctx
   uint64 u64Gen;
   uint64 u64StopGen;
   uint64 u64LastIdrNs;
+  uint64 u64IdrReqCnt;
   uint64 u64StartNs;
   char acDevId[37];
   char acDevName[65];
@@ -169,6 +170,12 @@ static void af__stream_set_state(dm_in af_stream_state_et eNext)
 
   g_stStream.ePrev = g_stStream.eCur;
   g_stStream.eCur = eNext;
+  if (g_stStream.ePrev != g_stStream.eCur)
+  {
+    DM_LOG_INFO("af_stream state %d -> %d (gen=%llu disp=%u)", (int)g_stStream.ePrev,
+                (int)g_stStream.eCur, (unsigned long long)g_stStream.u64Gen,
+                (unsigned)g_stStream.u32DispId);
+  }
   af__stream_fill_ev(&stEv);
   (void)dm_event_publish(AF_EV_STREAM_CHANGED, &stEv, (uint32)sizeof(stEv));
 }
@@ -184,6 +191,7 @@ static void af__stream_clear_meta(void)
   g_stStream.u16EffFps = 0u;
   g_stStream.bChroma444 = DM_FALSE;
   g_stStream.u64LastIdrNs = 0u;
+  g_stStream.u64IdrReqCnt = 0u;
   g_stStream.u64StartNs = 0u;
 }
 
@@ -191,6 +199,9 @@ static void af__stream_finish_stop(void)
 {
   int iHold = 0;
 
+  DM_LOG_INFO("af_stream stop complete (gen=%llu disp=%u idr_req=%llu)",
+              (unsigned long long)g_stStream.u64StopGen, (unsigned)g_stStream.u32DispId,
+              (unsigned long long)g_stStream.u64IdrReqCnt);
   g_stStream.bCapStarted = DM_FALSE;
   af__stream_tx_stop_join();
   af__stream_clear_meta();
@@ -218,6 +229,9 @@ static void af__stream_switch_source(uint32 source)
   }
   if (g_stStream.pfOnView) { g_stStream.pfOnView(NULL); }
   memset(&g_stStream.stView, 0, sizeof(g_stStream.stView));
+  DM_LOG_INFO("af_stream switch source (gen=%llu disp=%u rev=%llu)",
+              (unsigned long long)g_stStream.u64Gen, (unsigned)source,
+              (unsigned long long)g_stStream.u64Revision);
   if (ops->pfCapSwitchSource)
   {
     ops->pfCapSwitchSource(g_stStream.u64Gen, source, g_stStream.u64Revision);
@@ -274,6 +288,7 @@ static int af__stream_on_state_cb(dm_io void *pvArg)
   {
     if ((AF_STREAM_STREAMING == g_stStream.eCur) && (stMsg.u64Gen == g_stStream.u64Gen))
     {
+      g_stStream.u64IdrReqCnt++;
       pstOps->pfCapForceIdr(g_stStream.u64Gen);
     }
     return DM_SUCCESS;
@@ -331,6 +346,7 @@ static int af__stream_on_req_idr(dm_io void *pvArg)
     return DM_SUCCESS;
   }
   g_stStream.u64LastIdrNs = u64NowNs;
+  g_stStream.u64IdrReqCnt++;
   pstOps->pfCapForceIdr(g_stStream.u64Gen);
   return DM_SUCCESS;
 }
@@ -448,7 +464,20 @@ static int af__stream_start_tx_part(dm_in const af_stream_start_req_st *pstReq,
   stTxCfg.bChroma444 = pstReq->bChroma444;
   iErr = af__stream_tx_start(&stTxCfg, pu16Port);
   dm_secure_zero(&stTxCfg, sizeof(stTxCfg));
+  if (DM_SUCCESS != iErr)
+  {
+    DM_LOG_WARN("af_stream tx start failed (rc=%d)", iErr);
+  }
   return iErr;
+}
+
+static void af__stream_log_start_ok(dm_in const af_stream_start_req_st *pstReq,
+                                    dm_in const af_stream_start_res_st *pstRes)
+{
+  DM_LOG_INFO("af_stream start ok (gen=%llu port=%u disp=%u %ux%u@%ufps 444=%d)",
+              (unsigned long long)g_stStream.u64Gen, (unsigned)pstRes->u16VideoPort,
+              (unsigned)pstReq->u32DispId, (unsigned)pstReq->u16EncW, (unsigned)pstReq->u16EncH,
+              (unsigned)pstRes->u16EffFps, pstRes->bEffChroma444 ? 1 : 0);
 }
 
 int af_stream_start(dm_in const af_stream_start_req_st *pstReq,
@@ -511,6 +540,7 @@ int af_stream_start(dm_in const af_stream_start_req_st *pstReq,
   iErr = pstOps->pfCapStart(&stCapCfg, &bEff444, &bEffNoCursor);
   if (DM_SUCCESS != iErr)
   {
+    DM_LOG_WARN("af_stream cap start failed (rc=%d disp=%u)", iErr, (unsigned)pstReq->u32DispId);
     af__stream_tx_stop_join();
     af__stream_clear_meta();
     af__stream_set_state(AF_STREAM_IDLE);
@@ -526,6 +556,7 @@ int af_stream_start(dm_in const af_stream_start_req_st *pstReq,
   pstRes->u16EffFps = u16EffFps;
   pstRes->bEffChroma444 = bEff444;
   pstRes->bEffNoCursor = bEffNoCursor;
+  af__stream_log_start_ok(pstReq, pstRes);
   return DM_SUCCESS;
 }
 
@@ -561,6 +592,29 @@ void af_stream_get_snapshot(dm_out af_ev_stream_st *pstOut)
   {
     af__stream_fill_ev(pstOut);
   }
+}
+
+void af_stream_get_diag_snap(dm_out af_stream_diag_snap_st *pstOut)
+{
+  if (NULL == pstOut)
+  {
+    return;
+  }
+  memset(pstOut, 0, sizeof(*pstOut));
+  pstOut->eState = g_stStream.eCur;
+  pstOut->u64Gen = g_stStream.u64Gen;
+  pstOut->u32DispId = g_stStream.u32DispId;
+  pstOut->u16VideoPort = g_stStream.u16VideoPort;
+  pstOut->u16EffFps = g_stStream.u16EffFps;
+  pstOut->bChroma444 = g_stStream.bChroma444;
+  pstOut->bHasPeer = atomic_load(&g_stAfTx.bHasPeerAtomic);
+  pstOut->u32CurBitrateBps = g_stAfTx.u32CurBitrateBps;
+  pstOut->u64TxPktCnt = af_diag_load(&g_stAfTx.u64TxPktCnt);
+  pstOut->u64DroppedPCnt = af_diag_load(&g_stAfTx.u64DroppedPCnt);
+  pstOut->u64SendAgainCnt = af_diag_load(&g_stAfTx.u64SendAgainCnt);
+  pstOut->u64AeadFailCnt = af_diag_load(&g_stAfTx.u64AeadFailCnt);
+  pstOut->u64ReplayDropCnt = af_diag_load(&g_stAfTx.u64ReplayDropCnt);
+  pstOut->u64IdrReqCnt = g_stStream.u64IdrReqCnt;
 }
 
 bool_t af_stream_is_hevc444_supported(void)

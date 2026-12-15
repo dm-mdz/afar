@@ -63,6 +63,7 @@ typedef struct af_auth_ctx
 
   af_auth_clock_fn pfClock;
   af_auth_od_verify_fn pfOdVerify;
+  af_auth_unlock_fn pfUnlock;
 } af_auth_ctx_st;
 
 extern af_auth_ctx_st g_stAfAuth;
@@ -95,6 +96,9 @@ void af_auth_pair_open(void);
 void af_auth_pair_close(dm_in bool_t bKeepLastPaired);
 void af_auth_pair_on_start(dm_in const af_https_msg_st *pstMsg);
 void af_auth_pair_on_finish(dm_in const af_https_msg_st *pstMsg);
+
+/* af_auth_unlock.c */
+void af_auth_on_unlock(dm_in const af_https_msg_st *pstMsg);
 
 #ifdef __cplusplus
 }

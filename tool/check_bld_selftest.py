@@ -689,6 +689,44 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
             if not any(needle in x and "T-DE-04" in x for x in e_bad):
                 failures.append(f"self-test T-DE-04 missed '{needle}': {e_bad}")
 
+    # Case 18: T-LIN-L0-01 Linux header isolation (src/ only; shell/linux/ allowed GTK/WebKit/GIO)
+    with tempfile.TemporaryDirectory() as raw_td:
+        td = Path(raw_td)
+        _write(td, "src/session/bad_pw.c", (banner + "#include <pipewire/pipewire.h>\n").encode())
+        _write(td, "src/audio/bad_spa.c", (banner + "#include <spa/param/audio/format-utils.h>\n").encode())
+        _write(td, "src/stream/bad_va.c", (banner + "#include <va/va.h>\n").encode())
+        _write(td, "src/input/bad_ei.c", (banner + "#include <libei.h>\n").encode())
+        _write(td, "src/base/bad_gio.c", (banner + "#include <gio/gio.h>\n").encode())
+        _write(td, "src/plat/linux/bad_shell.c", (banner + '#include "../../shell/linux/af_lin_app.c"\n').encode())
+        _write(
+            td,
+            "src/plat/linux/ok_lin.c",
+            (banner + "#include <pipewire/pipewire.h>\n#include <va/va.h>\n#include <libei.h>\n#include <gio/gio.h>\n").encode(),
+        )
+        _write(
+            td,
+            "shell/linux/ok_shell.c",
+            (
+                banner
+                + '#include <dm/link.h>\n#include "af_shell_app.h"\n#include "plat/af_plat.h"\n'
+                + "#include <gio/gio.h>\n#include <gtk/gtk.h>\n#include <webkit/webkit.h>\n"
+            ).encode(),
+        )
+        e = check_repo_fn(td, check_vendor_ui=False)
+        for badf, code in (
+            ("src/session/bad_pw.c", "T-LIN-L0-01"),
+            ("src/audio/bad_spa.c", "T-LIN-L0-01"),
+            ("src/stream/bad_va.c", "T-LIN-L0-01"),
+            ("src/input/bad_ei.c", "T-LIN-L0-01"),
+            ("src/base/bad_gio.c", "T-LIN-L0-01"),
+            ("src/plat/linux/bad_shell.c", "T-AF-BLD-01"),
+        ):
+            if not any(badf in x and code in x for x in e):
+                failures.append(f"self-test T-LIN-L0-01 missed {code} in {badf}: {e}")
+        for okf in ("src/plat/linux/ok_lin.c", "shell/linux/ok_shell.c"):
+            if any(okf in x for x in e):
+                failures.append(f"self-test T-LIN-L0-01 false positive on {okf}: {e}")
+
     return failures
 
 

@@ -427,6 +427,8 @@ static void af__on_status(dm_in const af_https_msg_st *pstMsg)
   yyjson_mut_obj_add_bool(pstDoc, pstRoot, "password_saved", stDev.bPasswordSaved ? true : false);
   yyjson_mut_obj_add_bool(pstDoc, pstRoot, "showing_me", bMe ? true : false);
   yyjson_mut_obj_add_bool(pstDoc, pstRoot, "showing_other", bOther ? true : false);
+  yyjson_mut_obj_add_bool(pstDoc, pstRoot, "screen_locked",
+                          af_ses_ops()->pfIsScreenLocked() ? true : false);
   af__status_add_env_disp(pstDoc, pstRoot, &stEnv, &stDisp, pcScale);
   af__status_add_kbd(pstDoc, pstRoot, &stKbd);
   af__status_add_v6(pstDoc, pstRoot, &stEnv, stMode.pcActiveMode, stMode.pcActiveDevId);
@@ -552,6 +554,12 @@ static void af__on_connect(dm_in const af_https_msg_st *pstMsg)
     af_https_send_err(pstMsg->u64ReplyId, 400u, "bad_request", "连接参数无效");
     return;
   }
+  if (bAuto)
+  {
+    DM_LOG_INFO("sidecar auto-connect ignored");
+    af_https_send_ok(pstMsg->u64ReplyId, "{\"ok\":true}");
+    return;
+  }
   af_sidecar_get_snap(&stSc);
   iRc = af_ses_resolve_connect_target(acReqName, &stDev, &stSc, acTarget, sizeof(acTarget));
   if (AF_ERR_NO_IPAD == iRc)
@@ -564,11 +572,6 @@ static void af__on_connect(dm_in const af_https_msg_st *pstMsg)
     af_https_send_err(pstMsg->u64ReplyId, 409u, "choose_ipad", "附近有多台 iPad，请选择");
     return;
   }
-  if (bAuto && (af_store_state()->bUserOff || af_sidecar_in_cooldown()))
-  {
-    af_https_send_ok(pstMsg->u64ReplyId, "{\"ok\":true}");
-    return;
-  }
   af_ses_front_stop();
   if (0 != strcmp(stDev.acSidecarName, acTarget)) { (void)af_auth_bind_sidecar(stDev.acId, acTarget); }
   snprintf(af_store_state_mut()->acLastIpad, sizeof(af_store_state_mut()->acLastIpad), "%s", acTarget);
@@ -576,7 +579,7 @@ static void af__on_connect(dm_in const af_https_msg_st *pstMsg)
   (void)af_store_save_async(NULL, NULL);
   if (bHasScr) { af_display_set_ipad_screen(acTarget, u32W, u32H); }
   af_kbd_notify_connect(acTarget, bKbd);
-  (void)af_sidecar_connect(acTarget, DM_TRUE);
+  (void)af_sidecar_connect(acTarget, DM_FALSE);
   af_ses_push_menu();
   af_https_send_ok(pstMsg->u64ReplyId, "{\"ok\":true}");
 }

@@ -74,8 +74,14 @@ static void af__ps_on_sample(AFPlatStreamDel *delegate, CMSampleBufferRef sample
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error
 {
+  const char *pcDom = error.domain.UTF8String;
+  const char *pcMsg = error.localizedDescription.UTF8String;
   (void)stream;
-  (void)error;
+  af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+  DM_LOG_WARN("SCStream didStopWithError gen=%llu rev=%llu dom=%s code=%ld msg=%s",
+              (unsigned long long)self.u64Gen, (unsigned long long)self.revision,
+              (NULL != pcDom) ? pcDom : "none", (long)error.code,
+              (NULL != pcMsg) ? pcMsg : "unknown");
   af__ps_on_sc_error(self.u64Gen, self.revision, DM_IO);
 }
 @end
@@ -172,10 +178,19 @@ static void af__ps_on_sample(AFPlatStreamDel *delegate, CMSampleBufferRef pSampl
     CVPixelBufferRelease(g_stAfPs.pLastBuf);
   }
   g_stAfPs.pLastBuf = CVPixelBufferRetain(pBuf);
+  af_diag_inc(&g_stAfPsDiag.u64FramesCap);
   bForceKey = g_stAfPs.bForceNextIdr;
   g_stAfPs.bForceNextIdr = DM_FALSE;
   af__ps_vt_encode_buf(pBuf, bForceKey, 0u, u64CapUs);
   af__ps_arm_idle_timer();
+}
+
+static void af__ps_diag_note_err(dm_in const char *pcTag, dm_in uint64 u64Gen, dm_in uint64 u64Rev,
+                                 dm_in int iCode)
+{
+  af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+  DM_LOG_WARN("mac_stream %s gen=%llu rev=%llu code=%d", pcTag, (unsigned long long)u64Gen,
+              (unsigned long long)u64Rev, iCode);
 }
 
 void af__ps_on_sc_error(uint64 u64Gen, uint64 revision, int iReason)
@@ -493,7 +508,10 @@ static void af__ps_install_sc(SCStream *stream, AFPlatStreamDel *delegate)
   uint64 gen = delegate.u64Gen, revision = delegate.revision;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, AF_PLAT_SC_WAIT_NS), af__ps_queue(), ^{
     if (af__ps_current(gen, revision) && (atomic_load(&g_u64PsFirstKeyRev) != revision))
-    { af__ps_on_sc_error(gen, revision, DM_TIMEOUT); }
+    {
+      af__ps_diag_note_err("first_idr_timeout", gen, revision, DM_TIMEOUT);
+      af__ps_on_sc_error(gen, revision, DM_TIMEOUT);
+    }
   });
 }
 
@@ -516,12 +534,14 @@ int af_plat_stream_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_
   }
   if (!af_plat_perm_screen_capture())
   {
+    af__ps_diag_log_start(pstCfg, DM_FALSE, AF_ERR_PERM_SC);
     return AF_ERR_PERM_SC;
   }
   /* H3: SCShareableContent 枚举在 Q_capture 之外执行，严禁在串行队列内等 5s 信号量 */
   oDisp = af__ps_find_display(pstCfg->u32DispId);
   if (nil == oDisp)
   {
+    af__ps_diag_log_start(pstCfg, DM_FALSE, DM_NOT_FOUND);
     return DM_NOT_FOUND;
   }
   dispatch_sync(af__ps_queue(), ^{
@@ -545,6 +565,7 @@ int af_plat_stream_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_
   });
   if (DM_SUCCESS != iErr)
   {
+    af__ps_diag_log_start(pstCfg, bEff, iErr);
     return iErr;
   }
   iErr = af__ps_build_and_start_sc(oDisp, pstCfg, bEff, &oNewSt, &oNewDel);
@@ -554,14 +575,8 @@ int af_plat_stream_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_
                    (atomic_load(&g_u64PsGen) == pstCfg->u64Gen);
     if ((DM_SUCCESS != iErr) || (!bSame))
     {
-      if (nil != oNewSt)
-      {
-        af__ps_stop_orphan_sc(oNewSt);
-      }
-      if (atomic_load(&g_u64PsGen) == pstCfg->u64Gen)
-      {
-        af__ps_teardown_all_locked();
-      }
+      if (nil != oNewSt) { af__ps_stop_orphan_sc(oNewSt); }
+      if (atomic_load(&g_u64PsGen) == pstCfg->u64Gen) { af__ps_teardown_all_locked(); }
       iErr = (DM_SUCCESS != iErr) ? iErr : DM_SHUTTING_DOWN;
       return;
     }
@@ -570,10 +585,8 @@ int af_plat_stream_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_
     af__ps_attach_sleep_obs(pstCfg->u64Gen);
   });
   *pbEff444 = bEff;
-  if ((DM_SUCCESS == iErr) && (NULL != pbEffNoCursor))
-  {
-    *pbEffNoCursor = pstCfg->bNoCursor ? DM_TRUE : DM_FALSE;
-  }
+  if ((DM_SUCCESS == iErr) && (NULL != pbEffNoCursor)) { *pbEffNoCursor = pstCfg->bNoCursor ? DM_TRUE : DM_FALSE; }
+  af__ps_diag_log_start(pstCfg, bEff, iErr);
   return iErr;
 }
 
@@ -697,6 +710,7 @@ static void af__ps_rebuild_sc_async(dm_in const af_plat_stream_cfg_st *pstSnap,
       }
       else if (DM_SUCCESS != iErr)
       {
+        af__ps_diag_note_err("switch_rebuild", stCfg.u64Gen, stCfg.u64Revision, iErr);
         af__ps_on_sc_error(stCfg.u64Gen, stCfg.u64Revision, iErr);
       }
       else
@@ -731,6 +745,10 @@ void af_plat_stream_switch_source(uint64 u64Gen, uint32 u32NewDispId, uint64 rev
     atomic_store(&g_u64PsFirstKeyRev, AF_PLAT_REV_NONE);
     g_stAfPs.stCfg.u32DispId = u32NewDispId;
     g_stAfPs.bForceNextIdr = DM_TRUE;
+    af_diag_inc(&g_stAfPsDiag.u64SwitchCnt);
+    DM_LOG_INFO("mac_stream switch_source gen=%llu disp=%u rev=%llu",
+                (unsigned long long)u64Gen, (unsigned)u32NewDispId,
+                (unsigned long long)g_stAfPs.stCfg.u64Revision);
     stSnap = g_stAfPs.stCfg;
     bEff444 = g_stAfPs.bEff444;
     if (nil == oOld)
@@ -743,14 +761,21 @@ void af_plat_stream_switch_source(uint64 u64Gen, uint32 u32NewDispId, uint64 rev
     __block BOOL stopDone = NO; /* 仅在 Q_capture 访问，不能用其他停机操作的计数判断本次超时。 */
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, AF_PLAT_SC_WAIT_NS), af__ps_queue(), ^{
       if (!stopDone && af__ps_current(u64Gen, stSnap.u64Revision))
-      { af__ps_on_sc_error(u64Gen, stSnap.u64Revision, DM_TIMEOUT); }
+      {
+        af__ps_diag_note_err("switch_stop_timeout", u64Gen, stSnap.u64Revision, DM_TIMEOUT);
+        af__ps_on_sc_error(u64Gen, stSnap.u64Revision, DM_TIMEOUT);
+      }
     });
     [oOld stopCaptureWithCompletionHandler:^(NSError *oErr) {
       dispatch_async(af__ps_queue(), ^{
         stopDone = YES;
         if (af__ps_current(u64Gen, stSnap.u64Revision))
         {
-          if (oErr) { af__ps_on_sc_error(u64Gen, stSnap.u64Revision, DM_IO); }
+          if (oErr)
+          {
+            af__ps_diag_note_err("switch_stop_err", u64Gen, stSnap.u64Revision, (int)oErr.code);
+            af__ps_on_sc_error(u64Gen, stSnap.u64Revision, DM_IO);
+          }
           else { af__ps_rebuild_sc_async(&stSnap, bEff444); }
         }
         af__ps_leave_stop_on_q();

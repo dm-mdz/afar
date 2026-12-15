@@ -399,6 +399,38 @@ static void af__sc_log_err(dm_in const char *pcErr, dm_in uint64 u64Now)
   g_stSc.stDiag.u32ErrSuppressed = g_stSc.stErrThrottle.u32TotalSuppressed;
 }
 
+static const char *af__sc_state_str(dm_in af_sc_state_et eState)
+{
+  if (AF_SC_SHOWING == eState)
+  {
+    return "showing";
+  }
+  if (AF_SC_CONNECTING == eState)
+  {
+    return "connecting";
+  }
+  return "idle";
+}
+
+static void af__sc_log_poll_transition(dm_in af_sc_state_et ePrev, dm_in af_sc_state_et eCur,
+                                       dm_in const char *pcPrevTarget,
+                                       dm_in const char *pcCurTarget)
+{
+  const char *pcTarget = NULL;
+  const char *pcReason = NULL;
+
+  if (ePrev == eCur)
+  {
+    return;
+  }
+  pcTarget = ((NULL != pcCurTarget) && ('\0' != pcCurTarget[0]))
+                 ? pcCurTarget
+                 : (((NULL != pcPrevTarget) && ('\0' != pcPrevTarget[0])) ? pcPrevTarget : "-");
+  pcReason = (AF_SC_SHOWING == eCur) ? "poll_connected" : "poll_disconnected";
+  DM_LOG_INFO("sidecar state %s -> %s target=%s reason=%s", af__sc_state_str(ePrev),
+              af__sc_state_str(eCur), pcTarget, pcReason);
+}
+
 static bool_t af__sc_in_list(dm_in char aacList[AF_SC_DEV_MAX][65], dm_in uint32 u32Cnt,
                              dm_in const char *pcName)
 {
@@ -482,6 +514,7 @@ static void af__sc_apply_poll(dm_in const af__sc_main_done_st *pstDone)
       g_stSc.u64CooldownUntilMs = u64Now + AF_SC_COOLDOWN_MS;
     }
   }
+  af__sc_log_poll_transition(ePrevState, g_stSc.eState, acPrevShowing, g_stSc.acShowing);
   if ((ePrevState != g_stSc.eState) || (0 != strcmp(acPrevShowing, g_stSc.acShowing)) ||
       ('\0' != acNewAppeared[0]))
   {
@@ -650,6 +683,8 @@ int af_sidecar_connect(dm_in const char *pcName, dm_in bool_t bWithRetry)
   {
     return DM_INVALID;
   }
+  DM_LOG_INFO("sidecar connect target=%s retry=%d prev=%s", pcName, bWithRetry ? 1 : 0,
+              af__sc_state_str(ePrev));
   g_stSc.bHasGrace = DM_FALSE;
   g_stSc.u64GraceUntilMs = 0u;
   g_stSc.eState = AF_SC_CONNECTING;
@@ -674,7 +709,12 @@ int af_sidecar_disconnect(dm_in const char *pcName)
 {
   uint64 u64Now = af__sc_ops()->pfNowMs();
   af_sc_state_et ePrev = g_stSc.eState;
+  const char *pcTarget = ((NULL != pcName) && ('\0' != pcName[0]))
+                             ? pcName
+                             : (('\0' != g_stSc.acShowing[0]) ? g_stSc.acShowing : "*");
 
+  DM_LOG_INFO("sidecar disconnect target=%s prev=%s reason=explicit", pcTarget,
+              af__sc_state_str(ePrev));
   af_sc_keep_clear(&g_stSc.stKeep);
   g_stSc.bHasGrace = DM_TRUE;
   g_stSc.u64GraceUntilMs = u64Now + AF_SC_GRACE_MS;

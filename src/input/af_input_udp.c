@@ -17,6 +17,8 @@ extern "C"
 
 #include <string.h>
 
+_Atomic uint64 g_u64AfInTraceUntilNs = 0ULL;
+
 void af__in_send_m2i_pkt(dm_io af_input_sess_st *pstS, dm_in const af_dp_in_pkt_t *pstPkt)
 {
   uint8 au8Plain[AF_DP_IN_PLAIN_MAX];
@@ -109,6 +111,62 @@ int af__in_bind_dual_stack(dm_io af_input_sess_st *pstS, dm_out uint16 *pu16Port
     *pu16Port = stLocal.u16Port;
   }
   return iErr;
+}
+
+static void af__in_diag_fill(dm_in const af_input_sess_st *pstS,
+                             dm_out af_input_diag_snap_st *pstOut)
+{
+  memset(pstOut, 0, sizeof(*pstOut));
+  pstOut->bTraceActive = af_diag_l3_enabled(&g_u64AfInTraceUntilNs);
+  if (NULL == pstS)
+  {
+    return;
+  }
+  pstOut->bActive = DM_TRUE;
+  pstOut->u64UdpRxPkts = af_diag_load(&pstS->u64UdpRxPkts);
+  pstOut->u64AeadFail = af_diag_load(&pstS->u64AeadFail);
+  pstOut->u64ReplayDrop = af_diag_load(&pstS->u64ReplayDrop);
+  pstOut->u64SpscFull = af_diag_load(&pstS->stInj.u64SpscFull);
+  pstOut->u64EpochDrop = af_diag_load(&pstS->stInj.u64EpochDrop);
+  pstOut->u64IdrReq = af_diag_load(&pstS->u64IdrReq);
+  pstOut->u64WdTrig = af_diag_load(&pstS->u64WdTrig);
+  pstOut->u64DispatchEv = af_diag_load(&pstS->stInj.u64DispatchEv);
+}
+
+void af__in_diag_log_stop(dm_in const af_input_sess_st *pstS)
+{
+  af_input_diag_snap_st stSnap;
+
+  if (NULL == pstS)
+  {
+    return;
+  }
+  af__in_diag_fill(pstS, &stSnap);
+  DM_LOG_INFO("af_input stop (rx=%llu disp_ev=%llu aead_fail=%llu replay_drop=%llu "
+              "spsc_full=%llu epoch_drop=%llu idr=%llu wd=%llu)",
+              (unsigned long long)stSnap.u64UdpRxPkts, (unsigned long long)stSnap.u64DispatchEv,
+              (unsigned long long)stSnap.u64AeadFail, (unsigned long long)stSnap.u64ReplayDrop,
+              (unsigned long long)stSnap.u64SpscFull, (unsigned long long)stSnap.u64EpochDrop,
+              (unsigned long long)stSnap.u64IdrReq, (unsigned long long)stSnap.u64WdTrig);
+}
+
+void af_input_get_diag_snap(dm_out af_input_diag_snap_st *pstOut)
+{
+  if (NULL == pstOut)
+  {
+    return;
+  }
+  af__in_diag_fill(af__in_get_active_sess(), pstOut);
+}
+
+int af_input_trace_set(dm_in uint32 u32Sec)
+{
+  uint32 u32Eff = (u32Sec > AF_DIAG_L3_MAX_SEC) ? AF_DIAG_L3_MAX_SEC : u32Sec;
+
+  af_diag_l3_arm(&g_u64AfInTraceUntilNs, u32Eff);
+  DM_LOG_INFO("af_input L3 trace %s (sec=%u)", (0u != u32Eff) ? "armed" : "off",
+              (unsigned)u32Eff);
+  return DM_SUCCESS;
 }
 
 #ifdef __cplusplus

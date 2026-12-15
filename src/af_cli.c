@@ -268,40 +268,43 @@ static bool_t af__verify_agent_up(dm_in const char *pcTarget, dm_in uint16 u16Po
   }
 }
 
-int af_cli_install_agent(dm_in const char *pcExePath)
+static int af__cli_linux_service(dm_in const char *pcVerb, dm_in const char *pcArg)
 {
-  char acExe[AF_PATH_MAX];
-  char acDataDir[512];
+  char acVerb[32];
+  char acArg[AF_PATH_MAX];
+  char *apcArgs[2];
+  int iArgc = 1;
+  int iRc = DM_FAILD;
+
+  snprintf(acVerb, sizeof(acVerb), "%s", pcVerb);
+  apcArgs[0] = acVerb;
+  if ((NULL != pcArg) && ('\0' != pcArg[0]))
+  {
+    snprintf(acArg, sizeof(acArg), "%s", pcArg);
+    apcArgs[1] = acArg;
+    iArgc = 2;
+  }
+  iRc = af_plat_service_cmd(iArgc, apcArgs);
+  return (DM_SUCCESS == iRc) ? 0 : 1;
+}
+
+static int af__cli_write_launch_plist(dm_in const char *pcExe, dm_in const char *pcDataDir,
+                                      dm_out char *pcPlistOut, dm_in size_t uPlistCap)
+{
   char acAgentDir[512];
-  char acPlistPath[600];
   char acLogPath[600];
   char acExeXml[1024];
   char acLogXml[1024];
   char acXml[3072];
-  char acDomain[64];
-  char acTarget[96];
-  char acOut[512];
-  int iExit = -1;
-  uint32 u32Timeout = (0u != g_stCliOps.u32VerifyTimeoutMs) ? g_stCliOps.u32VerifyTimeoutMs
-                                                            : AF_CLI_VERIFY_DEFAULT_MS;
 
-  af__resolve_exe_path(pcExePath, acExe, sizeof(acExe));
-  if (('\0' == acExe[0]) || (!dm_os_is_exec(acExe)))
-  {
-    fprintf(stderr, "install failed: executable not found or not executable: %s\n", acExe);
-    return 1;
-  }
-  af_cli_default_data_dir(acDataDir, sizeof(acDataDir));
-  (void)af_migrate_run(acDataDir);
-  (void)af_store_load(acDataDir);
   snprintf(acAgentDir, sizeof(acAgentDir), "%s/Library/LaunchAgents", af__home_dir());
   if (DM_SUCCESS != af__mkdir_p(acAgentDir))
   {
     fprintf(stderr, "install failed: cannot create %s\n", acAgentDir);
     return 1;
   }
-  af__choose_log_path(acExe, acDataDir, acLogPath, sizeof(acLogPath));
-  af__xml_escape(acExe, acExeXml, sizeof(acExeXml));
+  af__choose_log_path(pcExe, pcDataDir, acLogPath, sizeof(acLogPath));
+  af__xml_escape(pcExe, acExeXml, sizeof(acExeXml));
   af__xml_escape(acLogPath, acLogXml, sizeof(acLogXml));
   snprintf(acXml, sizeof(acXml),
            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -316,10 +319,42 @@ int af_cli_install_agent(dm_in const char *pcExePath)
            "  <key>StandardErrorPath</key><string>%s</string>\n"
            "</dict></plist>\n",
            acExeXml, acLogXml, acLogXml);
-  snprintf(acPlistPath, sizeof(acPlistPath), "%s/com.afar.agent.plist", acAgentDir);
-  if (DM_SUCCESS != af_store_write_atomic(acPlistPath, acXml, strlen(acXml)))
+  snprintf(pcPlistOut, uPlistCap, "%s/com.afar.agent.plist", acAgentDir);
+  if (DM_SUCCESS != af_store_write_atomic(pcPlistOut, acXml, strlen(acXml)))
   {
-    fprintf(stderr, "install failed: cannot write %s\n", acPlistPath);
+    fprintf(stderr, "install failed: cannot write %s\n", pcPlistOut);
+    return 1;
+  }
+  return 0;
+}
+
+int af_cli_install_agent(dm_in const char *pcExePath)
+{
+  char acExe[AF_PATH_MAX];
+  char acDataDir[512];
+  char acPlistPath[600];
+  char acDomain[64];
+  char acTarget[96];
+  char acOut[512];
+  int iExit = -1;
+  uint32 u32Timeout = (0u != g_stCliOps.u32VerifyTimeoutMs) ? g_stCliOps.u32VerifyTimeoutMs
+                                                            : AF_CLI_VERIFY_DEFAULT_MS;
+
+  if ((0 == strcmp(af_plat_host_os(), "linux")) && (NULL == g_stCliOps.pfRunCmd))
+  {
+    return af__cli_linux_service("install", pcExePath);
+  }
+  af__resolve_exe_path(pcExePath, acExe, sizeof(acExe));
+  if (('\0' == acExe[0]) || (!dm_os_is_exec(acExe)))
+  {
+    fprintf(stderr, "install failed: executable not found or not executable: %s\n", acExe);
+    return 1;
+  }
+  af_cli_default_data_dir(acDataDir, sizeof(acDataDir));
+  (void)af_migrate_run(acDataDir);
+  (void)af_store_load(acDataDir);
+  if (0 != af__cli_write_launch_plist(acExe, acDataDir, acPlistPath, sizeof(acPlistPath)))
+  {
     return 1;
   }
   snprintf(acDomain, sizeof(acDomain), "gui/%u", (unsigned)af_plat_user_id());
@@ -398,6 +433,10 @@ static int af__cmd_uninstall(void)
   const char *pcLegacy = (NULL != g_stCliOps.pcLegacyDaemon) ? g_stCliOps.pcLegacyDaemon
                                                              : AF_CLI_LEGACY_DAEMON;
 
+  if ((0 == strcmp(af_plat_host_os(), "linux")) && (NULL == g_stCliOps.pfRunCmd))
+  {
+    return af__cli_linux_service("uninstall", NULL);
+  }
   snprintf(acTarget, sizeof(acTarget), "gui/%u/com.afar.agent", (unsigned)af_plat_user_id());
   {
     const char *apcOut[4] = {"/bin/launchctl", "bootout", acTarget, NULL};
@@ -609,13 +648,13 @@ static int af__cmd_displays(void)
   return 0;
 }
 
-static int af__cmd_rpc_print(dm_in const char *pcIface)
+static int af__cmd_rpc_body(dm_in const char *pcIface, dm_in const char *pcBody)
 {
   char acDataDir[512];
   char acResp[4096];
 
   af_cli_default_data_dir(acDataDir, sizeof(acDataDir));
-  if (DM_SUCCESS != af__dmc_call(acDataDir, pcIface, "{}", acResp, sizeof(acResp)))
+  if (DM_SUCCESS != af__dmc_call(acDataDir, pcIface, pcBody, acResp, sizeof(acResp)))
   {
     dm_secure_zero(acResp, sizeof(acResp));
     fprintf(stderr, "%s failed: agent not running or rejected\n", pcIface);
@@ -624,6 +663,54 @@ static int af__cmd_rpc_print(dm_in const char *pcIface)
   printf("%s\n", acResp);
   dm_secure_zero(acResp, sizeof(acResp));
   return 0;
+}
+
+static int af__cmd_rpc_print(dm_in const char *pcIface)
+{
+  return af__cmd_rpc_body(pcIface, "{}");
+}
+
+static bool_t af__is_valid_trace_mod(dm_in const char *pcMod)
+{
+  return ((NULL != pcMod) &&
+          ((0 == strcmp(pcMod, "input")) || (0 == strcmp(pcMod, "mac_touch")) ||
+           (0 == strcmp(pcMod, "win_inject")) || (0 == strcmp(pcMod, "all")) ||
+           (0 == strcmp(pcMod, "off"))))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static int af__cmd_diag(dm_in int argc, dm_in char **argv)
+{
+  const char *pcSub = ((argc >= 3) && (NULL != argv[2])) ? argv[2] : NULL;
+
+  if ((NULL == pcSub) || ('\0' == pcSub[0]))
+  {
+    return af__cmd_rpc_print("dm.diag.snapshot");
+  }
+  if (0 == strcmp(pcSub, "session"))
+  {
+    return af__cmd_rpc_print("session.diag");
+  }
+  if ((0 == strcmp(pcSub, "trace")) && (argc >= 4) && af__is_valid_trace_mod(argv[3]))
+  {
+    unsigned long ulSec = (0 == strcmp(argv[3], "off")) ? 0ul : 60ul;
+    char acBody[96];
+    if ((argc >= 5) && (NULL != argv[4]) && ('\0' != argv[4][0]))
+    {
+      char *pcEnd = NULL;
+      ulSec = strtoul(argv[4], &pcEnd, 10);
+      if ((NULL == pcEnd) || ('\0' != *pcEnd) || (ulSec > 300ul))
+      {
+        fprintf(stderr, "invalid trace duration (expected 0..300 seconds)\n");
+        return 1;
+      }
+    }
+    snprintf(acBody, sizeof(acBody), "{\"mod\":\"%s\",\"sec\":%lu}", argv[3], ulSec);
+    return af__cmd_rpc_body("session.trace", acBody);
+  }
+  fprintf(stderr, "usage: afar-agent diag [session|trace <input|mac_touch|win_inject|all|off> [sec]]\n");
+  return 1;
 }
 
 int af_cli_run(dm_in int argc, dm_in char **argv)
@@ -638,7 +725,7 @@ int af_cli_run(dm_in int argc, dm_in char **argv)
   if ((0 == strcmp(pcCmd, "help")) || (0 == strcmp(pcCmd, "--help")) || (0 == strcmp(pcCmd, "-h")))
   {
     printf("usage: afar-agent <run|install|uninstall|service|config|bt-dump|ipads|connect|"
-           "disconnect|displays|pair-code|setup|status|--version|help>\n");
+           "disconnect|displays|pair-code|setup|status|diag|--version|help>\n");
     return 0;
   }
   if (0 == strcmp(pcCmd, "run"))
@@ -667,9 +754,13 @@ int af_cli_run(dm_in int argc, dm_in char **argv)
     return af__cmd_rpc_print("auth.pair_code");
   }
   if (0 == strcmp(pcCmd, "setup")) { return af__cmd_rpc_print("setup.window_open"); }
-  if ((0 == strcmp(pcCmd, "status")) || (0 == strcmp(pcCmd, "diag")))
+  if (0 == strcmp(pcCmd, "status"))
   {
     return af__cmd_rpc_print("dm.diag.snapshot");
+  }
+  if (0 == strcmp(pcCmd, "diag"))
+  {
+    return af__cmd_diag(argc, argv);
   }
   fprintf(stderr, "unknown command: %s\n", pcCmd);
   return 1;

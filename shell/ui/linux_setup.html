@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设置 Afar</title>
+<!-- Afar Linux 状态与配对窗（纯白黑线稿 + 明黄点缀，中英双语，离线单文件） -->
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --ink: #111111;
+    --sub: #666666;
+    --line: #d9d9d4;
+    --fill: #f4f4f1;
+    --yellow: #ffe45c;
+    --yellow-soft: #fffbe0;
+    --red: #d6331c;
+    --ui: system-ui, -apple-system, "Noto Sans CJK SC", "PingFang SC", sans-serif;
+    --mono: ui-monospace, "JetBrains Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; min-height: 100%;
+    background: var(--bg); color: var(--ink);
+    font: 13.5px/1.5 var(--ui);
+    -webkit-user-select: none; user-select: none;
+  }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; padding: 0; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button:focus-visible { outline: 2.5px solid var(--yellow); outline-offset: 2px; }
+  .wrap { padding: 18px 24px 22px; max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+  .hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .hd h1 { margin: 0; font-size: 21px; font-weight: 900; letter-spacing: .01em; }
+  .hd p { margin: 2px 0 0; font-size: 12.5px; color: var(--sub); }
+  .lang-btn {
+    font-size: 12px; font-weight: 700; color: var(--sub);
+    border: 1.6px solid var(--line); border-radius: 8px; padding: 3px 9px; background: #fff;
+  }
+  .lang-btn:hover { border-color: var(--ink); color: var(--ink); }
+  .card {
+    background: #fff; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden;
+  }
+  .card-hd {
+    padding: 9px 13px; background: var(--fill); border-bottom: 1.5px solid var(--ink);
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    font-size: 12.5px; font-weight: 800;
+  }
+  .card-hd.active { background: var(--yellow-soft); }
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700;
+    padding: 1px 8px; border-radius: 999px; border: 1.5px solid var(--ink); background: #fff;
+  }
+  .badge.on { background: var(--yellow); }
+  .badge.warn { border-color: var(--red); color: var(--red); }
+  .rows .row {
+    display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; align-items: center;
+    padding: 10px 13px; border-bottom: 1px solid var(--line);
+  }
+  .rows .row:last-child { border-bottom: 0; }
+  .row .t { font-weight: 700; font-size: 13px; }
+  .row .d { color: var(--sub); font-size: 12px; margin-top: 1px; }
+  .mono { font-family: var(--mono); -webkit-user-select: text; user-select: text; }
+  .dot {
+    width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 11px; font-weight: 800;
+  }
+  .dot.ok { background: var(--ink); color: #fff; }
+  .dot.todo { border: 2px solid var(--ink); color: var(--ink); }
+  .dot.warn { background: var(--red); color: #fff; }
+  .btn-y {
+    background: var(--yellow); color: var(--ink); border: 2px solid var(--ink);
+    border-radius: 9px; box-shadow: 2px 3px 0 var(--ink);
+    padding: 5px 13px; font-size: 12.5px; font-weight: 700; white-space: nowrap;
+  }
+  .btn-y:active:not(:disabled) { transform: translate(1px, 1px); box-shadow: 1px 2px 0 var(--ink); }
+  .btn-o {
+    background: #fff; color: var(--ink); border: 1.6px solid var(--ink);
+    border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700; white-space: nowrap;
+  }
+  .btn-o:hover:not(:disabled) { background: var(--yellow-soft); }
+  .btn-red { color: var(--red); font-size: 12px; font-weight: 700; text-decoration: underline; }
+  .pair-box { padding: 14px; text-align: center; }
+  .pin {
+    font-size: 40px; font-weight: 900; letter-spacing: 6px; font-family: var(--mono);
+    font-variant-numeric: tabular-nums; margin: 4px 0;
+    -webkit-user-select: text; user-select: text;
+  }
+  .pin.off { color: #bdbdb8; }
+  .pair-sub { font-size: 12px; color: var(--sub); margin: 4px 0 10px; }
+  .pair-acts { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+  .dev-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 8px 13px; border-bottom: 1px solid var(--line); font-size: 12.5px;
+  }
+  .dev-item:last-child { border-bottom: 0; }
+  .dev-meta { color: var(--sub); font-size: 11.5px; }
+  .bar-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .bar-acts button { width: 100%; padding: 8px 10px; }
+  .foot {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 11.5px; color: var(--sub); padding-top: 2px;
+  }
+  .dim {
+    position: fixed; inset: 0; background: rgba(0,0,0,.22);
+    display: grid; place-items: center; z-index: 20;
+  }
+  .dlg {
+    width: 300px; background: #fff; border: 2px solid var(--ink);
+    border-radius: 14px; box-shadow: 4px 5px 0 var(--ink);
+    padding: 16px; text-align: center;
+  }
+  .dlg b { display: block; font-size: 14.5px; margin-bottom: 6px; }
+  .dlg p { margin: 0 0 12px; font-size: 12.5px; color: var(--sub); }
+  .dlg .bt { display: grid; gap: 8px; }
+  .dlg .bt button { border: 2px solid var(--ink); border-radius: 9px; padding: 5px 0; font-weight: 700; }
+  .dlg .bt .red { background: var(--red); border-color: var(--red); color: #fff; }
+</style>
+</head>
+<body>
+<div class="wrap" id="root"></div>
+<script>
+'use strict';
+let V = {
+  version: '0.6.3', name: 'Linux', code: '', pair_left: 0, pair_lock: 0,
+  pair_done: '', showing: '', paired: 0, devices: [], perm_sc: true, perm_ax: true, error: ''
+};
+let L = {
+  ips: '127.0.0.1', port: 47911, perm_sc: true, perm_ax: true,
+  locked: false, audio_ok: true, hevc444: false, autostart: false, showing: false
+};
+let confirmDev = null;
+const sysLang = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';
+let curZh = /^zh\b/i.test(sysLang);
+const T = (zh, en) => (curZh ? zh : en);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+const mmss = (s) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+
+function send(cmd, extra) {
+  try {
+    window.webkit.messageHandlers.afar.postMessage(JSON.stringify(Object.assign({ cmd }, extra || {})));
+  } catch (_) {}
+}
+
+function dot(state) {
+  if (state === 'ok') return '<span class="dot ok">✓</span>';
+  if (state === 'warn') return '<span class="dot warn">!</span>';
+  return '<span class="dot todo"></span>';
+}
+
+function render() {
+  document.documentElement.lang = curZh ? 'zh-CN' : 'en';
+  document.title = T('设置 Afar', 'Set Up Afar');
+  const root = document.getElementById('root');
+  if (!root) return;
+
+  const isConn = Boolean(L.showing || V.showing);
+  const codeFmt = V.code ? (V.code.slice(0, 3) + ' ' + V.code.slice(3)) : '——';
+  const scOk = (V.perm_sc !== false) && (L.perm_sc !== false) && !L.locked;
+  const axOk = (V.perm_ax !== false) && (L.perm_ax !== false) && !L.locked;
+
+  let pairHtml = '';
+  if (V.pair_done) {
+    pairHtml = `<div class="pin">✓</div>
+      <div class="pair-sub">${T(`"${esc(V.pair_done)}" 已配对成功`, `"${esc(V.pair_done)}" paired`)}</div>
+      <div class="pair-acts"><button class="btn-o" data-cmd="pair_open">${T('继续配对其他 iPad', 'Pair Another iPad')}</button></div>`;
+  } else if (V.pair_left > 0) {
+    pairHtml = `<div class="pin${V.pair_lock ? ' off' : ''}">${esc(codeFmt)}</div>
+      <div class="pair-sub">${V.pair_lock
+        ? T(`试错过多，暂停 <b>${mmss(V.pair_lock)}</b>`, `Paused for <b>${mmss(V.pair_lock)}</b>`)
+        : T(`配对窗口剩余 <b>${mmss(V.pair_left)}</b> · 在 iPad 上选择「${esc(V.name)}」输入此配对码`,
+            `Pairing open for <b>${mmss(V.pair_left)}</b> · Select "${esc(V.name)}" on iPad`)}</div>
+      <div class="pair-acts"><button class="btn-o" data-cmd="pair_close">${T('停止配对', 'Stop Pairing')}</button></div>`;
+  } else {
+    pairHtml = `<div class="pin off">——</div>
+      <div class="pair-sub">${T('点击下方按钮开启 10 分钟安全配对窗口（EC-JPAKE 端到端加密）',
+        'Open a 10-minute EC-JPAKE encrypted pairing window')}</div>
+      <div class="pair-acts"><button class="btn-y" data-cmd="pair_open">${T('开启配对码', 'Show Pairing Code')}</button></div>`;
+  }
+
+  const devsHtml = (V.devices && V.devices.length)
+    ? V.devices.map((d) => `<div class="dev-item">
+        <div><b>${esc(d.name)}</b> <span class="dev-meta">${esc(d.date)}${d.showing ? T(' · 连接中', ' · Connected') : ''}</span></div>
+        <button class="btn-red" data-unpair-id="${esc(d.id)}" data-unpair-name="${esc(d.name)}">${T('取消配对', 'Unpair')}</button>
+      </div>`).join('')
+    : `<div class="dev-item"><span class="dev-meta">${T('暂未配对 iPad', 'No paired iPads yet')}</span></div>`;
+
+  const dlgHtml = confirmDev ? `<div class="dim"><div class="dlg" role="alertdialog">
+      <b>${T(`取消配对 "${esc(confirmDev.name)}"？`, `Unpair "${esc(confirmDev.name)}"?`)}</b>
+      <p>${T('取消后该 iPad 需重新输入配对码才能连接本机。', 'This iPad will need a new pairing code to reconnect.')}</p>
+      <div class="bt">
+        <button class="red" data-act="confirm-yes">${T('确认取消配对', 'Unpair')}</button>
+        <button data-act="confirm-no">${T('取消', 'Cancel')}</button>
+      </div>
+    </div></div>` : '';
+
+  root.innerHTML = `
+    <div class="hd">
+      <div>
+        <h1>Afar Linux</h1>
+        <p>${esc(V.name)} · <span class="mono">${esc(L.ips)}:${esc(L.port)}</span></p>
+      </div>
+      <button class="lang-btn" data-act="lang">${curZh ? 'EN' : '中文'}</button>
+    </div>
+
+    <div class="card">
+      <div class="card-hd${isConn ? ' active' : ''}">
+        <span>${T('连接与配对', 'Connection & Pairing')}</span>
+        <span class="badge ${L.locked ? 'warn' : isConn ? 'on' : ''}">
+          ${L.locked ? T('主机已锁屏', 'Screen Locked')
+            : isConn ? T('已连接', 'Connected') : T('已就绪', 'Ready')}
+        </span>
+      </div>
+      <div class="pair-box">${pairHtml}</div>
+      ${isConn ? `<div class="dev-item"><span>${T('当前直连会话运行中', 'Direct display session active')}</span>
+        <button class="btn-o" data-cmd="disconnect">${T('断开连接', 'Disconnect')}</button></div>` : ''}
+    </div>
+
+    <div class="card">
+      <div class="card-hd"><span>${T('已配对的 iPad', 'Paired iPads')} (${V.paired || 0})</span></div>
+      ${devsHtml}
+    </div>
+
+    <div class="card">
+      <div class="card-hd"><span>${T('Linux 宿主自检', 'Linux Host Capabilities')}</span></div>
+      <div class="rows">
+        <div class="row">
+          ${dot(L.locked ? 'warn' : (scOk && axOk ? 'ok' : 'todo'))}
+          <div>
+            <div class="t">${T('Wayland 屏幕共享与远程输入（Portal / libei）', 'Wayland ScreenCast & Remote Input')}</div>
+            <div class="d">${L.locked ? T('宿主机处于锁屏态，请先解锁桌面', 'Host is locked — unlock desktop first')
+              : (scOk && axOk ? T('Portal 服务在线，支持免重复弹窗授权', 'Portal online with persistent restore token')
+                : T('首次连接时请在系统弹窗确认屏幕与输入授权', 'Approve ScreenCast & RemoteDesktop on first connect'))}</div>
+          </div>
+          <span></span>
+        </div>
+        <div class="row">
+          ${dot(L.audio_ok ? 'ok' : 'todo')}
+          <div>
+            <div class="t">${T('PipeWire 双向音频与原生虚拟麦', 'PipeWire Audio & Virtual Microphone')}</div>
+            <div class="d">${L.audio_ok ? T('PipeWire 在线 · 按需创建 Afar Wireless Microphone', 'PipeWire ready · Afar Wireless Microphone on demand')
+              : T('未检测到 PipeWire 音频输出设备', 'No PipeWire audio output detected')}</div>
+          </div>
+          <span></span>
+        </div>
+        <div class="row">
+          ${dot('ok')}
+          <div>
+            <div class="t">${T('硬件 HEVC 编码器', 'Hardware HEVC Encoder')}</div>
+            <div class="d">${L.hevc444 ? T('支持 HEVC 4:4:4 与 4:2:0 硬件加速', 'HEVC 4:4:4 & 4:2:0 hardware acceleration')
+              : T('支持 HEVC Main 4:2:0 硬件加速（NVENC / VA-API）', 'HEVC Main 4:2:0 hardware acceleration (NVENC / VA-API)')}</div>
+          </div>
+          <span></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="bar-acts">
+      <button class="btn-y" data-cmd="open_arrange">${T('排列显示器…', 'Arrange Displays…')}</button>
+      <button class="btn-o" data-cmd="toggle_autostart">
+        ${L.autostart ? T('开机自启：已开启', 'Autostart: On') : T('开机自启：未开启', 'Autostart: Off')}
+      </button>
+    </div>
+
+    <div class="foot">
+      <span>Afar v${esc(V.version || '0.6.3')} · Linux</span>
+      <span>${T('关闭窗口后 30 秒自动回收渲染进程', 'WebProcess reclaimed 30s after closing')}</span>
+    </div>
+    ${dlgHtml}
+  `;
+
+  root.querySelectorAll('[data-cmd]').forEach((b) => {
+    b.onclick = () => send(b.dataset.cmd);
+  });
+  const langBtn = root.querySelector('[data-act="lang"]');
+  if (langBtn) {
+    langBtn.onclick = () => {
+      curZh = !curZh;
+      send('lang', { lang: curZh ? 'zh' : 'en' });
+      render();
+    };
+  }
+  root.querySelectorAll('[data-unpair-id]').forEach((b) => {
+    b.onclick = () => {
+      confirmDev = { id: b.dataset.unpairId, name: b.dataset.unpairName };
+      render();
+    };
+  });
+  const yesBtn = root.querySelector('[data-act="confirm-yes"]');
+  if (yesBtn) {
+    yesBtn.onclick = () => {
+      const id = confirmDev ? confirmDev.id : '';
+      confirmDev = null;
+      if (id) send('unpair', { id });
+      render();
+    };
+  }
+  const noBtn = root.querySelector('[data-act="confirm-no"]');
+  if (noBtn) {
+    noBtn.onclick = () => { confirmDev = null; render(); };
+  }
+}
+
+window.afar = {
+  update(nextV) {
+    if (nextV && typeof nextV === 'object') {
+      V = Object.assign({}, V, nextV);
+      render();
+    }
+  },
+  setLinuxInfo(info) {
+    if (info && typeof info === 'object') {
+      L = Object.assign({}, L, info);
+      render();
+    }
+  },
+  setLang(lang) {
+    if (lang === 'zh' || lang === 'en') {
+      curZh = (lang === 'zh');
+      render();
+    }
+  }
+};
+
+render();
+send('ready');
+</script>
+</body>
+</html>

@@ -417,26 +417,41 @@ static void af__aud_close_client(dm_io af__aud_loop_st *pstL)
 
 static int af__aud_open_client(dm_io af__aud_loop_st *pstL)
 {
+  static _Atomic uint64 s_u64FbWarnMs = 0u;
   IMMDevice *pDev = NULL;
   IAudioClient *pCli = NULL;
   af_win_aud_src_fmt_st stSrc;
+  HRESULT hrProc = E_FAIL;
   int iMode = 0;
 
   if (!af__aud_probe_render_dev(pstL->pEnum, &pDev)) { return AF_ERR_AUDIO_NO_DEV; }
   memset(&stSrc, 0, sizeof(stSrc));
-  if (SUCCEEDED(af__aud_activate_proc_loopback(&pCli)) && (NULL != pCli))
+  hrProc = af__aud_activate_proc_loopback(&pCli);
+  if (SUCCEEDED(hrProc) && (NULL != pCli))
   {
     if (af__aud_try_init_target(pCli, AF_AUD_FLAGS_AUTOCONV, pstL->u32OutRate, &stSrc) ||
         af__aud_try_init_target(pCli, AF_AUD_FLAGS_BASIC, pstL->u32OutRate, &stSrc))
     {
       iMode = 1;
     }
-    else { af__aud_rel((void **)&pCli); }
+    else
+    {
+      hrProc = E_FAIL;
+      af__aud_rel((void **)&pCli);
+    }
   }
-  if ((NULL == pCli) &&
-      (!af__aud_init_ep_fallback(pDev, pstL->u32OutRate, &pCli, &stSrc, &iMode)))
+  if (NULL == pCli)
   {
-    af__aud_rel((void **)&pDev); return DM_FAILD;
+    if (!af__aud_init_ep_fallback(pDev, pstL->u32OutRate, &pCli, &stSrc, &iMode))
+    {
+      af__aud_rel((void **)&pDev);
+      return DM_FAILD;
+    }
+    if (af_win_warn_allow(&s_u64FbWarnMs))
+    {
+      DM_LOG_WARN("process loopback unavailable (hr=0x%08lx), fallback to endpoint loopback mode=%d",
+                  (unsigned long)hrProc, iMode);
+    }
   }
   af__aud_rel((void **)&pDev);
   if (FAILED(IAudioClient_SetEventHandle(pCli, pstL->hDataEv)) ||
@@ -457,6 +472,21 @@ static int af__aud_open_client(dm_io af__aud_loop_st *pstL)
 static bool_t af__aud_is_dev_invalid(dm_in HRESULT hr)
 { return ((AUDCLNT_E_DEVICE_INVALIDATED == hr) || (AUDCLNT_E_SERVICE_NOT_RUNNING == hr)) ? DM_TRUE : DM_FALSE; }
 
+static bool_t af__aud_check_dev_invalid(dm_in HRESULT hr)
+{
+  static _Atomic uint64 s_u64InvWarnMs = 0u;
+
+  if (!af__aud_is_dev_invalid(hr))
+  {
+    return DM_FALSE;
+  }
+  if (af_win_warn_allow(&s_u64InvWarnMs))
+  {
+    DM_LOG_WARN("WASAPI capture device invalidated (hr=0x%08lx), reconnecting", (unsigned long)hr);
+  }
+  return DM_TRUE;
+}
+
 static bool_t af__aud_drain_packets(dm_io af__aud_loop_st *pstL)
 {
   UINT32 u32Pkt = 0u;
@@ -470,10 +500,10 @@ static bool_t af__aud_drain_packets(dm_io af__aud_loop_st *pstL)
     UINT64 u64QpcPos = 0ULL;
 
     hr = IAudioCaptureClient_GetNextPacketSize(pstL->pCap, &u32Pkt);
-    if (FAILED(hr)) { return af__aud_is_dev_invalid(hr) ? DM_FALSE : DM_TRUE; }
+    if (FAILED(hr)) { return af__aud_check_dev_invalid(hr) ? DM_FALSE : DM_TRUE; }
     if (0u == u32Pkt) { return DM_TRUE; }
     hr = IAudioCaptureClient_GetBuffer(pstL->pCap, &pData, &u32Frames, &dwFlags, NULL, &u64QpcPos);
-    if (FAILED(hr)) { return af__aud_is_dev_invalid(hr) ? DM_FALSE : DM_TRUE; }
+    if (FAILED(hr)) { return af__aud_check_dev_invalid(hr) ? DM_FALSE : DM_TRUE; }
     if (u32Frames > 0u)
     {
       uint64 u64NowUs = dm_hrtime() / 1000ULL;
@@ -517,6 +547,10 @@ static void af__aud_handle_reopen(dm_io af__aud_loop_st *pstL, dm_in bool_t bFor
   bool_t bWasLost = (NULL == pstL->pCap) ? DM_TRUE : DM_FALSE;
 
   if ((!bForce) && (!bDefChg) && (!(bWasLost && bStateChg))) { return; }
+  if (bDefChg)
+  {
+    DM_LOG_INFO("default render endpoint changed, reopening WASAPI capture");
+  }
   af__aud_close_client(pstL);
   if (DM_SUCCESS == af__aud_open_client(pstL))
   {

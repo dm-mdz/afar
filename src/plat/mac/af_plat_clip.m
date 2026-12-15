@@ -147,3 +147,8 @@ int af_plat_clipboard_set_png(dm_in const uint8 *pu8Png, dm_in uint32 u32Len)
   CFRelease(pData);
   return iRc;
 }
+
+void af_plat_set_clip_hook(dm_in af_plat_clip_png_fn pfFn)
+{
+  (void)pfFn;
+}

@@ -27,8 +27,8 @@
 #define AF_MAC_MIC_SAMPLE_RATE  48000u
 #define AF_MAC_MIC_RING_CAP     16384u
 #define AF_MAC_MIC_RING_MASK    (AF_MAC_MIC_RING_CAP - 1u)
-#define AF_MAC_MIC_MAX_LAG      4800u
-#define AF_MAC_MIC_TRIM_KEEP    1920u
+#define AF_MAC_MIC_MAX_LAG      11520u
+#define AF_MAC_MIC_TRIM_KEEP    3840u
 
 typedef struct af__mac_mic_ctx
 {

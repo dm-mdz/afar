@@ -60,10 +60,10 @@ extern "C"
 #define AF_AUDIO_UDP_WIRE_MAX       AF_DP_UDP_MTU_MAX
 
 #define AF_AUDIO_UP_CHANNELS        1u
-#define AF_AUDIO_UP_JITTER_SLOTS    4u
+#define AF_AUDIO_UP_JITTER_SLOTS    16u
 #define AF_AUDIO_UP_JITTER_MASK     (AF_AUDIO_UP_JITTER_SLOTS - 1u)
-#define AF_AUDIO_UP_TARGET_DEPTH    2u /* 40ms nominal jitter buffer */
-#define AF_AUDIO_UP_MAX_DEPTH       3u /* 60ms max jitter cap before PLC */
+#define AF_AUDIO_UP_TARGET_DEPTH    3u /* 60ms nominal jitter buffer */
+#define AF_AUDIO_UP_MAX_DEPTH       6u /* 120ms max jitter cap before PLC */
 #define AF_AUDIO_UP_MAX_PLC_RUN     5u /* 100ms max consecutive PLC before silence */
 
 typedef struct af__audio_rx_slot

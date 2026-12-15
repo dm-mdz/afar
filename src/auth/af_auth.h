@@ -67,8 +67,10 @@ int af_auth_set_data_dir(dm_in const char *pcDataDir);
 
 typedef uint64 (*af_auth_clock_fn)(void);
 typedef int (*af_auth_od_verify_fn)(dm_in const char *pcUser, dm_in const char *pcPass);
+typedef int (*af_auth_unlock_fn)(dm_in const char *pcPassword);
 void af_auth_set_clock_fn(dm_in af_auth_clock_fn pfClock);
 void af_auth_set_od_verify_fn(dm_in af_auth_od_verify_fn pfVerify);
+void af_auth_set_unlock_fn(dm_in af_auth_unlock_fn pfUnlock);
 
 #ifdef __cplusplus
 }

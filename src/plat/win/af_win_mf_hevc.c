@@ -44,13 +44,9 @@ DEFINE_GUID(CODECAPI_AVEncVideoMaxQP, 0x3daf6f66u, 0xa6a7u, 0x45e0u, 0xa8u, 0xe5
 DEFINE_GUID(CODECAPI_AVEncVideoEncodeQP, 0x2cb5696bu, 0x23fbu, 0x4ce1u, 0xa0u, 0xf9u, 0xefu, 0x5bu, 0x90u, 0xfdu, 0x55u, 0xcau);
 DEFINE_GUID(CODECAPI_AVEncCommonQualityVsSpeed, 0x98332df8u, 0x03cdu, 0x476bu, 0x89u, 0xfau, 0x3fu, 0x9eu, 0x44u, 0x2du, 0xecu, 0x9fu);
 
-#define AF_WIN_MF_MIN_BPS          3000000u
-#define AF_WIN_MF_ABS_MAX_BPS      40000000u
-#define AF_WIN_MF_META_RING        16u
-#define AF_WIN_MF_NORM_MAX_QP      30u
-#define AF_WIN_MF_NORM_QUALITY     82u
-#define AF_WIN_MF_QUALITY_VS_SPEED 0u
-#define AF_WIN_MF_SHARP_ENC_QP     16u
+#define AF_WIN_MF_MIN_BPS      3000000u
+#define AF_WIN_MF_META_RING    16u
+#define AF_WIN_MF_SHARP_ENC_QP 16u
 
 typedef struct af__mf_cb
 {
@@ -62,7 +58,11 @@ typedef struct af__mf_cb
 
 typedef struct af__mf_meta
 {
-  LONGLONG i64Pts; uint64 u64CapUs; uint32 u32ExtraFlags; bool_t bUsed;
+  LONGLONG i64Pts;
+  uint64 u64CapUs;
+  uint32 u32ExtraFlags;
+  bool_t bWantIdr;
+  bool_t bUsed;
 } af__mf_meta_st;
 
 struct af_win_mf_enc
@@ -71,6 +71,9 @@ struct af_win_mf_enc
   IMFDXGIDeviceManager *pDxgiMgr; ICodecAPI *pCodecApi; af__mf_cb_st *pstCb;
   CRITICAL_SECTION stMftMtx;
   _Atomic bool_t bFatalErr;
+  _Atomic uint64 u64IdrOut;
+  _Atomic uint64 u64IdrMiss;
+  _Atomic uint64 u64IdrMissWarnMs;
   bool_t bMtxInit; bool_t bIsAsync; bool_t bEff444;
   bool_t bSupMinQp; bool_t bSupMaxQp; bool_t bSupQuality;
   bool_t bSupMeanBps; bool_t bSupMaxBps; bool_t bSupEncQp; bool_t bUseCqp; bool_t bSharpQpActive;
@@ -163,22 +166,6 @@ static void af__mf_set_ui8(dm_io ICodecAPI *pApi, dm_in const GUID *pKey, dm_in 
   if (NULL == pApi) { return; }
   VariantInit(&stV); stV.vt = VT_UI8; stV.ullVal = (ULONGLONG)u64Val;
   (void)ICodecAPI_SetValue(pApi, pKey, &stV);
-}
-
-uint32 af_win_mf_cqp_for_bps(dm_in uint32 u32BaseAvgBps)
-{
-  uint32 u32Bps = (0u != u32BaseAvgBps) ? u32BaseAvgBps : AF_WIN_DEFAULT_BPS;
-  if (u32Bps >= 20000000u) { return 24u; }
-  if (u32Bps >= AF_WIN_DEFAULT_BPS) { return 26u; }
-  if (u32Bps >= 8000000u) { return 28u; }
-  if (u32Bps >= 5000000u) { return 30u; }
-  return 33u;
-}
-
-uint64 af_win_mf_pack_qp(dm_in uint32 u32Qp)
-{
-  uint64 u64Q = (u32Qp < 10u) ? 10ULL : ((u32Qp > 45u) ? 45ULL : (uint64)u32Qp);
-  return u64Q | (u64Q << 16) | (u64Q << 32);
 }
 
 static uint32 af__mf_wired_cap(dm_in uint32 u32BaseCap)
@@ -525,19 +512,17 @@ bool_t af_win_mf_is_fatal(dm_in const af_win_mf_enc_st *pstEnc)
   return ((NULL != pstEnc->pstCb) && atomic_load(&pstEnc->pstCb->bFatalErr)) ? DM_TRUE : DM_FALSE;
 }
 
-int af_win_mf_token_commit(dm_io _Atomic uint32 *pu32Need, dm_in uint32 u32Prev, dm_in HRESULT hr)
+void af_win_mf_get_stats(dm_in const af_win_mf_enc_st *pstEnc, dm_out uint64 *pu64IdrOut,
+                         dm_out uint64 *pu64IdrMiss)
 {
-  if (SUCCEEDED(hr))
+  if (NULL != pu64IdrOut)
   {
-    if ((NULL != pu32Need) && (u32Prev > 0u)) { atomic_fetch_sub(pu32Need, 1u); }
-    return DM_SUCCESS;
+    *pu64IdrOut = (NULL != pstEnc) ? atomic_load(&pstEnc->u64IdrOut) : 0ULL;
   }
-  if (MF_E_NOTACCEPTING == hr)
+  if (NULL != pu64IdrMiss)
   {
-    if (NULL != pu32Need) { uint32 u32Exp = u32Prev; (void)atomic_compare_exchange_strong(pu32Need, &u32Exp, 0u); }
-    return DM_BUSY;
+    *pu64IdrMiss = (NULL != pstEnc) ? atomic_load(&pstEnc->u64IdrMiss) : 0ULL;
   }
-  return DM_IO;
 }
 
 void af_win_mf_set_bitrate(dm_io af_win_mf_enc_st *pstEnc, dm_in uint32 u32AvgBps)
@@ -596,8 +581,9 @@ int af_win_mf_submit(dm_io af_win_mf_enc_st *pstEnc, dm_io ID3D11Texture2D *pTex
   {
     LONGLONG i64Dur = 10000000LL / (LONGLONG)pstEnc->u16Fps;
     LONGLONG i64Pts = (LONGLONG)pstEnc->u64FrameIdx * i64Dur;
+    bool_t bWantKey = (bForceKey || bSharpKey) ? DM_TRUE : DM_FALSE;
     if (bWantSharp != pstEnc->bSharpQpActive) { af__mf_apply_sharp_state(pstEnc, bWantSharp); }
-    if ((bForceKey || bSharpKey) && (NULL != pstEnc->pCodecApi)) { (void)af__mf_set_ui4(pstEnc->pCodecApi, &CODECAPI_AVEncVideoForceKeyFrame, 1u); }
+    if (bWantKey && (NULL != pstEnc->pCodecApi)) { (void)af__mf_set_ui4(pstEnc->pCodecApi, &CODECAPI_AVEncVideoForceKeyFrame, 1u); }
     (void)IMFSample_AddBuffer(pSample, pBuf);
     (void)IMFSample_SetSampleTime(pSample, i64Pts);
     (void)IMFSample_SetSampleDuration(pSample, i64Dur);
@@ -605,7 +591,12 @@ int af_win_mf_submit(dm_io af_win_mf_enc_st *pstEnc, dm_io ID3D11Texture2D *pTex
     iRc = af_win_mf_token_commit(pstEnc->bIsAsync ? &pstEnc->pstCb->u32NeedInput : NULL, u32Prev, hr);
     if (DM_SUCCESS == iRc)
     {
-      pstEnc->astMeta[pstEnc->u64FrameIdx % AF_WIN_MF_META_RING] = (af__mf_meta_st){i64Pts, u64CapUs, u32WireFlags, DM_TRUE};
+      af__mf_meta_st *pstM = &pstEnc->astMeta[pstEnc->u64FrameIdx % AF_WIN_MF_META_RING];
+      pstM->i64Pts = i64Pts;
+      pstM->u64CapUs = u64CapUs;
+      pstM->u32ExtraFlags = u32WireFlags;
+      pstM->bWantIdr = bWantKey;
+      pstM->bUsed = DM_TRUE;
       ++pstEnc->u64FrameIdx;
     }
     else if (DM_IO == iRc) { DM_LOG_WARN("mf ProcessInput failed hr=0x%08lx", (unsigned long)hr); af__mf_mark_fatal(pstEnc); }
@@ -615,11 +606,57 @@ int af_win_mf_submit(dm_io af_win_mf_enc_st *pstEnc, dm_io ID3D11Texture2D *pTex
   return iRc;
 }
 
+int af_win_mf_flush(dm_io af_win_mf_enc_st *pstEnc)
+{
+  af__mf_cb_st *pstCb = ((NULL != pstEnc) && pstEnc->bIsAsync) ? pstEnc->pstCb : NULL;
+  HRESULT hr = S_OK;
+  if ((NULL == pstEnc) || (NULL == pstEnc->pMft)) { return DM_INVALID; }
+  if (af_win_mf_is_fatal(pstEnc)) { return DM_IO; }
+  EnterCriticalSection(&pstEnc->stMftMtx);
+  if (NULL != pstCb)
+  {
+    atomic_store(&pstCb->u32NeedInput, 0u);
+    (void)ResetEvent(pstCb->hInEv);
+  }
+  memset(pstEnc->astMeta, 0, sizeof(pstEnc->astMeta));
+  if (pstEnc->bSharpQpActive) { af__mf_apply_sharp_state(pstEnc, DM_FALSE); }
+  hr = IMFTransform_ProcessMessage(pstEnc->pMft, MFT_MESSAGE_COMMAND_FLUSH, 0u);
+  if (SUCCEEDED(hr) && (NULL != pstCb))
+  {
+    atomic_store(&pstCb->u32HaveOutput, 0u);
+    (void)ResetEvent(pstCb->hOutEv);
+  }
+  if (SUCCEEDED(hr)) { hr = IMFTransform_ProcessMessage(pstEnc->pMft, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0u); }
+  LeaveCriticalSection(&pstEnc->stMftMtx);
+  if (FAILED(hr))
+  {
+    DM_LOG_WARN("mf flush failed hr=0x%08lx", (unsigned long)hr);
+    return DM_IO;
+  }
+  if (NULL != pstCb)
+  {
+    if (0u == atomic_load(&pstCb->u32NeedInput)) { (void)WaitForSingleObject(pstCb->hInEv, 200u); }
+    if (af_win_mf_is_fatal(pstEnc) || (0u == atomic_load(&pstCb->u32NeedInput)))
+    {
+      DM_LOG_WARN("mf flush async input token not restored");
+      return DM_TIMEOUT;
+    }
+  }
+  return DM_SUCCESS;
+}
+
 static bool_t af__mf_extract_sample(dm_io af_win_mf_enc_st *pstEnc, dm_io IMFSample *pSample,
                                     dm_out af_win_hevc_conv_out_st *pstOut, dm_out uint64 *pu64CapUs)
 {
-  IMFMediaBuffer *pBuf = NULL; BYTE *pu8Raw = NULL; DWORD dwLen = 0u;
-  UINT32 u32Clean = 0u, u32Extra = 0u, i = 0u; LONGLONG i64Pts = 0; bool_t bOk = DM_FALSE;
+  IMFMediaBuffer *pBuf = NULL;
+  BYTE *pu8Raw = NULL;
+  DWORD dwLen = 0u;
+  UINT32 u32Clean = 0u;
+  UINT32 u32Extra = 0u;
+  UINT32 i = 0u;
+  LONGLONG i64Pts = 0;
+  bool_t bWantIdr = DM_FALSE;
+  bool_t bOk = DM_FALSE;
 
   memset(pstOut, 0, sizeof(*pstOut));
   *pu64CapUs = dm_hrtime() / 1000ULL;
@@ -630,7 +667,13 @@ static bool_t af__mf_extract_sample(dm_io af_win_mf_enc_st *pstEnc, dm_io IMFSam
     for (i = 0u; i < AF_WIN_MF_META_RING; i++)
     {
       if (pstEnc->astMeta[i].bUsed && (pstEnc->astMeta[i].i64Pts == i64Pts))
-      { *pu64CapUs = pstEnc->astMeta[i].u64CapUs; u32Extra = pstEnc->astMeta[i].u32ExtraFlags; pstEnc->astMeta[i].bUsed = DM_FALSE; break; }
+      {
+        *pu64CapUs = pstEnc->astMeta[i].u64CapUs;
+        u32Extra = pstEnc->astMeta[i].u32ExtraFlags;
+        bWantIdr = pstEnc->astMeta[i].bWantIdr;
+        pstEnc->astMeta[i].bUsed = DM_FALSE;
+        break;
+      }
     }
   }
   if (SUCCEEDED(IMFMediaBuffer_Lock(pBuf, &pu8Raw, NULL, &dwLen)) && (dwLen > 0u))
@@ -639,6 +682,11 @@ static bool_t af__mf_extract_sample(dm_io af_win_mf_enc_st *pstEnc, dm_io IMFSam
                                    (0u != u32Clean) ? DM_TRUE : DM_FALSE, pstEnc->bEff444, u32Extra};
     bOk = (DM_SUCCESS == af_win_hevc_convert_annexb(&pstEnc->stPs, &stIn, pstOut)) ? DM_TRUE : DM_FALSE;
     (void)IMFMediaBuffer_Unlock(pBuf);
+  }
+  if (bOk)
+  {
+    af_win_mf_record_idr_outcome(bWantIdr, pstOut->u32FrameFlags, &pstEnc->u64IdrOut,
+                                 &pstEnc->u64IdrMiss, &pstEnc->u64IdrMissWarnMs);
   }
   IMFMediaBuffer_Release(pBuf);
   return bOk;
@@ -656,15 +704,6 @@ static IMFSample *af__mf_prepare_out_sample(dm_io IMFTransform *pMft)
   { (void)IMFSample_AddBuffer(pAlloc, pMem); }
   af_win_pipe_rel((void **)&pMem);
   return pAlloc;
-}
-
-static void af__mf_emit_out(dm_in const af_win_hevc_conv_out_st *pstOut, dm_in uint64 u64Gen,
-                            dm_in uint64 u64CapUs, dm_in af_plat_vid_frame_cb pfOnFrame, dm_io void *pvUser)
-{
-  if (NULL != pstOut->pu8Config)
-  { af_plat_vid_frame_st stC = {u64Gen, pstOut->u32ConfigFlags, u64CapUs, pstOut->pu8Config, pstOut->u32ConfigLen}; pfOnFrame(&stC, pvUser); }
-  if (NULL != pstOut->pu8Hvcc)
-  { af_plat_vid_frame_st stV = {u64Gen, pstOut->u32FrameFlags, u64CapUs, pstOut->pu8Hvcc, pstOut->u32HvccLen}; pfOnFrame(&stV, pvUser); }
 }
 
 static HRESULT af__mf_apply_stream_change(dm_io af_win_mf_enc_st *pstEnc)
@@ -687,16 +726,20 @@ int af_win_mf_drain(dm_io af_win_mf_enc_st *pstEnc, dm_in af_plat_vid_frame_cb p
   if (af_win_mf_is_fatal(pstEnc)) { return DM_IO; }
   while (DM_TRUE)
   {
-    MFT_OUTPUT_DATA_BUFFER stB; af_win_hevc_conv_out_st stOut;
+    MFT_OUTPUT_DATA_BUFFER stB = {0};
+    af_win_hevc_conv_out_st stOut = {0};
     uint64 u64CapUs = 0u; DWORD dwSt = 0u; HRESULT hr = S_OK; bool_t bEmit = DM_FALSE;
-    memset(&stOut, 0, sizeof(stOut));
+    EnterCriticalSection(&pstEnc->stMftMtx);
     if (pstEnc->bIsAsync && (!bSkipTok))
     {
-      if (0u == atomic_load(&pstEnc->pstCb->u32HaveOutput)) { break; }
+      if (0u == atomic_load(&pstEnc->pstCb->u32HaveOutput))
+      {
+        LeaveCriticalSection(&pstEnc->stMftMtx);
+        break;
+      }
       atomic_fetch_sub(&pstEnc->pstCb->u32HaveOutput, 1u);
     }
-    bSkipTok = DM_FALSE; memset(&stB, 0, sizeof(stB));
-    EnterCriticalSection(&pstEnc->stMftMtx);
+    bSkipTok = DM_FALSE;
     stB.pSample = af__mf_prepare_out_sample(pstEnc->pMft);
     hr = IMFTransform_ProcessOutput(pstEnc->pMft, 0u, 1u, &stB, &dwSt);
     if (MF_E_TRANSFORM_STREAM_CHANGE == hr)
@@ -713,20 +756,12 @@ int af_win_mf_drain(dm_io af_win_mf_enc_st *pstEnc, dm_in af_plat_vid_frame_cb p
       DM_LOG_WARN("mf drain stream change retry exceeded"); af__mf_mark_fatal(pstEnc); return DM_IO;
     }
     u32ChgRetry = 0u;
-    if (bEmit) { af__mf_emit_out(&stOut, u64Gen, u64CapUs, pfOnFrame, pvUser); iEmit++; }
+    if (bEmit) { af_win_mf_emit_out(&stOut, u64Gen, u64CapUs, pfOnFrame, pvUser); iEmit++; }
     if (MF_E_TRANSFORM_NEED_MORE_INPUT == hr) { break; }
     if (FAILED(hr))
     { DM_LOG_WARN("mf ProcessOutput failed hr=0x%08lx", (unsigned long)hr); af__mf_mark_fatal(pstEnc); return DM_IO; }
   }
   return af_win_mf_is_fatal(pstEnc) ? DM_IO : iEmit;
-}
-
-void af_win_mf_test_motion_params(dm_out uint32 au32Out[5])
-{
-  if (NULL == au32Out) { return; }
-  au32Out[0] = AF_WIN_MF_ABS_MAX_BPS; au32Out[1] = AF_WIN_DEFAULT_BPS;
-  au32Out[2] = AF_WIN_MF_NORM_MAX_QP; au32Out[3] = AF_WIN_MF_NORM_QUALITY;
-  au32Out[4] = AF_WIN_MF_QUALITY_VS_SPEED;
 }
 
 uint32 af_win_mf_test_calc_peak_bps(dm_in uint32 u32BaseBps, dm_in uint16 u16Fps,

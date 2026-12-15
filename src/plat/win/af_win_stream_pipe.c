@@ -23,7 +23,6 @@
 
 #define AF_WIN_GATE_60FPS_US    14000ULL
 #define AF_WIN_PIPE_WARN_MS     2000ULL
-#define AF_WIN_DESK_REFRESH_US  180000ULL
 
 #ifndef PROCESS_POWER_THROTTLING_EXECUTION_SPEED
 #define PROCESS_POWER_THROTTLING_EXECUTION_SPEED 0x1u
@@ -170,7 +169,12 @@ static void af__pipe_stop_enc_vp(dm_io af_win_pipe_st *pstP)
     pstE->hDrainTh = NULL;
   }
   if (NULL != pstE->hDrainStopEv) { (void)CloseHandle(pstE->hDrainStopEv); pstE->hDrainStopEv = NULL; }
-  if (NULL != pstE->pstMf) { af_win_mf_close(pstE->pstMf); pstE->pstMf = NULL; }
+  if (NULL != pstE->pstMf)
+  {
+    af_win_stream_diag_harvest_mf(pstP);
+    af_win_mf_close(pstE->pstMf);
+    pstE->pstMf = NULL;
+  }
   if (NULL != pstE->pstAyuv) { af_win_ayuv_destroy(pstE->pstAyuv); pstE->pstAyuv = NULL; }
   for (i = 0u; i < AF_WIN_YUV_RING; i++)
   {
@@ -687,18 +691,6 @@ int af_win_pipe_restart_cap_worker(dm_io af_win_pipe_st *pstP, dm_out af_win_cap
   return af_win_cap_worker_start(pstP, peEvOut);
 }
 
-void af_win_stream_on_worker_restarted(dm_io af_win_pipe_st *pstP, dm_in bool_t bDeskChg,
-                                       dm_in uint64 u64NowUs)
-{
-  if (NULL == pstP) { return; }
-  pstP->stCap.u32WorkerRetryStreak = 0u;
-  pstP->stEnc.bHasYuv = DM_FALSE;
-  pstP->stPace.bDirtyPending = DM_FALSE;
-  pstP->stPace.bIdleArmed = DM_FALSE;
-  pstP->stPace.bSharpActive = DM_FALSE;
-  pstP->stPace.u64DeskRefreshAtUs = bDeskChg ? (u64NowUs + AF_WIN_DESK_REFRESH_US) : 0u;
-}
-
 bool_t af_win_pipe_blt_yuv(dm_io af_win_pipe_st *pstP, dm_in uint32 u32Slot)
 {
   static _Atomic uint64 s_u64WarnMs = 0u;
@@ -783,10 +775,13 @@ uint32 af_win_pipe_wait_ms(dm_in const af_win_pipe_st *pstP)
         pstP->stPace.u64LastEncUs + af_win_pipe_min_us(pstP) + af_win_pipe_flush_delay_us(pstP);
     af__pipe_clamp_wait(u64Now, u64FlushAt, &u32Wait);
   }
-  if (pstP->stPace.bIdleArmed) { af__pipe_clamp_wait(u64Now, pstP->stPace.u64IdleAtUs, &u32Wait); }
-  if (0u != pstP->stPace.u64DeskRefreshAtUs)
+  if (pstP->stPace.bIdleArmed)
   {
-    af__pipe_clamp_wait(u64Now, pstP->stPace.u64DeskRefreshAtUs, &u32Wait);
+    af__pipe_clamp_wait(u64Now, pstP->stPace.u64IdleAtUs, &u32Wait);
+    if (0u != pstP->stPace.u64SharpDeadlineUs)
+    {
+      af__pipe_clamp_wait(u64Now, pstP->stPace.u64SharpDeadlineUs, &u32Wait);
+    }
   }
   return u32Wait;
 }

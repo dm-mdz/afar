@@ -22,7 +22,6 @@
 #include <stdatomic.h>
 #include <string.h>
 
-#define AF_WIN_IDLE_SHARP_US       150000ULL
 #define AF_WIN_START_WAIT_MS       6000u
 #define AF_WIN_ACCESS_RETRY_MS     250u
 #define AF_WIN_TDR_RETRY_MS        300u
@@ -253,10 +252,8 @@ static int af__pipe_try_encode(dm_io af_win_pipe_st *pstP, dm_in bool_t bFreshFr
                             ? (u64NowUs - pstP->stPace.u64LastEncUs)
                             : u64MinUs;
   bool_t bWantIdr = atomic_load(&g_stCtl.bForceIdr);
-  bool_t bKeepSharp = ((!bWantIdr) && pstP->stPace.bSharpActive && (!pstP->stCap.bUseWgc) &&
-                       af_win_cap_worker_last_tiny_dirty(pstP->stCap.pstCapWk))
-                          ? DM_TRUE
-                          : DM_FALSE;
+  bool_t bTinyDirty = af_win_cap_worker_last_tiny_dirty(pstP->stCap.pstCapWk);
+  bool_t bKeepSharp = af_win_stream_should_keep_sharp(pstP, bWantIdr, bTinyDirty);
   uint32 u32CurFlags = 0u;
   uint32 u32SubmitFlags = 0u;
   int iRc = DM_SUCCESS;
@@ -287,12 +284,7 @@ static int af__pipe_try_encode(dm_io af_win_pipe_st *pstP, dm_in bool_t bFreshFr
   else { pstP->stPace.u64LastEncUs = u64NowUs; }
   pstP->stEnc.bHasYuv = DM_TRUE;
   pstP->stCur.u32LastCurFlags = u32CurFlags;
-  pstP->stPace.bSharpActive = bKeepSharp;
-  pstP->stPace.bIdleArmed = bKeepSharp ? DM_FALSE : DM_TRUE;
-  if (pstP->stPace.bIdleArmed)
-  {
-    pstP->stPace.u64IdleAtUs = (dm_hrtime() / 1000ULL) + AF_WIN_IDLE_SHARP_US;
-  }
+  af_win_stream_on_encode_pace(pstP, bKeepSharp, bTinyDirty, bWantIdr, dm_hrtime() / 1000ULL);
   return DM_SUCCESS;
 }
 
@@ -340,19 +332,18 @@ static bool_t af__pipe_rebuild_all(dm_io af_win_pipe_st *pstP, dm_in bool_t bIsT
 }
 
 /* L-04: 保活编码器，仅重启纯净抓屏 Worker；仅尺寸变化/TDR 才升级全管线重建 */
-uint32 af_win_stream_retry_delay_ms(dm_in uint32 u32FailStreak)
-{
-  static const uint32 kDelays[4] = {20u, 60u, 150u, AF_WIN_ACCESS_RETRY_MS};
-
-  return kDelays[(u32FailStreak < 3u) ? u32FailStreak : 3u];
-}
-
 static bool_t af__pipe_restart_worker_only(dm_io af_win_pipe_st *pstP, dm_in bool_t bDeskChg)
 {
   af_win_cap_event_et eEv = AF_CAP_EV_NONE;
-  uint32 u32DelayMs = af_win_stream_retry_delay_ms(pstP->stCap.u32WorkerRetryStreak);
+  uint32 u32Retries = pstP->stCap.u32WorkerRetryStreak;
+  uint32 u32DelayMs = af_win_stream_retry_delay_ms(u32Retries);
+  bool_t bEffDeskChg = (bDeskChg || pstP->stPace.bDeskChgPending) ? DM_TRUE : DM_FALSE;
   int iRc = DM_FAILD;
 
+  if (bEffDeskChg)
+  {
+    af_win_stream_diag_note_desk_sw_start(pstP, dm_hrtime() / 1000ULL);
+  }
   af_win_pipe_release_wgc(pstP);
   af_win_cap_worker_stop(pstP);
   if (atomic_load(&g_stCtl.bStop)) { return DM_TRUE; }
@@ -365,11 +356,29 @@ static bool_t af__pipe_restart_worker_only(dm_io af_win_pipe_st *pstP, dm_in boo
   iRc = af_win_pipe_restart_cap_worker(pstP, &eEv);
   if (DM_SUCCESS == iRc)
   {
-    af_win_stream_on_worker_restarted(pstP, bDeskChg, dm_hrtime() / 1000ULL);
+    if (bEffDeskChg && (NULL != pstP->stEnc.pstMf))
+    {
+      uint64 u64FlushT0 = dm_hrtime() / 1000ULL;
+      int iFlushRc = af_win_mf_flush(pstP->stEnc.pstMf);
+      uint64 u64FlushT1 = dm_hrtime() / 1000ULL;
+      uint64 u64FlushMs =
+          (u64FlushT1 >= u64FlushT0) ? ((u64FlushT1 - u64FlushT0) / 1000ULL) : 0ULL;
+      af_win_stream_diag_on_desk_recovery(pstP, u32Retries, iFlushRc, u64FlushMs);
+      if (DM_SUCCESS != iFlushRc)
+      {
+        DM_LOG_WARN("mf flush failed on desk switch, upgrading to full pipe rebuild");
+        return af__pipe_rebuild_all(pstP, DM_FALSE);
+      }
+    }
+    else if (bEffDeskChg)
+    {
+      atomic_fetch_add(&pstP->stDiag.u64DeskSwitches, 1ULL);
+    }
+    af_win_stream_on_worker_restarted(pstP, bEffDeskChg, dm_hrtime() / 1000ULL);
     return DM_TRUE;
   }
   pstP->stCap.u32WorkerRetryStreak++;
-  if (bDeskChg) { pstP->stPace.u64DeskRefreshAtUs = 1u; }
+  if (bEffDeskChg) { pstP->stPace.bDeskChgPending = DM_TRUE; }
   if ((AF_CAP_EV_SIZE_CHG == eEv) || (AF_CAP_EV_WGC_FALLBACK == eEv))
   {
     return af__pipe_rebuild_all(pstP, DM_FALSE);
@@ -428,6 +437,8 @@ static bool_t af__pipe_handle_pending_ctrl(dm_io af_win_pipe_st *pstP)
 
 static bool_t af__pipe_step_idle_idr(dm_io af_win_pipe_st *pstP)
 {
+  af_win_sharp_trigger_et eTrig = AF_WIN_SHARP_NONE;
+
   if ((!pstP->stPace.bDirtyPending) && pstP->stEnc.bHasYuv && (NULL != pstP->stEnc.pstMf) &&
       atomic_load(&g_stCtl.bForceIdr))
   {
@@ -436,18 +447,47 @@ static bool_t af__pipe_step_idle_idr(dm_io af_win_pipe_st *pstP)
     af_win_stream_commit_encode_res(NULL, &g_stCtl.bForceIdr, DM_TRUE, iIdrRc);
     if (DM_SUCCESS == iIdrRc)
     {
-      pstP->stPace.bSharpActive = DM_FALSE;
-      pstP->stPace.bIdleArmed = DM_TRUE;
-      pstP->stPace.u64IdleAtUs = (dm_hrtime() / 1000ULL) + AF_WIN_IDLE_SHARP_US;
+      af_win_stream_on_encode_pace(pstP, DM_FALSE, DM_FALSE, DM_TRUE, dm_hrtime() / 1000ULL);
     }
     else if (DM_IO == iIdrRc) { return af__pipe_handle_mf_fatal(pstP); }
   }
-  if (pstP->stPace.bIdleArmed && pstP->stEnc.bHasYuv && (NULL != pstP->stEnc.pstMf) &&
-      ((dm_hrtime() / 1000ULL) >= pstP->stPace.u64IdleAtUs))
+  if ((!pstP->stEnc.bHasYuv) || (NULL == pstP->stEnc.pstMf))
   {
-    int iIdleRc = af__pipe_submit_yuv(pstP, pstP->stEnc.u32LastYuv, DM_FALSE,
-                                      AF_VFLAG_IDLE_SHARP | pstP->stCur.u32LastCurFlags);
-    if (DM_SUCCESS == iIdleRc) { pstP->stPace.bIdleArmed = DM_FALSE; pstP->stPace.bSharpActive = DM_TRUE; }
+    return DM_TRUE;
+  }
+  eTrig = af_win_stream_eval_sharp_trigger(
+      pstP, dm_hrtime() / 1000ULL, af_win_cap_worker_last_tiny_dirty(pstP->stCap.pstCapWk));
+  if (AF_WIN_SHARP_NONE != eTrig)
+  {
+    uint32 u32Slot = pstP->stEnc.u32LastYuv;
+    bool_t bBounded = (AF_WIN_SHARP_BOUNDED == eTrig) ? DM_TRUE : DM_FALSE;
+    bool_t bReblt = DM_FALSE;
+    int iIdleRc = DM_BUSY;
+
+    if ((pstP->stPace.bDeskSettlePending || bBounded) && (NULL != pstP->stEnc.pEncSharedTex))
+    {
+      uint32 u32Next = pstP->stEnc.u32YuvIdx;
+      if (!af_win_pipe_blt_yuv(pstP, u32Next)) { return DM_TRUE; }
+      u32Slot = u32Next;
+      bReblt = DM_TRUE;
+    }
+    iIdleRc = af__pipe_submit_yuv(pstP, u32Slot, DM_TRUE,
+                                  AF_VFLAG_IDLE_SHARP | pstP->stCur.u32LastCurFlags);
+    if (DM_SUCCESS == iIdleRc)
+    {
+      uint64 u64DoneUs = dm_hrtime() / 1000ULL;
+      if (bReblt)
+      {
+        pstP->stEnc.u32LastYuv = u32Slot;
+        pstP->stEnc.u32YuvIdx = (u32Slot + 1u) % AF_WIN_YUV_RING;
+      }
+      if (bBounded)
+      {
+        pstP->stPace.bDirtyPending = DM_FALSE;
+        pstP->stPace.u64LastEncUs = u64DoneUs;
+      }
+      af_win_stream_commit_sharp_ex(pstP, iIdleRc, bBounded, u64DoneUs);
+    }
     else if (DM_IO == iIdleRc) { return af__pipe_handle_mf_fatal(pstP); }
   }
   return DM_TRUE;
@@ -464,17 +504,11 @@ static bool_t af__pipe_step_once(dm_io af_win_pipe_st *pstP)
   }
   if ((NULL == pstP->stCap.pstCapWk) && (NULL == pstP->stCap.pstWgc))
   {
-    bool_t bDeskRef = (0u != pstP->stPace.u64DeskRefreshAtUs) ? DM_TRUE : DM_FALSE;
-    return (NULL == pstP->stEnc.pstMf) ? af__pipe_rebuild_all(pstP, pstP->stCap.bLastTdr)
-                                       : af__pipe_restart_worker_only(pstP, bDeskRef);
+    return (NULL == pstP->stEnc.pstMf)
+               ? af__pipe_rebuild_all(pstP, pstP->stCap.bLastTdr)
+               : af__pipe_restart_worker_only(pstP, pstP->stPace.bDeskChgPending);
   }
   af__pipe_sync_cursor(pstP);
-  if ((0u != pstP->stPace.u64DeskRefreshAtUs) &&
-      ((dm_hrtime() / 1000ULL) >= pstP->stPace.u64DeskRefreshAtUs))
-  {
-    pstP->stPace.u64DeskRefreshAtUs = 0u;
-    if (pstP->stEnc.bHasYuv) { pstP->stPace.bDirtyPending = DM_TRUE; }
-  }
   if (pstP->stPace.bDirtyPending && (DM_IO == af__pipe_try_encode(pstP, DM_FALSE)))
   {
     return af__pipe_handle_mf_fatal(pstP);
@@ -544,6 +578,10 @@ static unsigned __stdcall af__win_cap_thread(void *pvArg)
     if (!af__pipe_step_once(&stPipe)) { bFatal = DM_TRUE; break; }
   }
   af_win_pipe_release_all(&stPipe);
+  if (DM_SUCCESS == iRc)
+  {
+    af_win_stream_diag_log_stop(&stPipe);
+  }
   if (SUCCEEDED(hrMf)) { (void)MFShutdown(); }
   if (SUCCEEDED(hrRo)) { RoUninitialize(); }
   else if (S_OK == hrCo) { CoUninitialize(); }

@@ -2,8 +2,8 @@
  ******************************************************************************
  * @file    af_win_audio_up.c
  * @author  Afar_C
- * @version 1.0.0
- * @brief   AF-015 Windows 虚拟麦克风桥接（WASAPI 仅匹配已签名虚拟声卡输入口，绝不误走物理扬声器）。
+ * @version 2.0.0
+ * @brief   AF-015/AF-081 Windows 虚拟麦克风桥接（341ms SPSC 环 + 独立 WASAPI 渲染线程 + 80ms 预缓冲）。
  ******************************************************************************
  */
 
@@ -15,15 +15,33 @@
 #include "af_modules.h"
 
 #include <audioclient.h>
+#include <avrt.h>
 #include <mmdeviceapi.h>
 #include <mmreg.h>
+#include <process.h>
 #include <propsys.h>
 
+#include <stdatomic.h>
 #include <string.h>
 
-#define AF_MIC_RATE_HZ        48000u
-#define AF_MIC_BUF_HNS        600000
-#define AF_MIC_FLAGS_AUTOCONV (AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY)
+#define AF_MIC_RATE_HZ            48000u
+#define AF_MIC_BUF_HNS            1000000
+#define AF_MIC_RING_CAP           16384u
+#define AF_MIC_RING_MASK          (AF_MIC_RING_CAP - 1u)
+#define AF_WIN_MIC_PREBUF_FRAMES  3840u
+#define AF_WIN_MIC_PREBUF_HOLD_US 40000ULL
+#define AF_WIN_MIC_MAX_LAG        12000u
+#define AF_WIN_MIC_WASAPI_TARGET  1440u
+#define AF_WIN_MIC_FADE_FRAMES    96u
+#define AF_MIC_TICK_HNS           50000LL
+#define AF_MIC_START_WAIT_MS      5000u
+#define AF_MIC_STOP_WAIT_MS       3000u
+#define AF_MIC_FLAGS_AUTOCONV                                                                      \
+  (AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY)
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002u
+#endif
 
 static const GUID kAfMicClsidEnum = {
     0xbcde0395u, 0xe52fu, 0x467cu, {0x8eu, 0x3du, 0xc4u, 0x57u, 0x92u, 0x91u, 0x69u, 0x2eu}};
@@ -40,15 +58,36 @@ static const GUID kAfMicSubFloat = {
 static const PROPERTYKEY kAfMicPkeyName = {
     {0xa45c254eu, 0xdf1cu, 0x4efdu, {0x80u, 0x20u, 0x67u, 0xd1u, 0x46u, 0xa8u, 0x50u, 0xe0u}}, 14u};
 
-typedef struct af__win_mic_ctx
+typedef struct af__win_mic_ren
 {
-  SRWLOCK stLock;
   IAudioClient *pCli;
   IAudioRenderClient *pRen;
   UINT32 u32BufFrames;
-  uint8 u8InCh, u8RenderCh;
-  bool_t bRenderFloat, bOpen, bCoUninit;
-  DWORD dwOpenTid;
+  uint8 u8RenderCh;
+  bool_t bRenderFloat;
+  bool_t bPrebuffering;
+  uint64 u64PrebufStartUs;
+  uint32 u32FadeInDone;
+  int16 ai16LastLr[2];
+} af__win_mic_ren_st;
+
+typedef struct af__win_mic_ctx
+{
+  SRWLOCK stLock;
+  HANDLE hThread;
+  HANDLE hStopEv;
+  HANDLE hStartEv;
+  int iStartRc;
+  uint8 u8InCh;
+  bool_t bOpen;
+  _Atomic bool_t bStop;
+  _Atomic bool_t bDevLost;
+  _Atomic uint32 u32RingWr;
+  _Atomic uint32 u32RingRd;
+  _Atomic uint32 u32Writes;
+  _Atomic uint32 u32Underruns;
+  _Atomic uint32 u32Overruns;
+  int16 ai16Ring[AF_MIC_RING_CAP * 2u];
 } af__win_mic_ctx_st;
 
 static af__win_mic_ctx_st g_stAfMic = {.stLock = SRWLOCK_INIT};
@@ -135,6 +174,22 @@ static void af__mic_rel(dm_io void **ppObj)
     IUnknown_Release((IUnknown *)(*ppObj));
     *ppObj = NULL;
   }
+}
+
+static void af__mic_close_h(dm_io HANDLE *ph)
+{
+  if ((NULL != ph) && (NULL != *ph))
+  {
+    (void)CloseHandle(*ph);
+    *ph = NULL;
+  }
+}
+
+static bool_t af__mic_is_dev_lost(dm_in HRESULT hr)
+{
+  return ((AUDCLNT_E_DEVICE_INVALIDATED == hr) || (AUDCLNT_E_SERVICE_NOT_RUNNING == hr))
+             ? DM_TRUE
+             : DM_FALSE;
 }
 
 static bool_t af__mic_read_dev_name(dm_io IMMDevice *pDev, dm_out char *pcBuf, dm_in size_t uCap)
@@ -279,15 +334,320 @@ static bool_t af__mic_try_init_mix(dm_io IAudioClient *pCli, dm_out uint8 *pu8Ch
   return bOk;
 }
 
-static void af__mic_close_locked(void)
+static int af__mic_open_client(dm_io af__win_mic_ren_st *pstR, dm_in uint8 u8InCh)
 {
-  if (NULL != g_stAfMic.pCli) { (void)IAudioClient_Stop(g_stAfMic.pCli); }
-  af__mic_rel((void **)&g_stAfMic.pRen);
-  af__mic_rel((void **)&g_stAfMic.pCli);
-  g_stAfMic.u32BufFrames = 0u;
+  IMMDevice *pDev = NULL;
+  IAudioClient *pCli = NULL;
+  char acName[256];
+  uint8 u8RenCh = u8InCh;
+  bool_t bFloat = DM_FALSE;
+
+  if (!af__mic_find_endpoint(&pDev, acName, sizeof(acName))) { return AF_ERR_AUDIO_NO_DEV; }
+  if (FAILED(IMMDevice_Activate(pDev, &kAfMicIidClient, CLSCTX_ALL, NULL, (void **)&pCli)) ||
+      (NULL == pCli))
+  {
+    af__mic_rel((void **)&pDev);
+    return DM_FAILD;
+  }
+  af__mic_rel((void **)&pDev);
+  if (af__mic_try_init_s16(pCli, AF_MIC_RATE_HZ, u8InCh)) { u8RenCh = u8InCh; }
+  else if ((1u == u8InCh) && af__mic_try_init_s16(pCli, AF_MIC_RATE_HZ, 2u)) { u8RenCh = 2u; }
+  else if (!af__mic_try_init_mix(pCli, &u8RenCh, &bFloat))
+  {
+    af__mic_rel((void **)&pCli);
+    return DM_FAILD;
+  }
+  if (FAILED(IAudioClient_GetBufferSize(pCli, &pstR->u32BufFrames)) ||
+      FAILED(IAudioClient_GetService(pCli, &kAfMicIidRender, (void **)&pstR->pRen)) ||
+      FAILED(IAudioClient_Start(pCli)))
+  {
+    af__mic_rel((void **)&pstR->pRen);
+    af__mic_rel((void **)&pCli);
+    return DM_FAILD;
+  }
+  pstR->pCli = pCli;
+  pstR->u8RenderCh = u8RenCh;
+  pstR->bRenderFloat = bFloat;
+  pstR->bPrebuffering = DM_TRUE;
+  pstR->u64PrebufStartUs = 0ULL;
+  pstR->u32FadeInDone = AF_WIN_MIC_FADE_FRAMES;
+  DM_LOG_INFO("WASAPI virtual mic opened: '%s' in=%uch ren=%uch float=%d buf=%u", acName,
+              (uint32)u8InCh, (uint32)u8RenCh, bFloat ? 1 : 0, (uint32)pstR->u32BufFrames);
+  return DM_SUCCESS;
+}
+
+static void af__mic_scale_lr(dm_io int16 ai16Lr[2], dm_in int32 i32Num, dm_in int32 i32Den)
+{
+  ai16Lr[0] = (int16)(((int32)ai16Lr[0] * i32Num) / i32Den);
+  ai16Lr[1] = (int16)(((int32)ai16Lr[1] * i32Num) / i32Den);
+}
+
+static void af__mic_put_sample(dm_io BYTE *pDst, dm_in uint32 u32Idx,
+                               dm_in const int16 ai16Lr[2], dm_in const af__win_mic_ren_st *pstR)
+{
+  if (!pstR->bRenderFloat)
+  {
+    int16 *pi16Out = (int16 *)(void *)pDst;
+    if (1u == pstR->u8RenderCh)
+    {
+      pi16Out[u32Idx] = (int16)(((int32)ai16Lr[0] + (int32)ai16Lr[1]) / 2);
+      return;
+    }
+    pi16Out[u32Idx * 2u] = ai16Lr[0];
+    pi16Out[(u32Idx * 2u) + 1u] = ai16Lr[1];
+    return;
+  }
+  {
+    float *pfOut = (float *)(void *)pDst;
+    float fL = (float)ai16Lr[0] / 32768.0f;
+    float fR = (float)ai16Lr[1] / 32768.0f;
+    if (1u == pstR->u8RenderCh)
+    {
+      pfOut[u32Idx] = 0.5f * (fL + fR);
+      return;
+    }
+    pfOut[u32Idx * 2u] = fL;
+    pfOut[(u32Idx * 2u) + 1u] = fR;
+  }
+}
+
+static bool_t af__mic_write_silence(dm_io af__win_mic_ren_st *pstR, dm_in uint32 u32Frames)
+{
+  BYTE *pDst = NULL;
+  HRESULT hr = S_OK;
+
+  if (0u == u32Frames) { return DM_TRUE; }
+  hr = IAudioRenderClient_GetBuffer(pstR->pRen, u32Frames, &pDst);
+  if (FAILED(hr)) { return af__mic_is_dev_lost(hr) ? DM_FALSE : DM_TRUE; }
+  hr = IAudioRenderClient_ReleaseBuffer(pstR->pRen, u32Frames, AUDCLNT_BUFFERFLAGS_SILENT);
+  return (FAILED(hr) && af__mic_is_dev_lost(hr)) ? DM_FALSE : DM_TRUE;
+}
+
+static bool_t af__mic_write_active(dm_io af__win_mic_ren_st *pstR, dm_in uint32 u32Rd,
+                                   dm_in uint32 u32Frames)
+{
+  BYTE *pDst = NULL;
+  HRESULT hr = IAudioRenderClient_GetBuffer(pstR->pRen, u32Frames, &pDst);
+  uint32 i = 0u;
+
+  if (FAILED(hr) || (NULL == pDst)) { return af__mic_is_dev_lost(hr) ? DM_FALSE : DM_TRUE; }
+  for (i = 0u; i < u32Frames; i++)
+  {
+    uint32 u32Slot = (u32Rd + i) & AF_MIC_RING_MASK;
+    int16 ai16Lr[2] = {g_stAfMic.ai16Ring[u32Slot * 2u], g_stAfMic.ai16Ring[(u32Slot * 2u) + 1u]};
+    if (pstR->u32FadeInDone < AF_WIN_MIC_FADE_FRAMES)
+    {
+      af__mic_scale_lr(ai16Lr, (int32)pstR->u32FadeInDone, (int32)AF_WIN_MIC_FADE_FRAMES);
+      pstR->u32FadeInDone++;
+    }
+    af__mic_put_sample(pDst, i, ai16Lr, pstR);
+    pstR->ai16LastLr[0] = ai16Lr[0];
+    pstR->ai16LastLr[1] = ai16Lr[1];
+  }
+  atomic_store_explicit(&g_stAfMic.u32RingRd, u32Rd + u32Frames, memory_order_release);
+  hr = IAudioRenderClient_ReleaseBuffer(pstR->pRen, u32Frames, 0u);
+  return (FAILED(hr) && af__mic_is_dev_lost(hr)) ? DM_FALSE : DM_TRUE;
+}
+
+static void af__mic_fill_fadeout_empty(dm_io BYTE *pDst, dm_in uint32 u32Need,
+                                       dm_in const af__win_mic_ren_st *pstR)
+{
+  uint32 u32Fade = (u32Need < AF_WIN_MIC_FADE_FRAMES) ? u32Need : AF_WIN_MIC_FADE_FRAMES;
+  uint32 i = 0u;
+  int16 ai16Zero[2] = {0, 0};
+
+  for (i = 0u; i < u32Need; i++)
+  {
+    if (i < u32Fade)
+    {
+      int16 ai16Lr[2] = {pstR->ai16LastLr[0], pstR->ai16LastLr[1]};
+      af__mic_scale_lr(ai16Lr, (int32)(u32Fade - 1u - i), (int32)u32Fade);
+      af__mic_put_sample(pDst, i, ai16Lr, pstR);
+    }
+    else
+    {
+      af__mic_put_sample(pDst, i, ai16Zero, pstR);
+    }
+  }
+}
+
+static bool_t af__mic_write_underrun(dm_io af__win_mic_ren_st *pstR, dm_in uint32 u32Rd,
+                                     dm_in uint32 u32Avail, dm_in uint32 u32Need)
+{
+  BYTE *pDst = NULL;
+  HRESULT hr = S_OK;
+  uint32 i = 0u;
+  int16 ai16Zero[2] = {0, 0};
+
+  atomic_fetch_add_explicit(&g_stAfMic.u32Underruns, 1u, memory_order_relaxed);
+  pstR->bPrebuffering = DM_TRUE;
+  pstR->u64PrebufStartUs = 0ULL;
+  if ((0u == u32Avail) && (0 == pstR->ai16LastLr[0]) && (0 == pstR->ai16LastLr[1]))
+  {
+    return af__mic_write_silence(pstR, u32Need);
+  }
+  hr = IAudioRenderClient_GetBuffer(pstR->pRen, u32Need, &pDst);
+  if (FAILED(hr) || (NULL == pDst)) { return af__mic_is_dev_lost(hr) ? DM_FALSE : DM_TRUE; }
+  if (0u == u32Avail)
+  {
+    af__mic_fill_fadeout_empty(pDst, u32Need, pstR);
+  }
+  else
+  {
+    uint32 u32Fade = (u32Avail < AF_WIN_MIC_FADE_FRAMES) ? u32Avail : AF_WIN_MIC_FADE_FRAMES;
+    uint32 u32FadeStart = u32Avail - u32Fade;
+    for (i = 0u; i < u32Avail; i++)
+    {
+      uint32 u32Slot = (u32Rd + i) & AF_MIC_RING_MASK;
+      int16 ai16Lr[2] = {g_stAfMic.ai16Ring[u32Slot * 2u], g_stAfMic.ai16Ring[(u32Slot * 2u) + 1u]};
+      if (i >= u32FadeStart)
+      {
+        af__mic_scale_lr(ai16Lr, (int32)(u32Avail - 1u - i), (int32)u32Fade);
+      }
+      af__mic_put_sample(pDst, i, ai16Lr, pstR);
+    }
+    for (i = u32Avail; i < u32Need; i++) { af__mic_put_sample(pDst, i, ai16Zero, pstR); }
+    atomic_store_explicit(&g_stAfMic.u32RingRd, u32Rd + u32Avail, memory_order_release);
+  }
+  pstR->ai16LastLr[0] = 0;
+  pstR->ai16LastLr[1] = 0;
+  hr = IAudioRenderClient_ReleaseBuffer(pstR->pRen, u32Need, 0u);
+  return (FAILED(hr) && af__mic_is_dev_lost(hr)) ? DM_FALSE : DM_TRUE;
+}
+
+static bool_t af__mic_render_step(dm_io af__win_mic_ren_st *pstR)
+{
+  UINT32 u32Pad = 0u;
+  uint32 u32Target = 0u;
+  uint32 u32Need = 0u;
+  uint32 u32Rd = 0u;
+  uint32 u32Wr = 0u;
+  uint32 u32Avail = 0u;
+  HRESULT hr = IAudioClient_GetCurrentPadding(pstR->pCli, &u32Pad);
+
+  if (FAILED(hr))
+  {
+    return af__mic_is_dev_lost(hr) ? DM_FALSE : DM_TRUE;
+  }
+  u32Target = (pstR->u32BufFrames < AF_WIN_MIC_WASAPI_TARGET) ? pstR->u32BufFrames
+                                                              : AF_WIN_MIC_WASAPI_TARGET;
+  if (u32Pad >= u32Target) { return DM_TRUE; }
+  u32Need = u32Target - u32Pad;
+  u32Rd = atomic_load_explicit(&g_stAfMic.u32RingRd, memory_order_relaxed);
+  u32Wr = atomic_load_explicit(&g_stAfMic.u32RingWr, memory_order_acquire);
+  u32Avail = u32Wr - u32Rd;
+  if (pstR->bPrebuffering)
+  {
+    uint64 u64NowUs = dm_hrtime() / 1000ULL;
+    if (0u == u32Avail)
+    {
+      pstR->u64PrebufStartUs = 0ULL;
+      return af__mic_write_silence(pstR, u32Need);
+    }
+    if (0ULL == pstR->u64PrebufStartUs) { pstR->u64PrebufStartUs = u64NowUs; }
+    if ((u32Avail < AF_WIN_MIC_PREBUF_FRAMES) ||
+        ((u64NowUs - pstR->u64PrebufStartUs) < AF_WIN_MIC_PREBUF_HOLD_US))
+    {
+      return af__mic_write_silence(pstR, u32Need);
+    }
+    pstR->bPrebuffering = DM_FALSE;
+    pstR->u32FadeInDone = 0u;
+  }
+  if (u32Avail > AF_WIN_MIC_MAX_LAG)
+  {
+    u32Rd = u32Wr - AF_WIN_MIC_PREBUF_FRAMES;
+    u32Avail = AF_WIN_MIC_PREBUF_FRAMES;
+    atomic_fetch_add_explicit(&g_stAfMic.u32Overruns, 1u, memory_order_relaxed);
+    pstR->u32FadeInDone = 0u;
+  }
+  if (u32Avail >= u32Need) { return af__mic_write_active(pstR, u32Rd, u32Need); }
+  return af__mic_write_underrun(pstR, u32Rd, u32Avail, u32Need);
+}
+
+static void af__mic_run_render_loop(dm_io af__win_mic_ren_st *pstR)
+{
+  DWORD dwTaskIdx = 0u;
+  HANDLE hAvrt = AvSetMmThreadCharacteristicsW(L"Pro Audio", &dwTaskIdx);
+  HANDLE hTimer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                         TIMER_ALL_ACCESS);
+  HANDLE ahWait[2];
+  LARGE_INTEGER stDue;
+
+  if (NULL == hTimer) { hTimer = CreateWaitableTimerW(NULL, FALSE, NULL); }
+  if (NULL == hAvrt) { (void)SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); }
+  ahWait[0] = g_stAfMic.hStopEv;
+  ahWait[1] = hTimer;
+  stDue.QuadPart = -AF_MIC_TICK_HNS;
+  while (!atomic_load_explicit(&g_stAfMic.bStop, memory_order_acquire))
+  {
+    DWORD dwW = WAIT_TIMEOUT;
+    if (!af__mic_render_step(pstR))
+    {
+      atomic_store_explicit(&g_stAfMic.bDevLost, DM_TRUE, memory_order_release);
+      DM_LOG_WARN("WASAPI virtual mic device invalidated; stopping render thread");
+      break;
+    }
+    if (NULL != hTimer)
+    {
+      (void)SetWaitableTimer(hTimer, &stDue, 0, NULL, NULL, FALSE);
+      dwW = WaitForMultipleObjects(2u, ahWait, FALSE, 20u);
+    }
+    else
+    {
+      dwW = WaitForSingleObject(g_stAfMic.hStopEv, 5u);
+    }
+    if (WAIT_OBJECT_0 == dwW) { break; }
+  }
+  af__mic_close_h(&hTimer);
+  if (NULL != hAvrt) { (void)AvRevertMmThreadCharacteristics(hAvrt); }
+}
+
+static unsigned __stdcall af__mic_render_thread(void *pvArg)
+{
+  af__win_mic_ren_st stR;
+  HRESULT hrCo = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+  int iRc = DM_FAILD;
+
+  (void)pvArg;
+  memset(&stR, 0, sizeof(stR));
+  if (SUCCEEDED(hrCo) || (RPC_E_CHANGED_MODE == hrCo))
+  {
+    iRc = af__mic_open_client(&stR, g_stAfMic.u8InCh);
+  }
+  g_stAfMic.iStartRc = iRc;
+  if (NULL != g_stAfMic.hStartEv) { (void)SetEvent(g_stAfMic.hStartEv); }
+  if (DM_SUCCESS == iRc) { af__mic_run_render_loop(&stR); }
+  if (NULL != stR.pCli) { (void)IAudioClient_Stop(stR.pCli); }
+  af__mic_rel((void **)&stR.pRen);
+  af__mic_rel((void **)&stR.pCli);
+  if (SUCCEEDED(hrCo)) { CoUninitialize(); }
+  return 0u;
+}
+
+static void af__mic_stop_thread_locked(dm_in bool_t bLogStats)
+{
+  uint32 u32Wr = atomic_load_explicit(&g_stAfMic.u32Writes, memory_order_relaxed);
+  uint32 u32Under = atomic_load_explicit(&g_stAfMic.u32Underruns, memory_order_relaxed);
+  uint32 u32Over = atomic_load_explicit(&g_stAfMic.u32Overruns, memory_order_relaxed);
+
+  atomic_store_explicit(&g_stAfMic.bStop, DM_TRUE, memory_order_release);
+  if (NULL != g_stAfMic.hStopEv) { (void)SetEvent(g_stAfMic.hStopEv); }
+  if (NULL != g_stAfMic.hThread)
+  {
+    (void)WaitForSingleObject(g_stAfMic.hThread, AF_MIC_STOP_WAIT_MS);
+  }
+  af__mic_close_h(&g_stAfMic.hThread);
+  af__mic_close_h(&g_stAfMic.hStopEv);
+  af__mic_close_h(&g_stAfMic.hStartEv);
   g_stAfMic.bOpen = DM_FALSE;
-  if (g_stAfMic.bCoUninit && (GetCurrentThreadId() == g_stAfMic.dwOpenTid)) { CoUninitialize(); }
-  g_stAfMic.bCoUninit = DM_FALSE; g_stAfMic.dwOpenTid = 0u;
+  atomic_store_explicit(&g_stAfMic.bDevLost, DM_FALSE, memory_order_relaxed);
+  atomic_store_explicit(&g_stAfMic.u32RingWr, 0u, memory_order_relaxed);
+  atomic_store_explicit(&g_stAfMic.u32RingRd, 0u, memory_order_relaxed);
+  if (bLogStats)
+  {
+    DM_LOG_INFO("WASAPI virtual mic closed: writes=%u underruns=%u overruns=%u",
+                (unsigned)u32Wr, (unsigned)u32Under, (unsigned)u32Over);
+  }
 }
 
 bool_t af_plat_mic_available(void)
@@ -295,50 +655,15 @@ bool_t af_plat_mic_available(void)
   HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
   bool_t bUninit = SUCCEEDED(hr) ? DM_TRUE : DM_FALSE;
   bool_t bAvail = (SUCCEEDED(hr) || (RPC_E_CHANGED_MODE == hr))
-                      ? af__mic_find_endpoint(NULL, NULL, 0u) : DM_FALSE;
+                      ? af__mic_find_endpoint(NULL, NULL, 0u)
+                      : DM_FALSE;
+
   if (bUninit) { CoUninitialize(); }
   return bAvail;
 }
 
-static int af__mic_open_client_locked(dm_io IMMDevice *pDev, dm_in uint32 u32Rate,
-                                      dm_in uint8 u8Ch, dm_in const char *pcName)
-{
-  IAudioClient *pCli = NULL;
-  uint8 u8RenCh = u8Ch;
-  bool_t bFloat = DM_FALSE;
-
-  if (FAILED(IMMDevice_Activate(pDev, &kAfMicIidClient, CLSCTX_ALL, NULL, (void **)&pCli)) ||
-      (NULL == pCli))
-  {
-    return DM_FAILD;
-  }
-  if (af__mic_try_init_s16(pCli, u32Rate, u8Ch)) { u8RenCh = u8Ch; }
-  else if ((1u == u8Ch) && af__mic_try_init_s16(pCli, u32Rate, 2u)) { u8RenCh = 2u; }
-  else if (!af__mic_try_init_mix(pCli, &u8RenCh, &bFloat))
-  {
-    af__mic_rel((void **)&pCli);
-    return DM_FAILD;
-  }
-  if (FAILED(IAudioClient_GetBufferSize(pCli, &g_stAfMic.u32BufFrames)) ||
-      FAILED(IAudioClient_GetService(pCli, &kAfMicIidRender, (void **)&g_stAfMic.pRen)) ||
-      FAILED(IAudioClient_Start(pCli)))
-  {
-    af__mic_rel((void **)&g_stAfMic.pRen);
-    af__mic_rel((void **)&pCli);
-    return DM_FAILD;
-  }
-  g_stAfMic.pCli = pCli; g_stAfMic.u8InCh = u8Ch; g_stAfMic.u8RenderCh = u8RenCh;
-  g_stAfMic.bRenderFloat = bFloat; g_stAfMic.bOpen = DM_TRUE;
-  DM_LOG_INFO("WASAPI virtual mic opened: '%s' in=%uch ren=%uch float=%d buf=%u", pcName,
-              (uint32)u8Ch, (uint32)u8RenCh, bFloat ? 1 : 0, (uint32)g_stAfMic.u32BufFrames);
-  return DM_SUCCESS;
-}
-
 int af_plat_mic_open(dm_in uint32 u32SampleRate, dm_in uint8 u8Channels)
 {
-  IMMDevice *pDev = NULL;
-  char acName[256];
-  HRESULT hrCo = E_FAIL;
   int iRc = DM_FAILD;
 
   if ((AF_MIC_RATE_HZ != u32SampleRate) || ((1u != u8Channels) && (2u != u8Channels)))
@@ -346,100 +671,89 @@ int af_plat_mic_open(dm_in uint32 u32SampleRate, dm_in uint8 u8Channels)
     return DM_INVALID;
   }
   AcquireSRWLockExclusive(&g_stAfMic.stLock);
-  if (g_stAfMic.bOpen) { ReleaseSRWLockExclusive(&g_stAfMic.stLock); return AF_ERR_AUDIO_BUSY; }
-  hrCo = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-  if (FAILED(hrCo) && (RPC_E_CHANGED_MODE != hrCo))
+  if (g_stAfMic.bOpen)
   {
     ReleaseSRWLockExclusive(&g_stAfMic.stLock);
-    return DM_FAILD;
+    return AF_ERR_AUDIO_BUSY;
   }
-  g_stAfMic.bCoUninit = SUCCEEDED(hrCo) ? DM_TRUE : DM_FALSE;
-  g_stAfMic.dwOpenTid = GetCurrentThreadId();
-  if (!af__mic_find_endpoint(&pDev, acName, sizeof(acName)))
+  g_stAfMic.u8InCh = u8Channels;
+  g_stAfMic.iStartRc = DM_FAILD;
+  atomic_store_explicit(&g_stAfMic.bStop, DM_FALSE, memory_order_relaxed);
+  atomic_store_explicit(&g_stAfMic.bDevLost, DM_FALSE, memory_order_relaxed);
+  atomic_store_explicit(&g_stAfMic.u32RingWr, 0u, memory_order_relaxed);
+  atomic_store_explicit(&g_stAfMic.u32RingRd, 0u, memory_order_relaxed);
+  atomic_store_explicit(&g_stAfMic.u32Writes, 0u, memory_order_relaxed);
+  atomic_store_explicit(&g_stAfMic.u32Underruns, 0u, memory_order_relaxed);
+  atomic_store_explicit(&g_stAfMic.u32Overruns, 0u, memory_order_relaxed);
+  g_stAfMic.hStopEv = CreateEventW(NULL, TRUE, FALSE, NULL);
+  g_stAfMic.hStartEv = CreateEventW(NULL, TRUE, FALSE, NULL);
+  if ((NULL != g_stAfMic.hStopEv) && (NULL != g_stAfMic.hStartEv))
   {
-    af__mic_close_locked();
-    ReleaseSRWLockExclusive(&g_stAfMic.stLock);
-    return AF_ERR_AUDIO_NO_DEV;
+    g_stAfMic.hThread = (HANDLE)_beginthreadex(NULL, 0u, af__mic_render_thread, NULL, 0u, NULL);
   }
-  iRc = af__mic_open_client_locked(pDev, u32SampleRate, u8Channels, acName);
-  af__mic_rel((void **)&pDev);
-  if (DM_SUCCESS != iRc) { af__mic_close_locked(); }
+  if ((NULL != g_stAfMic.hThread) &&
+      (WAIT_OBJECT_0 == WaitForSingleObject(g_stAfMic.hStartEv, AF_MIC_START_WAIT_MS)))
+  {
+    iRc = g_stAfMic.iStartRc;
+  }
+  if (DM_SUCCESS != iRc)
+  {
+    af__mic_stop_thread_locked(DM_FALSE);
+    ReleaseSRWLockExclusive(&g_stAfMic.stLock);
+    return iRc;
+  }
+  g_stAfMic.bOpen = DM_TRUE;
   ReleaseSRWLockExclusive(&g_stAfMic.stLock);
-  return iRc;
-}
-
-static void af__mic_copy_pcm(dm_out BYTE *pDst, dm_in const int16 *pi16Pcm, dm_in uint32 u32Frames)
-{
-  uint32 i = 0u;
-
-  if ((!g_stAfMic.bRenderFloat) && (g_stAfMic.u8InCh == g_stAfMic.u8RenderCh))
-  {
-    memcpy(pDst, pi16Pcm, (size_t)u32Frames * (size_t)g_stAfMic.u8RenderCh * sizeof(int16));
-    return;
-  }
-  if (!g_stAfMic.bRenderFloat)
-  {
-    int16 *pi16Out = (int16 *)(void *)pDst;
-    for (i = 0u; i < u32Frames; i++)
-    {
-      pi16Out[i * 2u] = pi16Pcm[i];
-      pi16Out[(i * 2u) + 1u] = pi16Pcm[i];
-    }
-    return;
-  }
-  {
-    float *pfOut = (float *)(void *)pDst;
-    for (i = 0u; i < u32Frames; i++)
-    {
-      float fL = (float)pi16Pcm[i * (uint32)g_stAfMic.u8InCh] / 32768.0f;
-      float fR = (2u == g_stAfMic.u8InCh) ? ((float)pi16Pcm[(i * 2u) + 1u] / 32768.0f) : fL;
-      if (1u == g_stAfMic.u8RenderCh) { pfOut[i] = fL; }
-      else { pfOut[i * 2u] = fL; pfOut[(i * 2u) + 1u] = fR; }
-    }
-  }
+  return DM_SUCCESS;
 }
 
 int af_plat_mic_write(dm_in const int16 *pi16Pcm, dm_in uint32 u32Frames)
 {
-  UINT32 u32Pad = 0u;
-  UINT32 u32Avail = 0u;
-  UINT32 u32Write = 0u;
-  BYTE *pDst = NULL;
-  HRESULT hr = S_OK;
+  uint32 u32Wr = 0u;
+  uint32 u32Rd = 0u;
+  uint32 u32Space = 0u;
+  uint32 u32Write = 0u;
+  uint32 i = 0u;
 
   if ((NULL == pi16Pcm) || (0u == u32Frames)) { return DM_INVALID; }
-  AcquireSRWLockExclusive(&g_stAfMic.stLock);
-  if ((!g_stAfMic.bOpen) || (NULL == g_stAfMic.pCli) || (NULL == g_stAfMic.pRen))
+  AcquireSRWLockShared(&g_stAfMic.stLock);
+  if ((!g_stAfMic.bOpen) || atomic_load_explicit(&g_stAfMic.bDevLost, memory_order_acquire))
   {
-    ReleaseSRWLockExclusive(&g_stAfMic.stLock);
+    ReleaseSRWLockShared(&g_stAfMic.stLock);
     return AF_ERR_AUDIO_NO_DEV;
   }
-  hr = IAudioClient_GetCurrentPadding(g_stAfMic.pCli, &u32Pad);
-  if (FAILED(hr))
+  u32Wr = atomic_load_explicit(&g_stAfMic.u32RingWr, memory_order_relaxed);
+  u32Rd = atomic_load_explicit(&g_stAfMic.u32RingRd, memory_order_acquire);
+  u32Space = AF_MIC_RING_CAP - (u32Wr - u32Rd);
+  u32Write = (u32Frames <= u32Space) ? u32Frames : u32Space;
+  if (u32Write < u32Frames)
   {
-    bool_t bLost = (AUDCLNT_E_DEVICE_INVALIDATED == hr) || (AUDCLNT_E_SERVICE_NOT_RUNNING == hr);
-    if (bLost) { af__mic_close_locked(); }
-    ReleaseSRWLockExclusive(&g_stAfMic.stLock);
-    return bLost ? AF_ERR_AUDIO_NO_DEV : DM_FAILD;
+    atomic_fetch_add_explicit(&g_stAfMic.u32Overruns, 1u, memory_order_relaxed);
   }
-  u32Avail = (g_stAfMic.u32BufFrames > u32Pad) ? (g_stAfMic.u32BufFrames - u32Pad) : 0u;
-  u32Write = (u32Frames < u32Avail) ? u32Frames : u32Avail;
-  if (u32Write > 0u)
+  for (i = 0u; i < u32Write; i++)
   {
-    hr = IAudioRenderClient_GetBuffer(g_stAfMic.pRen, u32Write, &pDst);
-    if (SUCCEEDED(hr) && (NULL != pDst))
-    {
-      af__mic_copy_pcm(pDst, pi16Pcm, u32Write);
-      (void)IAudioRenderClient_ReleaseBuffer(g_stAfMic.pRen, u32Write, 0u);
-    }
+    uint32 u32Slot = (u32Wr + i) & AF_MIC_RING_MASK;
+    int16 i16L = (2u == g_stAfMic.u8InCh) ? pi16Pcm[i * 2u] : pi16Pcm[i];
+    int16 i16R = (2u == g_stAfMic.u8InCh) ? pi16Pcm[(i * 2u) + 1u] : i16L;
+    g_stAfMic.ai16Ring[u32Slot * 2u] = i16L;
+    g_stAfMic.ai16Ring[(u32Slot * 2u) + 1u] = i16R;
   }
-  ReleaseSRWLockExclusive(&g_stAfMic.stLock);
-  return SUCCEEDED(hr) ? DM_SUCCESS : DM_FAILD;
+  atomic_store_explicit(&g_stAfMic.u32RingWr, u32Wr + u32Write, memory_order_release);
+  atomic_fetch_add_explicit(&g_stAfMic.u32Writes, 1u, memory_order_relaxed);
+  ReleaseSRWLockShared(&g_stAfMic.stLock);
+  return DM_SUCCESS;
 }
 
 void af_plat_mic_close(void)
 {
+  bool_t bWasOpen = DM_FALSE;
+
   AcquireSRWLockExclusive(&g_stAfMic.stLock);
-  af__mic_close_locked();
+  bWasOpen = g_stAfMic.bOpen;
+  if (bWasOpen || (NULL != g_stAfMic.hThread) || (NULL != g_stAfMic.hStopEv) ||
+      (NULL != g_stAfMic.hStartEv))
+  {
+    af__mic_stop_thread_locked(bWasOpen);
+  }
   ReleaseSRWLockExclusive(&g_stAfMic.stLock);
 }

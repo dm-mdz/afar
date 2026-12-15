@@ -113,7 +113,8 @@ class Config:
         if self.aqua and self.stress:
             fail("aqua and stress are mutually exclusive; run them separately")
         self.is_win = sys.platform == "win32"
-        self.os_target = "windows" if self.is_win else "darwin"
+        self.is_linux = sys.platform.startswith("linux")
+        self.os_target = "windows" if self.is_win else ("linux" if self.is_linux else "darwin")
         suffix = ""
         if self.mem:
             suffix += "-mem"
@@ -279,6 +280,25 @@ def win_ensure_configured(cfg: Config, build_tests: bool) -> None:
     run_logged(cfg, "cmake-configure", args, env=cfg.win_env)
 
 
+def linux_ensure_configured(cfg: Config, build_tests: bool) -> None:
+    cmake_type = "Release" if cfg.mode == "release" else "Debug"
+    gen = ["-G", "Ninja"] if shutil.which("ninja") else []
+    san = cfg.san_cflags()
+    args = [
+        cfg.cmake, *gen,
+        "-S", str(ROOT_DIR),
+        "-B", str(cfg.out),
+        f"-DCMAKE_BUILD_TYPE={cmake_type}",
+        f"-DAF_MEM_DEBUG={'ON' if cfg.mem else 'OFF'}",
+        f"-DAF_BUILD_TESTS={'ON' if build_tests else 'OFF'}",
+    ]
+    if san:
+        args.append(f"-DCMAKE_C_FLAGS={san}")
+        args.append(f"-DCMAKE_EXE_LINKER_FLAGS={san}")
+    say(f"configuring Linux CMake ({cmake_type}, mem={'on' if cfg.mem else 'off'}) -> {cfg.out_rel}")
+    run_logged(cfg, "cmake-configure", args)
+
+
 def cmd_check() -> None:
     say("running L0 static gate (tool/check_bld.py)...")
     r = subprocess.run([sys.executable, str(ROOT_DIR / "tool" / "check_bld.py"), "--self-test"])
@@ -296,6 +316,16 @@ def cmd_build(cfg: Config) -> None:
             "build",
             [cfg.cmake, "--build", str(cfg.out), "--target", "afar-agent", "-j", cfg.jobs],
             env=cfg.win_env,
+        )
+        say("build PASSED")
+        return
+    if cfg.is_linux:
+        linux_ensure_configured(cfg, build_tests=False)
+        say(f"building afar-agent -> {cfg.out_rel}")
+        run_logged(
+            cfg,
+            "build",
+            [cfg.cmake, "--build", str(cfg.out), "--target", "afar-agent", "-j", cfg.jobs],
         )
         say("build PASSED")
         return
@@ -328,6 +358,32 @@ def cmd_test(cfg: Config, filters: list) -> None:
         if r.returncode != 0:
             fail(f"Windows CTest suite failed (exit {r.returncode}) in {dt:.2f}s")
         say(f"Windows CTest suite PASSED in {dt:.2f}s")
+        return
+    if cfg.is_linux:
+        linux_ensure_configured(cfg, build_tests=True)
+        say(f"building Linux targets & unit tests -> {cfg.out_rel}")
+        run_logged(
+            cfg,
+            "build-tests",
+            [cfg.cmake, "--build", str(cfg.out), "-j", cfg.jobs],
+        )
+        ctest = shutil.which("ctest") or str(Path(cfg.cmake).with_name("ctest"))
+        c_args = [ctest, "--test-dir", str(cfg.out), "--output-on-failure"]
+        if filters:
+            c_args.extend(["-R", "|".join(filters)])
+        env = os.environ.copy()
+        if cfg.asan:
+            env.setdefault("ASAN_OPTIONS", "detect_leaks=1:abort_on_error=1")
+            env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1")
+        if cfg.tsan:
+            env.setdefault("TSAN_OPTIONS", "halt_on_error=1")
+        say("running Linux CTest suite...")
+        t0 = time.monotonic()
+        r = subprocess.run(c_args, cwd=str(ROOT_DIR), env=env)
+        dt = time.monotonic() - t0
+        if r.returncode != 0:
+            fail(f"Linux CTest suite failed (exit {r.returncode}) in {dt:.2f}s")
+        say(f"Linux CTest suite PASSED in {dt:.2f}s")
         return
     build_third_party(cfg)
     if cfg.aqua:

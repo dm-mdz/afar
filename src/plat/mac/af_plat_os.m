@@ -256,6 +256,17 @@ int af_plat_od_verify(const char *pcUser, const char *pcPass)
   }
 }
 
+bool_t af_plat_is_screen_locked(void)
+{
+  return DM_FALSE;
+}
+
+int af_plat_unlock_session(dm_in const char *pcPassword)
+{
+  (void)pcPassword;
+  return DM_UNSUPPORTED;
+}
+
 bool_t af_plat_keychain_has_legacy_pw(void)
 {
   @autoreleasepool

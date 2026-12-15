@@ -18,7 +18,7 @@ extern "C"
 {
 #endif
 
-#define AF_VERSION             "0.6.2"
+#define AF_VERSION             "0.6.3"
 #define AF_DEFAULT_PORT        47911u
 #define AF_DEFAULT_BITRATE_BPS 12000000u
 
@@ -55,6 +55,8 @@ extern "C"
 #define AF_LINK_UI_ACTION      DM_MOD_LINKID(AF_MOD_SESSION, 0x01u)
 #define AF_LINK_QUIT           DM_MOD_LINKID(AF_MOD_SESSION, 0x02u)
 #define AF_LINK_CLI_DISCONNECT DM_MOD_LINKID(AF_MOD_SESSION, 0x03u)
+#define AF_LINK_CLI_DIAG       DM_MOD_LINKID(AF_MOD_SESSION, 0x07u) /* 0x04~0x06 供 session 内部定时器使用 */
+#define AF_LINK_CLI_TRACE      DM_MOD_LINKID(AF_MOD_SESSION, 0x08u)
 #define AF_LINK_HTTPS_REQ      DM_MOD_LINKID(AF_MOD_SESSION, 0xF0u)
 
 #define AF_LINK_UI_SETUP_MSG   DM_MOD_LINKID(AF_MOD_SETUP, 0x01u)

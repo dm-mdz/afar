@@ -29,6 +29,9 @@ extern "C"
 #define AF_MAC_WIN_TITLEBAR_H_PT      44.0
 #define AF_MAC_WIN_TRAFFIC_W_PT       78.0
 #define AF_MAC_WIN_TRAFFIC_H_PT       28.0
+#define AF_MAC_WIN_F_NON_REGULAR      0x01u /* Accessory/非常规 GUI 进程 */
+#define AF_MAC_WIN_F_FULL_DISPLAY     0x02u /* 覆盖整块显示器（含菜单栏）的 layer=0 窗口 */
+#define AF_MAC_WIN_F_EMPTY_TITLE      0x04u /* kCGWindowName 为空或缺失 */
 #define AF_MAC_TOUCH_HOLD_MS          550ULL
 #define AF_MAC_TOUCH_DBL_MS           320ULL
 #define AF_MAC_TOUCH_DBL_DIST_PT      32.0
@@ -81,6 +84,20 @@ typedef struct af_mac_win_rect
   double dH;
 } af_mac_win_rect_st;
 
+typedef struct af_mac_win_entry
+{
+  af_mac_win_rect_st stRect;
+  int32 i32OwnerPid;
+  uint32 u32Flags;
+} af_mac_win_entry_st;
+
+typedef struct af_mac_win_probe_opt
+{
+  double dX;
+  double dY;
+  int32 i32FilterPid; /* 0=顶层扫描；>0=仅匹配指定 AX 真实 PID */
+} af_mac_win_probe_opt_st;
+
 typedef struct af_mac_win_hit
 {
   af_mac_win_hit_kind_et eKind;
@@ -88,6 +105,7 @@ typedef struct af_mac_win_hit
   bool_t bSnap;      /* DM_TRUE=需要把 LeftDown 磁吸到真实边框坐标 */
   double dSnapX;     /* 磁吸抓手 X */
   double dSnapY;     /* 磁吸抓手 Y */
+  int32 i32HitPid;   /* 命中窗口所属 PID（0 表示未知/旧接口） */
 } af_mac_win_hit_st;
 
 typedef struct af_mac_touch_ev
@@ -212,6 +230,18 @@ bool_t af_mac_touch_role_is_draggable(dm_in const char *pcRole, dm_in const char
 bool_t af_mac_touch_role_blocks_inner_edge(dm_in const char *pcRole, dm_in const char *pcSubrole);
 void af_mac_touch_probe_windows(dm_in const af_mac_win_rect_st *pstWins, dm_in uint32 u32WinCnt,
                                 dm_in double dX, dm_in double dY, dm_out af_mac_win_hit_st *pstOut);
+void af_mac_touch_probe_entries(dm_in const af_mac_win_entry_st *pstEntries, dm_in uint32 u32Cnt,
+                                dm_in const af_mac_win_probe_opt_st *pstOpt,
+                                dm_out af_mac_win_hit_st *pstOut);
+bool_t af_mac_win_is_overlay(dm_in uint32 u32Flags);
+bool_t af_mac_win_owner_ignored(dm_in const char *pcOwner);
+bool_t af_mac_win_rect_valid(dm_in const af_mac_win_rect_st *pstRect);
+bool_t af_mac_win_rect_covers(dm_in const af_mac_win_rect_st *pstRect, dm_in double dX,
+                              dm_in double dY);
+bool_t af_mac_win_rect_full_disp(dm_in const af_mac_win_rect_st *pstRect,
+                                 dm_in const af_mac_win_rect_st *pstDisp);
+bool_t af_mac_win_apply_hit(dm_in const af_mac_win_hit_st *pstHit, dm_in bool_t bBlocksInnerEdge,
+                            dm_io af_mac_touch_ev_st *pstEv);
 
 void af_mac_touch_fsm_init(dm_out af_mac_touch_fsm_st *pstFsm,
                            dm_in const af_mac_touch_emit_st *pstEmit);

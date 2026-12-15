@@ -123,7 +123,7 @@ static int af__direct_on_prodraw_tmr(dm_io void *pvArg)
   if ('\0' != acTarget[0])
   {
     af_kbd_notify_connect(acTarget, bKbd);
-    (void)af_sidecar_connect(acTarget, DM_TRUE);
+    (void)af_sidecar_connect(acTarget, DM_FALSE);
     af_ses_push_menu();
   }
   return DM_SUCCESS;
@@ -143,14 +143,17 @@ static void af__direct_reply_perm_missing(dm_in uint64 u64ReplyId, dm_in bool_t 
                                           dm_in bool_t bPermAx)
 {
   char acBuf[256];
+  const char *pcMsg = (0 == strcmp(af_plat_host_os(), "linux"))
+                          ? "请在 Linux 桌面授予屏幕共享与远程控制权限"
+                          : "请先在 Mac 系统设置中授予屏幕录制与辅助功能权限";
   int iN = 0;
 
   af_env_start_fast_perm_poll(AF_DIRECT_PERM_WIN_MS);
   iN = snprintf(acBuf, sizeof(acBuf),
                 "{\"code\":\"perm_missing\","
-                "\"error\":\"请先在 Mac 系统设置中授予屏幕录制与辅助功能权限\","
+                "\"error\":\"%s\","
                 "\"perm_sc\":%s,\"perm_ax\":%s}",
-                bPermSc ? "true" : "false", bPermAx ? "true" : "false");
+                pcMsg, bPermSc ? "true" : "false", bPermAx ? "true" : "false");
   if ((iN > 0) && ((size_t)iN < sizeof(acBuf)))
   {
     (void)af_https_reply(u64ReplyId, 412u, acBuf, (uint32)iN);
@@ -267,6 +270,8 @@ static void af__direct_on_vd_ready(dm_in int iErr, dm_in uint32 u32SourceId, dm_
 
   if (g_stAfSes.bDraining || (DM_SUCCESS != iErr) || (0u == u32SourceId))
   {
+    DM_LOG_WARN("direct vd ready failed (err=%d src=%u draining=%d)", iErr, (unsigned)u32SourceId,
+                g_stAfSes.bDraining ? 1 : 0);
     g_stDirect.acDirectKey[0] = '\0';
     af_https_send_err(stPend.u64ReplyId, g_stAfSes.bDraining ? 503u : 500u,
                       g_stAfSes.bDraining ? "draining" : "internal", "日常采集源未就绪");
@@ -283,6 +288,7 @@ static void af__direct_on_vd_ready(dm_in int iErr, dm_in uint32 u32SourceId, dm_
   iRc = af__direct_start_engines(&stPend, u32SourceId, u16EncW, u16EncH, &stResp);
   if (DM_SUCCESS != iRc)
   {
+    DM_LOG_WARN("direct start engines failed (rc=%d disp=%u)", iRc, (unsigned)u32SourceId);
     dm_secure_zero(&stResp, sizeof(stResp));
     af_display_direct_stop();
     g_stDirect.acDirectKey[0] = '\0';
@@ -399,6 +405,7 @@ static bool_t af__direct_preempt_check(dm_in uint64 u64ReplyId, dm_in const af_d
   af_stream_get_snapshot(&stStrm);
   if ((AF_STREAM_STOPPING == stStrm.eCur) || g_stDirect.bWaitingStop)
   {
+    DM_LOG_WARN("direct start rejected: stream_stopping");
     af_https_send_err(u64ReplyId, 503u, "stream_stopping", "直连正在停止，请稍后重试");
     return DM_FALSE;
   }
@@ -407,6 +414,7 @@ static bool_t af__direct_preempt_check(dm_in uint64 u64ReplyId, dm_in const af_d
     const char *pcOwner = g_stDirect.bPendingStart ? g_stDirect.stPend.acDevId : stStrm.acDevId;
     if ((0 != strcmp(pcOwner, pstDev->acId)) && (!bTakeover))
     {
+      DM_LOG_WARN("direct start rejected: stream_busy (direct)");
       af_https_send_err(u64ReplyId, 409u, "stream_busy", "另一台设备正在直连显示");
       return DM_FALSE;
     }
@@ -426,6 +434,7 @@ static bool_t af__direct_preempt_check(dm_in uint64 u64ReplyId, dm_in const af_d
                     (0 == strcmp(pstDev->acSidecarName, pcScName))) ? DM_TRUE : DM_FALSE;
     if ((!bMine) && (!bTakeover))
     {
+      DM_LOG_WARN("direct start rejected: stream_busy (sidecar)");
       af_https_send_err(u64ReplyId, 409u, "stream_busy", "另一台设备正在随航显示");
       return DM_FALSE;
     }
@@ -482,6 +491,7 @@ static void af__direct_launch_vd(void)
   if (DM_SUCCESS != af_display_ensure_direct_vd(&stVdReq, af__direct_on_vd_ready,
                                                 (void *)(uintptr_t)g_stDirect.stPend.u64ReqSeq))
   {
+    DM_LOG_WARN("direct start rejected: ensure_direct_vd failed");
     g_stDirect.acDirectKey[0] = '\0';
     af__direct_abort_pending(500u, "internal", "准备虚拟屏失败");
   }
@@ -501,8 +511,20 @@ static void af__on_direct_start(dm_in const af_https_msg_st *pstMsg)
   iRc = af__direct_parse_start_opt((NULL != pstDoc) ? yyjson_doc_get_root(pstDoc) : NULL, &stOpt);
   if (NULL != pstDoc) { yyjson_doc_free(pstDoc); }
   if (DM_SUCCESS != iRc) { af_https_send_err(pstMsg->u64ReplyId, 400u, "bad_request", "直连启动参数无效"); return; }
+  if (af_ses_ops()->pfIsScreenLocked())
+  {
+    DM_LOG_WARN("direct start rejected: screen_locked");
+    af_https_send_err(pstMsg->u64ReplyId, 409u, "screen_locked", "电脑已锁屏，请先解锁");
+    return;
+  }
   af_env_get_snapshot(&stEnv);
-  if ((!stEnv.bPermSc) || (!stEnv.bPermAx)) { af__direct_reply_perm_missing(pstMsg->u64ReplyId, stEnv.bPermSc, stEnv.bPermAx); return; }
+  if ((!stEnv.bPermSc) || (!stEnv.bPermAx))
+  {
+    DM_LOG_WARN("direct start rejected: perm_missing (sc=%d ax=%d)", stEnv.bPermSc ? 1 : 0,
+                stEnv.bPermAx ? 1 : 0);
+    af__direct_reply_perm_missing(pstMsg->u64ReplyId, stEnv.bPermSc, stEnv.bPermAx);
+    return;
+  }
   if (!af__direct_preempt_check(pstMsg->u64ReplyId, &stDev, stOpt.bTakeover, &bWaitStop, &bWaitSc)) { return; }
   af__direct_cancel_prodraw();
   pcKey = ('\0' != stDev.acSidecarName[0]) ? stDev.acSidecarName : stDev.acId;
@@ -549,6 +571,7 @@ static void af__on_direct_stop(dm_in const af_https_msg_st *pstMsg)
   {
     return;
   }
+  DM_LOG_INFO("direct /direct/stop (active=%d)", bActive ? 1 : 0);
   if (bActive)
   {
     af_ses_direct_stop_all(DM_FALSE);
@@ -567,7 +590,7 @@ static void af__on_direct_switch_prodraw(dm_in const af_https_msg_st *pstMsg)
   int iRc = DM_SUCCESS;
 
   if (!af__direct_check_req(pstMsg, &stDev)) { return; }
-  if (!af_plat_has_sidecar()) { af_https_send_err(pstMsg->u64ReplyId, 409u, "unsupported", "Windows 主机仅支持日常模式"); return; }
+  if (!af_plat_has_sidecar()) { af_https_send_err(pstMsg->u64ReplyId, 409u, "unsupported", "当前主机仅支持日常模式"); return; }
   if (DM_SUCCESS != af_ses_read_json_obj(pstMsg, DM_TRUE, &pstDoc)) { return; }
   if (NULL != pstDoc)
   {
@@ -616,7 +639,8 @@ int af_ses_direct_register(void)
           (DM_SUCCESS == af_https_route_exact("POST", "/direct/start", af__on_direct_start)) &&
           (DM_SUCCESS == af_https_route_exact("POST", "/direct/stop", af__on_direct_stop)) &&
           (DM_SUCCESS ==
-           af_https_route_exact("POST", "/direct/switch_prodraw", af__on_direct_switch_prodraw)))
+           af_https_route_exact("POST", "/direct/switch_prodraw", af__on_direct_switch_prodraw)) &&
+          (DM_SUCCESS == af__sess_diag_register()))
              ? DM_SUCCESS : DM_FAILD;
 }
 
@@ -668,6 +692,8 @@ void af_ses_direct_get_active(dm_out af_ev_stream_st *pstOut, dm_out char *pcKey
 
 void af_ses_direct_stop_all(dm_in bool_t bHoldVd)
 {
+  DM_LOG_INFO("direct stop_all (hold_vd=%d active=%d)", bHoldVd ? 1 : 0,
+              af_ses_direct_is_active() ? 1 : 0);
   if (!bHoldVd) { af_display_hold(0u); }
   af__direct_cancel_sc_wait();
   af__direct_cancel_prodraw();

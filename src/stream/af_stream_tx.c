@@ -102,13 +102,21 @@ static void af__tx_drop_peer(dm_in int iReason)
 static void af__tx_on_sess_timeout(dm_io dm_loop_timer_st *pstTmr, dm_io void *pvUser)
 {
   (void)pstTmr; (void)pvUser;
-  if (!g_stAfTx.bHasPeer) { af__tx_drop_peer(DM_TIMEOUT); }
+  if (!g_stAfTx.bHasPeer)
+  {
+    DM_LOG_WARN("af_stream_tx auth timeout (%ums, no HELLO)", (unsigned)g_stAfTx.u32AuthTimeoutMs);
+    af__tx_drop_peer(DM_TIMEOUT);
+  }
 }
 
 static void af__tx_on_peer_timeout(dm_io dm_loop_timer_st *pstTmr, dm_io void *pvUser)
 {
   (void)pstTmr; (void)pvUser;
-  if (g_stAfTx.bHasPeer) { af__tx_drop_peer(DM_TIMEOUT); }
+  if (g_stAfTx.bHasPeer)
+  {
+    DM_LOG_WARN("af_stream_tx peer timeout (%ums)", (unsigned)g_stAfTx.u32PeerTimeoutMs);
+    af__tx_drop_peer(DM_TIMEOUT);
+  }
 }
 
 static void af__tx_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in int iErr,
@@ -140,11 +148,13 @@ static void af__tx_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in int iErr,
                pstRx->pu8Data + AF_DP_UDP_OUTER_LEN + AF_DP_VID_CTL_LEN,
                pstRx->pu8Data + AF_DP_UDP_OUTER_LEN, au8Plain))
   {
+    af_diag_inc(&g_stAfTx.u64AeadFailCnt);
     return;
   }
   if ((AF_DP_OK != af_dp_replay_check(&g_stAfTx.stRxReplay, u64PktSeq, &iIsNewest)) ||
       (AF_DP_OK != af_dp_vid_ctl_decode(&stCtl, au8Plain, sizeof(au8Plain))))
   {
+    af_diag_inc(&g_stAfTx.u64ReplayDropCnt);
     return;
   }
   if (!g_stAfTx.bHasPeer)
@@ -156,6 +166,7 @@ static void af__tx_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in int iErr,
     g_stAfTx.stPeerAddr = pstRx->stPeer;
     g_stAfTx.bHasPeer = DM_TRUE;
     atomic_store(&g_stAfTx.bHasPeerAtomic, DM_TRUE);
+    DM_LOG_INFO("af_stream_tx peer HELLO authed (gen=%llu)", (unsigned long long)g_stAfTx.u64Gen);
     if (NULL != g_stAfTx.pstSessTimer)
     {
       (void)dm_loop_timer_stop(g_stAfTx.pstSessTimer);
@@ -172,6 +183,7 @@ static void af__tx_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in int iErr,
   }
   if (AF_DP_VID_CTL_BYE == stCtl.type)
   {
+    DM_LOG_INFO("af_stream_tx peer BYE received (gen=%llu)", (unsigned long long)g_stAfTx.u64Gen);
     af__tx_drop_peer(DM_EOF);
     return;
   }
@@ -706,11 +718,15 @@ void af__stream_tx_stop_join(void)
     uint64 u64Pkts = atomic_load(&g_stAfTx.u64TxPktCnt);
     uint64 u64Drop = atomic_load(&g_stAfTx.u64DroppedPCnt);
     uint64 u64Again = atomic_load(&g_stAfTx.u64SendAgainCnt);
-    if ((u64Pkts > 0u) || (u64Drop > 0u) || (u64Again > 0u))
+    uint64 u64Aead = af_diag_load(&g_stAfTx.u64AeadFailCnt);
+    uint64 u64Replay = af_diag_load(&g_stAfTx.u64ReplayDropCnt);
+    if ((u64Pkts > 0u) || (u64Drop > 0u) || (u64Again > 0u) || (u64Aead > 0u) || (u64Replay > 0u))
     {
-      DM_LOG_INFO("af_stream_tx stop (pkts=%llu dropped_p=%llu send_again=%llu br=%u)",
+      DM_LOG_INFO("af_stream_tx stop (pkts=%llu dropped_p=%llu send_again=%llu aead_fail=%llu "
+                  "replay_drop=%llu br=%u)",
                   (unsigned long long)u64Pkts, (unsigned long long)u64Drop,
-                  (unsigned long long)u64Again, g_stAfTx.u32CurBitrateBps);
+                  (unsigned long long)u64Again, (unsigned long long)u64Aead,
+                  (unsigned long long)u64Replay, g_stAfTx.u32CurBitrateBps);
     }
   }
   if (NULL != g_stAfTx.pstMtx) { dm_mutex_destroy(g_stAfTx.pstMtx); g_stAfTx.pstMtx = NULL; }

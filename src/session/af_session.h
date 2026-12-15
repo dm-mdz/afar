@@ -56,6 +56,7 @@ typedef struct af_session_ops
                   dm_in uint32 u32TimeoutMs, dm_out int *piExitCode);
   uint64 (*pfNowMs)(void);
   uint32 u32FrontTickMs; /* 0 = 1000ms 默认 */
+  bool_t (*pfIsScreenLocked)(void);
 } af_session_ops_st;
 
 extern const dm_module_st g_stAfSessionMod;

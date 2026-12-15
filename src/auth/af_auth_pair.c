@@ -145,6 +145,8 @@ static int af__hmac_confirm(dm_in const uint8 *pu8Key, dm_in size_t uKeyLen,
 
 void af_auth_pair_close(dm_in bool_t bKeepLastPaired)
 {
+  bool_t bWasOpen = g_stAfAuth.bPairOpen;
+
   af__slots_clear_all();
   dm_secure_zero(g_stAfAuth.acCode, sizeof(g_stAfAuth.acCode));
   g_stAfAuth.bPairOpen = DM_FALSE;
@@ -155,6 +157,10 @@ void af_auth_pair_close(dm_in bool_t bKeepLastPaired)
   if (!bKeepLastPaired)
   {
     g_stAfAuth.acLastPaired[0] = '\0';
+  }
+  if (bWasOpen)
+  {
+    DM_LOG_INFO("pair window closed (paired=%d)", bKeepLastPaired ? 1 : 0);
   }
 }
 
@@ -194,6 +200,7 @@ void af_auth_pair_open(void)
   af__gen_code6(g_stAfAuth.acCode, NULL);
   g_stAfAuth.bPairOpen = DM_TRUE;
   g_stAfAuth.u64WinUntilMs = u64Now + AF_PAIR_WINDOW_MS;
+  DM_LOG_INFO("pair window opened");
 }
 
 static void af__trigger_pair_lock(dm_in uint64 u64Now)
@@ -209,6 +216,8 @@ static void af__trigger_pair_lock(dm_in uint64 u64Now)
   af__slots_clear_all();
   af__gen_code6(g_stAfAuth.acCode, acOld);
   dm_secure_zero(acOld, sizeof(acOld));
+  DM_LOG_WARN("pair window locked (rounds=%u lock_min=%u)", (unsigned)g_stAfAuth.u32LockRounds,
+              (unsigned)u32Min);
   af_auth_publish_ev(AF_AUTH_EV_PAIR_WIN, NULL, NULL, NULL);
 }
 
@@ -449,6 +458,7 @@ static void af__pair_fin_on_saved(dm_in int iStatus, dm_io void *pvCtx)
     {
       (void)af_https_reply(pstC->u64ReplyId, 200u, pcJson, (uint32)uLen);
       dm_json_free_str_sensitive(pcJson);
+      DM_LOG_INFO("pair completed (dev_cnt=%u)", (unsigned)g_stAfAuth.u32DevCnt);
       af_plat_notify("新 iPad 已配对", pstC->acDevName, "pair");
       af_auth_publish_ev(AF_AUTH_EV_PAIRED, pstC->acDevId, pstC->acDevName, NULL);
     }
@@ -618,6 +628,7 @@ void af_auth_pair_on_finish(dm_in const af_https_msg_st *pstMsg)
   if ((0 != iR2Rc) || (0 != iDerRc) || (0u == uSecLen))
   {
     dm_secure_zero(au8Secret, sizeof(au8Secret));
+    DM_LOG_WARN("pair finish rejected: handshake invalid (r2=%d der=%d)", iR2Rc, iDerRc);
     af_https_send_err(pstMsg->u64ReplyId, 400u, "bad_request", "无效的配对握手");
     return;
   }
@@ -627,6 +638,7 @@ void af_auth_pair_on_finish(dm_in const af_https_msg_st *pstMsg)
   {
     dm_secure_zero(au8Secret, sizeof(au8Secret));
     dm_secure_zero(au8ExpC, sizeof(au8ExpC));
+    DM_LOG_WARN("pair finish rejected: wrong_code (attempts=%u)", (unsigned)g_stAfAuth.u32Attempts);
     af_https_send_err(pstMsg->u64ReplyId, 403u, "wrong_code", "配对码不对");
     return;
   }

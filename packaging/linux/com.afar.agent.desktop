@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Afar
+Name[zh_CN]=Afar 无线副屏
+Comment=Extend your Linux desktop to iPad with low-latency HEVC and PipeWire audio
+Comment[zh_CN]=将 Linux 桌面无线扩展至 iPad（低延迟 HEVC 与 PipeWire 双向音频）
+Exec=/usr/bin/afar-agent run
+Icon=com.afar.agent
+Terminal=false
+Categories=Utility;Network;
+StartupNotify=false

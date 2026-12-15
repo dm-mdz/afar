@@ -52,6 +52,8 @@ static uint32 g_u32EnvTimerId = 0u;
 static uint32 g_u32EnvFastTimerId = 0u;
 static uint64 g_u64EnvFastUntilMs = 0u;
 static int g_iEnvDrainHold = -1;
+static bool_t g_bEnvLastLocked = DM_FALSE;
+static bool_t g_bEnvLockKnown = DM_FALSE;
 
 /* ============================ 纯解析函数 ============================ */
 
@@ -552,6 +554,24 @@ static void af__env_stop_fast_poll(void)
   g_u64EnvFastUntilMs = 0u;
 }
 
+static void af__env_log_transitions(dm_in bool_t bWasReady, dm_in bool_t bPrevSc,
+                                    dm_in bool_t bPrevAx)
+{
+  bool_t bLocked = af_plat_is_screen_locked();
+
+  if ((!bWasReady) || (g_stEnvSnap.bPermSc != bPrevSc) || (g_stEnvSnap.bPermAx != bPrevAx))
+  {
+    DM_LOG_INFO("env perms state (sc=%d ax=%d)", g_stEnvSnap.bPermSc ? 1 : 0,
+                g_stEnvSnap.bPermAx ? 1 : 0);
+  }
+  if ((!g_bEnvLockKnown) || (bLocked != g_bEnvLastLocked))
+  {
+    g_bEnvLockKnown = DM_TRUE;
+    g_bEnvLastLocked = bLocked;
+    DM_LOG_INFO("env screen lock state (locked=%d)", bLocked ? 1 : 0);
+  }
+}
+
 static void af__env_after(dm_io void *pvArg, dm_in int iStatus)
 {
   af__env_job_st *pstJob = (af__env_job_st *)pvArg;
@@ -563,8 +583,12 @@ static void af__env_after(dm_io void *pvArg, dm_in int iStatus)
   g_bEnvProbing = DM_FALSE;
   if (bOk)
   {
+    bool_t bWasReady = g_stEnvSnap.bReady;
+    bool_t bPrevSc = g_stEnvSnap.bPermSc;
+    bool_t bPrevAx = g_stEnvSnap.bPermAx;
     g_stEnvSnap = pstJob->stSnap;
     g_stEnvSnap.bReady = DM_TRUE;
+    af__env_log_transitions(bWasReady, bPrevSc, bPrevAx);
     if (g_stEnvSnap.bPermSc && g_stEnvSnap.bPermAx)
     {
       af__env_stop_fast_poll();
@@ -675,6 +699,7 @@ static bool_t af__env_poll_perms_once(void)
   {
     g_stEnvSnap.bPermSc = bSc;
     g_stEnvSnap.bPermAx = bAx;
+    DM_LOG_INFO("env perms polled change (sc=%d ax=%d)", bSc ? 1 : 0, bAx ? 1 : 0);
     (void)dm_event_publish(AF_EV_ENV_UPDATED, &g_stEnvSnap, (uint32)sizeof(g_stEnvSnap));
   }
   return (bSc && bAx) ? DM_TRUE : DM_FALSE;
@@ -720,6 +745,7 @@ static void af__env_reset_state(void)
   memset(&g_stEnvSnap, 0, sizeof(g_stEnvSnap));
   g_bEnvProbing = DM_FALSE; g_bEnvNeedReprobe = DM_FALSE; g_bEnvDraining = DM_FALSE;
   g_u32EnvTimerId = 0u; g_u32EnvFastTimerId = 0u; g_u64EnvFastUntilMs = 0u; g_iEnvDrainHold = -1;
+  g_bEnvLastLocked = DM_FALSE; g_bEnvLockKnown = DM_FALSE;
 }
 
 static int af__env_init(void)

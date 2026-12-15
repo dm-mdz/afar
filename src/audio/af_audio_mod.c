@@ -303,6 +303,7 @@ int af_audio_start(dm_in const af_audio_start_req_st *pstReq,
   iErr = af__audio_launch_thread(&u16Port);
   if (DM_SUCCESS != iErr)
   {
+    DM_LOG_WARN("af_audio start failed (rc=%d)", iErr);
     af__audio_stop_join();
     return iErr;
   }
@@ -315,6 +316,8 @@ int af_audio_start(dm_in const af_audio_start_req_st *pstReq,
   }
   af__audio_publish_bound(DM_TRUE, u16Port,
                           bAvail ? AF_AUD_STATUS_OK : AF_AUD_STATUS_NO_OUTPUT_DEVICE);
+  DM_LOG_INFO("af_audio start ok (port=%u down_avail=%d up_avail=%d)", (unsigned)u16Port,
+              bAvail ? 1 : 0, af_audio_is_mic_sink_available() ? 1 : 0);
   return DM_SUCCESS;
 }
 
@@ -329,6 +332,15 @@ void af_audio_force_stop(void)
   af__audio_stop_join();
   if (bWasActive)
   {
+    af_audio_stats_st stS;
+    af_audio_get_stats(&stS);
+    DM_LOG_INFO("af_audio stop (tx_data=%u tx_sil=%u pcm_drop=%u rx_ctl=%u auth_fail=%u "
+                "replay=%u up_rx=%u up_plc=%u up_mic=%u up_jdrop=%u)",
+                (unsigned)stS.u32TxDataPkts, (unsigned)stS.u32TxSilencePkts,
+                (unsigned)stS.u32PcmDrops, (unsigned)stS.u32RxCtlPkts,
+                (unsigned)stS.u32RxAuthFails, (unsigned)stS.u32RxReplayDrops,
+                (unsigned)stS.u32RxDataPkts, (unsigned)stS.u32RxPlcFrames,
+                (unsigned)stS.u32RxMicWrites, (unsigned)stS.u32RxJitterDrops);
     af__audio_publish_bound(DM_FALSE, 0u, AF_AUD_STATUS_OK);
   }
 }

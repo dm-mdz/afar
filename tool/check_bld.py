@@ -30,6 +30,7 @@ from check_bld_rules import (  # noqa: E402
     HEADER_DECL_RE,
     INCLUDE_RE,
     LEGACY_MULTI_PARAM_FUNCS,
+    LINUX_HDR_RE,
     MAX_FUNC_PARAMS,
     PRIVATE_API_RE,
     UV_INC_RE,
@@ -315,6 +316,13 @@ def check_version_and_deploy_target(root: Path, errs: list) -> None:
         if mt and mt.group(1) != ver:
             errs.append(f"[T-DE-01] script/export-oss.sh: README title v{mt.group(1)} != AF_VERSION {ver!r}")
 
+    deb_sh = root / "packaging" / "linux" / "build_deb.sh"
+    if deb_sh.is_file():
+        dtxt = deb_sh.read_text(encoding="utf-8", errors="replace")
+        m_deb = re.search(r'^\s*AF_DEB_VER(?:_FALLBACK)?="(\d+\.\d+\.\d+)"', dtxt, re.M)
+        if m_deb and m_deb.group(1) != ver:
+            errs.append(f"[T-DE-01] packaging/linux/build_deb.sh: version {m_deb.group(1)!r} != AF_VERSION {ver!r}")
+
 
 def _scan_af_refs(path: Path, ref_bucket: dict) -> None:
     """Count non-definition af_* identifier references in a source file."""
@@ -545,6 +553,7 @@ def check_repo(root: Path, check_vendor_ui: bool = True, stats_out: dict = None)
             if rel.startswith("src/"):
                 in_plat = rel.startswith("src/plat/")
                 in_win_plat = rel.startswith("src/plat/win/")
+                in_lin_plat = rel.startswith("src/plat/linux/")
                 in_priv = rel.startswith("src/plat/mac/private/")
                 if p.suffix == ".m" and not in_plat:
                     errs.append(f"[T-AF-BLD-02] {rel}: .m file forbidden outside src/plat/ and shell/")
@@ -552,6 +561,8 @@ def check_repo(root: Path, check_vendor_ui: bool = True, stats_out: dict = None)
                     errs.append(f"[T-AF-BLD-02] {rel}: Apple framework import forbidden outside src/plat/")
                 if not in_win_plat and WIN_HDR_RE.search(no_comments):
                     errs.append(f"[T-WIN-L0-01] {rel}: Windows system header forbidden outside src/plat/win/")
+                if not in_lin_plat and LINUX_HDR_RE.search(no_comments):
+                    errs.append(f"[T-LIN-L0-01] {rel}: Linux system header forbidden outside src/plat/linux/")
                 if not in_priv and PRIVATE_API_RE.search(no_comments):
                     errs.append(f"[T-AF-BLD-02] {rel}: private Apple API forbidden outside src/plat/mac/private/")
 

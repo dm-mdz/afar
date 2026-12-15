@@ -29,7 +29,6 @@
 #define AF_VT_NORM_MAX_QP           36
 #define AF_VT_SHARP_MAX_QP          22
 #define AF_VT_PS_CACHE_MAX          512u
-#define AF_VT_DROP_LOG_MIN_NS       1000000000ULL
 #define AF_PLAT_PHYS_MOUSE_GUARD_NS 180000000ULL
 #define AF_PLAT_CUR_POLL_NS         (50ULL * NSEC_PER_MSEC)
 
@@ -60,12 +59,13 @@ typedef struct af__vt_ps_cache
   uint8 aau8Ps[3][AF_VT_PS_CACHE_MAX];
 } af__vt_ps_cache_st;
 
+af__plat_stream_diag_st g_stAfPsDiag;
 static bool_t g_bAfVtSharpQp = DM_FALSE;
 static uint32 g_u32AfVtMaxBps = 16000000u;
 static af__vt_ps_cache_st g_stAfVtPsCache;
 static id<NSObject> g_oAfActivity = nil;
-static _Atomic uint64 g_u64AfVtDropCnt = 0u;
 static _Atomic uint64 g_u64AfVtLastDropLogNs = 0u;
+static _Atomic uint64 g_u64AfVtLastErrLogNs = 0u;
 static _Atomic uint64 g_u64AfRemoteInNs = 0u;
 static _Atomic bool_t g_bAfHostCurVis = DM_TRUE;
 static _Atomic bool_t g_bAfNoCursorMode = DM_FALSE;
@@ -302,16 +302,71 @@ void af__ps_activity_end(void)
 
 static void af__ps_vt_note_drop(void)
 {
-  uint64 u64Cnt = atomic_fetch_add(&g_u64AfVtDropCnt, 1u) + 1u;
-  uint64 u64NowNs = dm_hrtime();
-  uint64 u64PrevNs = atomic_load(&g_u64AfVtLastDropLogNs);
-
-  if (((0u == u64PrevNs) ||
-       ((u64NowNs >= u64PrevNs) && ((u64NowNs - u64PrevNs) >= AF_VT_DROP_LOG_MIN_NS))) &&
-      atomic_compare_exchange_strong(&g_u64AfVtLastDropLogNs, &u64PrevNs, u64NowNs))
+  af_diag_inc(&g_stAfPsDiag.u64FramesDrop);
+  if (af_diag_warn_allow(&g_u64AfVtLastDropLogNs, AF_DIAG_WARN_WIN_NS))
   {
-    DM_LOG_WARN("VT encoder dropped frame (total=%llu)", (unsigned long long)u64Cnt);
+    DM_LOG_WARN("VT encoder dropped frame (total=%llu)",
+                (unsigned long long)af_diag_load(&g_stAfPsDiag.u64FramesDrop));
   }
+}
+
+static void af__ps_vt_note_err(dm_in const char *pcStep, dm_in OSStatus iSt)
+{
+  af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+  if (af_diag_warn_allow(&g_u64AfVtLastErrLogNs, AF_DIAG_WARN_WIN_NS))
+  {
+    DM_LOG_WARN("VT %s failed status=%d (total_err=%llu)", pcStep, (int)iSt,
+                (unsigned long long)af_diag_load(&g_stAfPsDiag.u64ErrCnt));
+  }
+}
+
+static void af__ps_diag_reset(dm_in uint16 u16W, dm_in uint16 u16H, dm_in bool_t b444,
+                              dm_in uint32 u32InitBps, dm_in uint32 u32MaxBps)
+{
+  memset(&g_stAfPsDiag, 0, sizeof(g_stAfPsDiag));
+  atomic_store_explicit(&g_stAfPsDiag.u32EncW, u16W, memory_order_relaxed);
+  atomic_store_explicit(&g_stAfPsDiag.u32EncH, u16H, memory_order_relaxed);
+  atomic_store_explicit(&g_stAfPsDiag.bChroma444, b444 ? DM_TRUE : DM_FALSE, memory_order_relaxed);
+  atomic_store_explicit(&g_stAfPsDiag.bActive, DM_TRUE, memory_order_relaxed);
+  atomic_store_explicit(&g_u64AfVtLastDropLogNs, 0ULL, memory_order_relaxed);
+  atomic_store_explicit(&g_u64AfVtLastErrLogNs, 0ULL, memory_order_relaxed);
+  DM_LOG_INFO("mac_vt ready %ux%u 444=%d bps=%u/%u", (unsigned)u16W, (unsigned)u16H, (int)b444,
+              (unsigned)u32InitBps, (unsigned)u32MaxBps);
+}
+
+void af__ps_diag_log_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_in bool_t bEff444,
+                           dm_in int iErr)
+{
+  if (NULL == pstCfg) { return; }
+  if (DM_SUCCESS == iErr)
+  {
+    DM_LOG_INFO("mac_stream started gen=%llu disp=%u %ux%u@%u 444=%d nocursor=%d",
+                (unsigned long long)pstCfg->u64Gen, (unsigned)pstCfg->u32DispId,
+                (unsigned)pstCfg->u16EncW, (unsigned)pstCfg->u16EncH, (unsigned)pstCfg->u16Fps,
+                (int)bEff444, (int)pstCfg->bNoCursor);
+    return;
+  }
+  af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+  DM_LOG_WARN("mac_stream start failed gen=%llu disp=%u rc=%d",
+              (unsigned long long)pstCfg->u64Gen, (unsigned)pstCfg->u32DispId, iErr);
+}
+
+void af_plat_stream_diag_get(dm_out af_plat_stream_diag_st *pstOut)
+{
+  if (NULL == pstOut) { return; }
+  memset(pstOut, 0, sizeof(*pstOut));
+  pstOut->u64FramesCap = af_diag_load(&g_stAfPsDiag.u64FramesCap);
+  pstOut->u64FramesEnc = af_diag_load(&g_stAfPsDiag.u64FramesEnc);
+  pstOut->u64FramesDrop = af_diag_load(&g_stAfPsDiag.u64FramesDrop);
+  pstOut->u64IdrReq = af_diag_load(&g_stAfPsDiag.u64IdrReq);
+  pstOut->u64IdrOut = af_diag_load(&g_stAfPsDiag.u64IdrOut);
+  pstOut->u64IdleSharp = af_diag_load(&g_stAfPsDiag.u64IdleSharp);
+  pstOut->u64SwitchCnt = af_diag_load(&g_stAfPsDiag.u64SwitchCnt);
+  pstOut->u64ErrCnt = af_diag_load(&g_stAfPsDiag.u64ErrCnt);
+  pstOut->u32EncW = atomic_load_explicit(&g_stAfPsDiag.u32EncW, memory_order_relaxed);
+  pstOut->u32EncH = atomic_load_explicit(&g_stAfPsDiag.u32EncH, memory_order_relaxed);
+  pstOut->bActive = atomic_load_explicit(&g_stAfPsDiag.bActive, memory_order_relaxed);
+  pstOut->bChroma444 = atomic_load_explicit(&g_stAfPsDiag.bChroma444, memory_order_relaxed);
 }
 
 static bool_t af__ps_emit_is_current(dm_in uint64 u64Gen, dm_in uint64 u64Rev)
@@ -397,14 +452,8 @@ static bool_t af__ps_emit_config(dm_in const af__ps_emit_ctx_st *pstCtx,
   {
     return DM_FALSE;
   }
-  af_dp_vid_config_t stCfg = {pstCtx->u16EncW,
-                              pstCtx->u16EncH,
-                              apu8Ps[0],
-                              (uint16)auLen[0],
-                              apu8Ps[1],
-                              (uint16)auLen[1],
-                              apu8Ps[2],
-                              (uint16)auLen[2]};
+  af_dp_vid_config_t stCfg = {pstCtx->u16EncW, pstCtx->u16EncH, apu8Ps[0], (uint16)auLen[0],
+                              apu8Ps[1], (uint16)auLen[1], apu8Ps[2], (uint16)auLen[2]};
   if (AF_DP_OK != af_dp_vid_config_encode(&stCfg, pu8Buf, uNeed, &uOut))
   {
     dm_free_tag(pu8Buf);
@@ -462,6 +511,7 @@ static void af__ps_emit_sample(dm_in const af__ps_emit_ctx_st *pstCtx,
                                   u32CurFlags | (pstCtx->bEff444 ? AF_VFLAG_CHROMA_444 : 0u),
                               u64CapUs, pu8Data, (uint32)uLen};
   pstCtx->pfOnFrame(&stF, pstCtx->pvUser);
+  if (bKey) { af_diag_inc(&g_stAfPsDiag.u64IdrOut); }
   if (bKey && (atomic_load(&g_u64PsFirstKeyRev) != pstCtx->u64Rev) &&
       af__ps_emit_is_current(pstCtx->u64Gen, pstCtx->u64Rev))
   {
@@ -576,6 +626,8 @@ int af__ps_vt_create(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_t *p
                                             NULL, NULL, NULL, NULL, &pVt)) ||
        (NULL == pVt)))
   {
+    af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+    DM_LOG_WARN("mac_vt create failed %ux%u", (unsigned)pstCfg->u16EncW, (unsigned)pstCfg->u16EncH);
     return DM_FAILD;
   }
   (void)VTSessionSetProperty(pVt, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
@@ -616,6 +668,8 @@ int af__ps_vt_create(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_t *p
   af__ps_vt_apply_bitrate(pVt, u32InitBps, af__ps_vt_calc_peak(u32InitBps, u32MaxBps));
   if (noErr != VTCompressionSessionPrepareToEncodeFrames(pVt))
   {
+    af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+    DM_LOG_WARN("mac_vt prepare failed %ux%u", (unsigned)pstCfg->u16EncW, (unsigned)pstCfg->u16EncH);
     VTCompressionSessionInvalidate(pVt);
     CFRelease(pVt);
     return DM_FAILD;
@@ -623,8 +677,7 @@ int af__ps_vt_create(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_t *p
   g_stAfPs.pVt = pVt;
   g_stAfPs.bEff444 = bEff444;
   g_stAfPs.u64LastPtsUs = 0u;
-  atomic_store(&g_u64AfVtDropCnt, 0u);
-  atomic_store(&g_u64AfVtLastDropLogNs, 0u);
+  af__ps_diag_reset(pstCfg->u16EncW, pstCfg->u16EncH, bEff444, u32InitBps, u32MaxBps);
   *pbEff444 = bEff444;
   return DM_SUCCESS;
 }
@@ -665,6 +718,9 @@ void af__ps_vt_encode_buf(dm_in CVPixelBufferRef pBuf, dm_in bool_t bForceKey,
                                .pfOnSource = g_stAfPs.stCfg.pfOnSource,
                                .stView = g_stAfPs.stView,
                                .pvUser = g_stAfPs.stCfg.pvUser};
+  af_diag_inc(&g_stAfPsDiag.u64FramesEnc);
+  if (bSendKey) { af_diag_inc(&g_stAfPsDiag.u64IdrReq); }
+  if (bWantSharp) { af_diag_inc(&g_stAfPsDiag.u64IdleSharp); }
   @autoreleasepool
   {
     NSDictionary *oProps =
@@ -675,7 +731,7 @@ void af__ps_vt_encode_buf(dm_in CVPixelBufferRef pBuf, dm_in bool_t bForceKey,
     OSStatus rc = VTCompressionSessionEncodeFrameWithOutputHandler(
         g_stAfPs.pVt, pBuf, stPts, stDur, pProps, NULL,
         ^(OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
-          if (status != noErr) { af__ps_on_sc_error(stCtx.u64Gen, stCtx.u64Rev, (int)status); return; }
+          if (status != noErr) { af__ps_vt_note_err("output", status); af__ps_on_sc_error(stCtx.u64Gen, stCtx.u64Rev, (int)status); return; }
           if (flags & kVTEncodeInfo_FrameDropped) { af__ps_vt_note_drop(); return; }
           if (!sample) { return; }
           CFRetain(sample);
@@ -687,12 +743,13 @@ void af__ps_vt_encode_buf(dm_in CVPixelBufferRef pBuf, dm_in bool_t bForceKey,
             CFRelease(sample);
           });
         });
-    if (rc != noErr) { af__ps_on_sc_error(stCtx.u64Gen, stCtx.u64Rev, (int)rc); }
+    if (rc != noErr) { af__ps_vt_note_err("submit", rc); af__ps_on_sc_error(stCtx.u64Gen, stCtx.u64Rev, (int)rc); }
   }
 }
 
 void af__ps_vt_teardown_locked(void)
 {
+  bool_t bWasActive = atomic_exchange_explicit(&g_stAfPsDiag.bActive, DM_FALSE, memory_order_relaxed);
   atomic_store(&g_u64PsRev, AF_PLAT_REV_NONE);
   atomic_store(&g_u64PsFirstKeyRev, AF_PLAT_REV_NONE);
   if (NULL != g_stAfPs.pVt)
@@ -705,6 +762,18 @@ void af__ps_vt_teardown_locked(void)
   dispatch_sync(af__ps_emit_queue(), ^{
     memset(&g_stAfVtPsCache, 0, sizeof(g_stAfVtPsCache));
   });
+  if (bWasActive)
+  {
+    af_plat_stream_diag_st stS;
+    af_plat_stream_diag_get(&stS);
+    DM_LOG_INFO("mac_stream stop summary: cap=%llu enc=%llu drop=%llu idr=%llu/%llu sharp=%llu "
+                "sw=%llu err=%llu %ux%u 444=%d",
+                (unsigned long long)stS.u64FramesCap, (unsigned long long)stS.u64FramesEnc,
+                (unsigned long long)stS.u64FramesDrop, (unsigned long long)stS.u64IdrReq,
+                (unsigned long long)stS.u64IdrOut, (unsigned long long)stS.u64IdleSharp,
+                (unsigned long long)stS.u64SwitchCnt, (unsigned long long)stS.u64ErrCnt,
+                (unsigned)stS.u32EncW, (unsigned)stS.u32EncH, (int)stS.bChroma444);
+  }
   if (NULL != g_stAfPs.pLastBuf)
   {
     CVPixelBufferRelease(g_stAfPs.pLastBuf);
