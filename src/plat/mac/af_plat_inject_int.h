@@ -37,7 +37,40 @@ typedef struct af_mac_touch_probe_meta
   bool_t bAxPermDenied;
 } af_mac_touch_probe_meta_st;
 
+typedef enum af_mac_ptr_ev_kind
+{
+  AF_MAC_PTR_EV_MOUSE = 1,
+  AF_MAC_PTR_EV_DRAG = 2,
+  AF_MAC_PTR_EV_SCROLL = 3,
+  AF_MAC_PTR_EV_TABLET_PROX = 4,
+  AF_MAC_PTR_EV_PENCIL = 5
+} af_mac_ptr_ev_kind_et;
+
+typedef struct af_mac_ptr_ev_info
+{
+  af_mac_ptr_ev_kind_et eKind;
+  uint32 u32CgType;
+  int32 i32SrcStateId;
+  bool_t bNonNullSrc;
+  uint32 u32Tap;
+  uint64 u64Flags;
+  double dX;
+  double dY;
+  int32 i32Dx;
+  int32 i32Dy;
+  int64 i64Phase;
+  int64 i64MomPhase;
+} af_mac_ptr_ev_info_st;
+
 typedef void (*af_mac_synth_ev_hook_fn)(dm_in const af_mac_synth_ev_info_st *pstInfo);
+typedef void (*af_mac_ptr_ev_hook_fn)(dm_in const af_mac_ptr_ev_info_st *pstInfo);
+
+void *af_mac_hid_event_source(void);
+uint64 af_mac_hid_flags_state(void);
+void af_mac_ptr_post_hid(dm_in void *pvSrc, dm_in void *pvEv,
+                         dm_in af_mac_ptr_ev_kind_et eKind);
+void af_mac_inject_set_ptr_hook(dm_in af_mac_ptr_ev_hook_fn pfHook);
+void af_mac_inject_set_hid_flags_override(dm_in bool_t bEnable, dm_in uint64 u64Flags);
 
 void af_mac_inj_inc_key(void);
 void af_mac_inj_note_fail(dm_in const char *pcOp);

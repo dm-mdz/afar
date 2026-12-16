@@ -23,6 +23,8 @@
 #import <Foundation/Foundation.h>
 
 #include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
 #include <string.h>
 
 /* ============================ 权限、显示器边界与安全输入 ============================ */
@@ -124,6 +126,11 @@ typedef struct af__mac_scroll_state
   uint64 u64LastFlags;
 } af__mac_scroll_state_st;
 
+static pthread_mutex_t g_stAfMacPtrMtx = PTHREAD_MUTEX_INITIALIZER;
+static _Atomic uintptr_t g_uptrAfMacHidSrc = 0u;
+static af_mac_ptr_ev_hook_fn g_pfMacPtrHook = NULL;
+static bool_t g_bMacHidFlagsOverride = DM_FALSE;
+static uint64 g_u64MacHidFlagsOverride = 0u;
 static af__mac_inj_diag_st g_stAfMacInjDiag;
 static af__mac_click_state_st g_stAfMacClick;
 static pthread_mutex_t g_stAfMacScrollMtx = PTHREAD_MUTEX_INITIALIZER;
@@ -131,6 +138,95 @@ static af__mac_scroll_state_st g_stAfMacScroll;
 static dispatch_queue_t g_oScrollQ = nil;
 static dispatch_source_t g_oScrollTimer = nil;
 static uint64 g_u64ScrollTimerGen = 0u;
+
+void *af_mac_hid_event_source(void)
+{
+  uintptr_t uSrc = atomic_load_explicit(&g_uptrAfMacHidSrc, memory_order_acquire);
+  CGEventSourceRef pSrc = NULL;
+
+  if (0u != uSrc) { return (void *)uSrc; }
+  pthread_mutex_lock(&g_stAfMacPtrMtx);
+  uSrc = atomic_load_explicit(&g_uptrAfMacHidSrc, memory_order_relaxed);
+  if (0u == uSrc)
+  {
+    pSrc = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    if (NULL != pSrc)
+    {
+      uSrc = (uintptr_t)pSrc;
+      atomic_store_explicit(&g_uptrAfMacHidSrc, uSrc, memory_order_release);
+    }
+  }
+  pthread_mutex_unlock(&g_stAfMacPtrMtx);
+  return (void *)uSrc;
+}
+
+uint64 af_mac_hid_flags_state(void)
+{
+  bool_t bOv = DM_FALSE;
+  uint64 u64Flags = 0u;
+
+  pthread_mutex_lock(&g_stAfMacPtrMtx);
+  bOv = g_bMacHidFlagsOverride;
+  u64Flags = g_u64MacHidFlagsOverride;
+  pthread_mutex_unlock(&g_stAfMacPtrMtx);
+  if (bOv) { return u64Flags; }
+  return (uint64)CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState);
+}
+
+void af_mac_inject_set_ptr_hook(dm_in af_mac_ptr_ev_hook_fn pfHook)
+{
+  pthread_mutex_lock(&g_stAfMacPtrMtx);
+  g_pfMacPtrHook = pfHook;
+  pthread_mutex_unlock(&g_stAfMacPtrMtx);
+}
+
+void af_mac_inject_set_hid_flags_override(dm_in bool_t bEnable, dm_in uint64 u64Flags)
+{
+  pthread_mutex_lock(&g_stAfMacPtrMtx);
+  g_bMacHidFlagsOverride = bEnable;
+  g_u64MacHidFlagsOverride = u64Flags;
+  pthread_mutex_unlock(&g_stAfMacPtrMtx);
+}
+
+void af_mac_ptr_post_hid(dm_in void *pvSrc, dm_in void *pvEv,
+                         dm_in af_mac_ptr_ev_kind_et eKind)
+{
+  af_mac_ptr_ev_hook_fn pfHook = NULL;
+  CGEventRef pEv = (CGEventRef)pvEv;
+
+  if (NULL == pEv) { return; }
+  pthread_mutex_lock(&g_stAfMacPtrMtx);
+  pfHook = g_pfMacPtrHook;
+  pthread_mutex_unlock(&g_stAfMacPtrMtx);
+  if (NULL != pfHook)
+  {
+    af_mac_ptr_ev_info_st stInfo;
+    CGPoint stPt = CGEventGetLocation(pEv);
+
+    memset(&stInfo, 0, sizeof(stInfo));
+    stInfo.eKind = eKind;
+    stInfo.u32CgType = (uint32)CGEventGetType(pEv);
+    stInfo.bNonNullSrc = (NULL != pvSrc) ? DM_TRUE : DM_FALSE;
+    stInfo.i32SrcStateId = (NULL != pvSrc)
+                               ? (int32)CGEventSourceGetSourceStateID((CGEventSourceRef)pvSrc)
+                               : -2;
+    stInfo.u32Tap = (uint32)kCGHIDEventTap;
+    stInfo.u64Flags = (uint64)CGEventGetFlags(pEv);
+    stInfo.dX = (double)stPt.x;
+    stInfo.dY = (double)stPt.y;
+    if (AF_MAC_PTR_EV_SCROLL == eKind)
+    {
+      stInfo.i32Dx = (int32)CGEventGetIntegerValueField(pEv, kCGScrollWheelEventPointDeltaAxis2);
+      stInfo.i32Dy = (int32)CGEventGetIntegerValueField(pEv, kCGScrollWheelEventPointDeltaAxis1);
+      stInfo.i64Phase = (int64)CGEventGetIntegerValueField(pEv, kCGScrollWheelEventScrollPhase);
+      stInfo.i64MomPhase =
+          (int64)CGEventGetIntegerValueField(pEv, kCGScrollWheelEventMomentumPhase);
+    }
+    pfHook(&stInfo);
+    return;
+  }
+  CGEventPost(kCGHIDEventTap, pEv);
+}
 
 void af_mac_inj_inc_key(void)
 {
@@ -180,6 +276,7 @@ void af_mac_click_state_reset(void)
   g_stAfMacScroll.u64LastFlags = 0u;
   g_stAfMacScroll.u64Gen++;
   pthread_mutex_unlock(&g_stAfMacScrollMtx);
+  af_plat_inject_flags(0u);
 }
 
 int64 af_mac_click_state_next(dm_in uint8 u8Kind, dm_in uint8 u8Btn, dm_in double dX,
@@ -245,16 +342,19 @@ static void af__mac_mouse_align_move(dm_in const af_inject_mouse_st *pstEv)
 {
   double dDx = pstEv->dX - g_stAfMacClick.dPosX;
   double dDy = pstEv->dY - g_stAfMacClick.dPosY;
+  CGEventSourceRef pSrc = NULL;
   CGEventRef pMove = NULL;
 
   if ((!g_stAfMacClick.bHasLastPos) || (((dDx * dDx) + (dDy * dDy)) < AF_MAC_ALIGN_DIST2_PT))
   { return; }
-  pMove = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(pstEv->dX, pstEv->dY),
+  pSrc = (CGEventSourceRef)af_mac_hid_event_source();
+  if (NULL == pSrc) { af_mac_inj_note_fail("mouse_src"); return; }
+  pMove = CGEventCreateMouseEvent(pSrc, kCGEventMouseMoved, CGPointMake(pstEv->dX, pstEv->dY),
                                   kCGMouseButtonLeft);
   if (NULL != pMove)
   {
     CGEventSetFlags(pMove, (CGEventFlags)pstEv->u64Flags);
-    CGEventPost(kCGHIDEventTap, pMove);
+    af_mac_ptr_post_hid(pSrc, pMove, AF_MAC_PTR_EV_MOUSE);
     CFRelease(pMove);
   }
 }
@@ -291,6 +391,7 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
 {
   CGMouseButton eBtn = kCGMouseButtonLeft;
   CGEventType eType = kCGEventMouseMoved;
+  CGEventSourceRef pSrc = NULL;
   CGEventRef pEv = NULL;
 
   if (NULL == pstEv) { return; }
@@ -300,13 +401,11 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
     af_mac_inj_check_ax();
     af__mac_mouse_align_move(pstEv);
   }
+  pSrc = (CGEventSourceRef)af_mac_hid_event_source();
+  if (NULL == pSrc) { af_mac_inj_note_fail("mouse_src"); return; }
   eType = af__mouse_event_type(pstEv->u8Kind, pstEv->u8Btn, &eBtn);
-  pEv = CGEventCreateMouseEvent(NULL, eType, CGPointMake(pstEv->dX, pstEv->dY), eBtn);
-  if (NULL == pEv)
-  {
-    af_mac_inj_note_fail("mouse");
-    return;
-  }
+  pEv = CGEventCreateMouseEvent(pSrc, eType, CGPointMake(pstEv->dX, pstEv->dY), eBtn);
+  if (NULL == pEv) { af_mac_inj_note_fail("mouse"); return; }
   if ((pstEv->u8Kind >= 1u) && (pstEv->u8Kind <= 3u))
   {
     int64 i64Click = af__mac_mouse_update_click(pstEv);
@@ -319,7 +418,7 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
     CGEventSetIntegerValueField(pEv, kCGMouseEventDeltaY, (int64_t)pstEv->i32DeltaY);
   }
   CGEventSetFlags(pEv, (CGEventFlags)pstEv->u64Flags);
-  CGEventPost(kCGHIDEventTap, pEv);
+  af_mac_ptr_post_hid(pSrc, pEv, (3u == pstEv->u8Kind) ? AF_MAC_PTR_EV_DRAG : AF_MAC_PTR_EV_MOUSE);
   CFRelease(pEv);
   g_stAfMacClick.bHasLastPos = DM_TRUE;
   g_stAfMacClick.dPosX = pstEv->dX;
@@ -357,17 +456,16 @@ int64 af_mac_scroll_phase_next(dm_in uint64 u64NowMs)
 static void af__post_scroll_event(dm_in int32 i32Dx, dm_in int32 i32Dy, dm_in uint64 u64Flags,
                                   dm_in int64 i64Phase)
 {
-  CGEventRef pEv = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2u, i32Dy, i32Dx);
+  CGEventSourceRef pSrc = (CGEventSourceRef)af_mac_hid_event_source();
+  CGEventRef pEv = NULL;
 
-  if (NULL == pEv)
-  {
-    af_mac_inj_note_fail("scroll");
-    return;
-  }
+  if (NULL == pSrc) { af_mac_inj_note_fail("scroll_src"); return; }
+  pEv = CGEventCreateScrollWheelEvent(pSrc, kCGScrollEventUnitPixel, 2u, i32Dy, i32Dx);
+  if (NULL == pEv) { af_mac_inj_note_fail("scroll"); return; }
   CGEventSetIntegerValueField(pEv, kCGScrollWheelEventIsContinuous, 1);
   CGEventSetIntegerValueField(pEv, kCGScrollWheelEventScrollPhase, (int64_t)i64Phase);
   CGEventSetFlags(pEv, (CGEventFlags)u64Flags);
-  CGEventPost(kCGHIDEventTap, pEv);
+  af_mac_ptr_post_hid(pSrc, pEv, AF_MAC_PTR_EV_SCROLL);
   CFRelease(pEv);
 }
 
@@ -442,22 +540,23 @@ void af_plat_inject_scroll(dm_in int32 i32Dx, dm_in int32 i32Dy, dm_in uint64 u6
 
 static void af__post_tablet_prox(dm_in bool_t bEnter, dm_in uint64 u64Flags)
 {
-  CGEventRef pProx = CGEventCreate(NULL);
+  CGEventSourceRef pSrc = (CGEventSourceRef)af_mac_hid_event_source();
+  CGEventRef pProx = NULL;
 
-  if (NULL == pProx)
-  {
-    return;
-  }
+  if (NULL == pSrc) { af_mac_inj_note_fail("tablet_prox_src"); return; }
+  pProx = CGEventCreate(pSrc);
+  if (NULL == pProx) { return; }
   CGEventSetType(pProx, kCGEventTabletProximity);
   CGEventSetIntegerValueField(pProx, kCGTabletProximityEventEnterProximity, bEnter ? 1 : 0);
   CGEventSetIntegerValueField(pProx, kCGTabletProximityEventPointerType, 1);
   CGEventSetFlags(pProx, (CGEventFlags)u64Flags);
-  CGEventPost(kCGHIDEventTap, pProx);
+  af_mac_ptr_post_hid(pSrc, pProx, AF_MAC_PTR_EV_TABLET_PROX);
   CFRelease(pProx);
 }
 
 void af_plat_inject_pencil(dm_in const af_inject_pencil_st *pstEv)
 {
+  CGEventSourceRef pSrc = NULL;
   CGEventType eType = kCGEventMouseMoved;
   CGEventRef pEv = NULL;
 
@@ -473,7 +572,9 @@ void af_plat_inject_pencil(dm_in const af_inject_pencil_st *pstEv)
   else if ((AF_PENCIL_UP == pstEv->u8Phase) || (AF_PENCIL_CANCEL == pstEv->u8Phase))
   { eType = kCGEventLeftMouseUp; }
 
-  pEv = CGEventCreateMouseEvent(NULL, eType, CGPointMake(pstEv->dX, pstEv->dY), kCGMouseButtonLeft);
+  pSrc = (CGEventSourceRef)af_mac_hid_event_source();
+  if (NULL == pSrc) { af_mac_inj_note_fail("pencil_src"); return; }
+  pEv = CGEventCreateMouseEvent(pSrc, eType, CGPointMake(pstEv->dX, pstEv->dY), kCGMouseButtonLeft);
   if (NULL != pEv)
   {
     CGEventSetIntegerValueField(pEv, kCGMouseEventSubtype, kCGEventMouseSubtypeTabletPoint);
@@ -481,11 +582,8 @@ void af_plat_inject_pencil(dm_in const af_inject_pencil_st *pstEv)
     CGEventSetDoubleValueField(pEv, kCGTabletEventTiltX, (double)pstEv->fTiltX);
     CGEventSetDoubleValueField(pEv, kCGTabletEventTiltY, (double)pstEv->fTiltY);
     CGEventSetFlags(pEv, (CGEventFlags)pstEv->u64Flags);
-    CGEventPost(kCGHIDEventTap, pEv);
+    af_mac_ptr_post_hid(pSrc, pEv, AF_MAC_PTR_EV_PENCIL);
     CFRelease(pEv);
   }
-  if (pstEv->bExitProx)
-  {
-    af__post_tablet_prox(DM_FALSE, pstEv->u64Flags);
-  }
+  if (pstEv->bExitProx) { af__post_tablet_prox(DM_FALSE, pstEv->u64Flags); }
 }

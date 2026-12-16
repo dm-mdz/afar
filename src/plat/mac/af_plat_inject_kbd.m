@@ -169,17 +169,6 @@ static bool_t af__has_key_hook(void)
   return bHas;
 }
 
-static CGEventSourceRef af__kbd_event_source(void)
-{
-  static dispatch_once_t tOnce;
-  static CGEventSourceRef pSrc = NULL;
-
-  dispatch_once(&tOnce, ^{
-    pSrc = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
-  });
-  return pSrc;
-}
-
 uint64 af_mac_hid_extra_key_flags(dm_in uint16 u16Hid)
 {
   if ((u16Hid >= AF_HID_KEY_RIGHT) && (u16Hid <= AF_HID_KEY_UP))
@@ -243,6 +232,7 @@ static void af__post_key_ev(dm_in CGKeyCode u16Vk, dm_in bool_t bDown, dm_in uin
                             dm_in bool_t bFlagsChanged)
 {
   af_mac_key_ev_hook_fn pfHook = NULL;
+  CGEventSourceRef pSrc = NULL;
   CGEventRef pEv = NULL;
 
   pthread_mutex_lock(&g_stAfMacModMtx);
@@ -253,7 +243,13 @@ static void af__post_key_ev(dm_in CGKeyCode u16Vk, dm_in bool_t bDown, dm_in uin
     pfHook((uint16)u16Vk, bDown, u64Flags, bFlagsChanged);
     return;
   }
-  pEv = CGEventCreateKeyboardEvent(af__kbd_event_source(), u16Vk, bDown ? true : false);
+  pSrc = (CGEventSourceRef)af_mac_hid_event_source();
+  if (NULL == pSrc)
+  {
+    af_mac_inj_note_fail("key_src");
+    return;
+  }
+  pEv = CGEventCreateKeyboardEvent(pSrc, u16Vk, bDown ? true : false);
   if (NULL == pEv)
   {
     af_mac_inj_note_fail("key");
@@ -411,10 +407,16 @@ static void af__post_uni_unit(dm_in CGEventSourceRef pSrc, dm_in const uint16 *p
 
 void af_plat_inject_unicode(dm_in const uint16 *pu16Units, dm_in size_t uCount)
 {
-  CGEventSourceRef pSrc = af__kbd_event_source();
+  CGEventSourceRef pSrc = NULL;
   size_t i = 0u;
 
   if ((NULL == pu16Units) || (0u == uCount) || (uCount > 20u)) { return; }
+  pSrc = (CGEventSourceRef)af_mac_hid_event_source();
+  if (NULL == pSrc)
+  {
+    af_mac_inj_note_fail("unicode_src");
+    return;
+  }
   af_mac_inj_inc_key();
   while (i < uCount)
   {

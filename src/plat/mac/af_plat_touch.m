@@ -163,17 +163,26 @@ static void af__rec_hold_timer(dm_in bool_t bStart, dm_in uint32 u32DelayMs, dm_
 static void af__post_mouse_ev(dm_in CGEventType eType, dm_in CGMouseButton eBtn,
                               dm_in CGPoint stPt, dm_in int64 i64ClickState)
 {
-  CGEventRef pEv = CGEventCreateMouseEvent(NULL, eType, stPt, eBtn);
+  CGEventSourceRef pSrc = (CGEventSourceRef)af_mac_hid_event_source();
+  CGEventRef pEv = NULL;
+
+  if (NULL == pSrc) { af__touch_note_fail("mouse_src"); return; }
+  pEv = CGEventCreateMouseEvent(pSrc, eType, stPt, eBtn);
   if (!af__touch_ev_ok(pEv, "mouse_ev")) { return; }
   if (i64ClickState > 0) { CGEventSetIntegerValueField(pEv, kCGMouseEventClickState, (int64_t)i64ClickState); }
-  CGEventPost(kCGHIDEventTap, pEv);
+  CGEventSetFlags(pEv, (CGEventFlags)af_mac_hid_flags_state());
+  af_mac_ptr_post_hid(pSrc, pEv, AF_MAC_PTR_EV_MOUSE);
   CFRelease(pEv);
 }
 
 static void af__post_touch_drag_ev(dm_in CGEventType eType, dm_in CGPoint stPt,
                                    dm_in int64 i64EvNum, dm_in int64 i64Dx, dm_in int64 i64Dy)
 {
-  CGEventRef pEv = CGEventCreateMouseEvent(NULL, eType, stPt, kCGMouseButtonLeft);
+  CGEventSourceRef pSrc = (CGEventSourceRef)af_mac_hid_event_source();
+  CGEventRef pEv = NULL;
+
+  if (NULL == pSrc) { af__touch_note_fail("drag_src"); return; }
+  pEv = CGEventCreateMouseEvent(pSrc, eType, stPt, kCGMouseButtonLeft);
   if (!af__touch_ev_ok(pEv, "drag_ev")) { return; }
   CGEventSetIntegerValueField(pEv, kCGMouseEventClickState, (int64_t)g_i64TouchDragClick);
   CGEventSetIntegerValueField(pEv, kCGMouseEventNumber, (int64_t)i64EvNum);
@@ -182,7 +191,8 @@ static void af__post_touch_drag_ev(dm_in CGEventType eType, dm_in CGPoint stPt,
     CGEventSetIntegerValueField(pEv, kCGMouseEventDeltaX, (int64_t)i64Dx);
     CGEventSetIntegerValueField(pEv, kCGMouseEventDeltaY, (int64_t)i64Dy);
   }
-  CGEventPost(kCGHIDEventTap, pEv);
+  CGEventSetFlags(pEv, (CGEventFlags)af_mac_hid_flags_state());
+  af_mac_ptr_post_hid(pSrc, pEv, AF_MAC_PTR_EV_DRAG);
   CFRelease(pEv);
 }
 
@@ -200,14 +210,19 @@ static void af__post_click_ev(dm_in CGMouseButton eBtn, dm_in CGPoint stPt, dm_i
 static void af__post_scroll_ev(dm_in CGPoint stPt, dm_in int32 i32Dx, dm_in int32 i32Dy,
                                dm_in int64 i64Phase, dm_in int64 i64Mom)
 {
-  CGEventRef pEv = CGEventCreateScrollWheelEvent2(NULL, kCGScrollEventUnitPixel, 2u, i32Dy, i32Dx, 0);
+  CGEventSourceRef pSrc = (CGEventSourceRef)af_mac_hid_event_source();
+  CGEventRef pEv = NULL;
+
+  if (NULL == pSrc) { af__touch_note_fail("scroll_src"); return; }
+  pEv = CGEventCreateScrollWheelEvent2(pSrc, kCGScrollEventUnitPixel, 2u, i32Dy, i32Dx, 0);
   if (!af__touch_ev_ok(pEv, "scroll_ev")) { return; }
   dm_diag_inc(&g_stTouchDiag.u64ScrollEv);
   CGEventSetLocation(pEv, stPt);
   CGEventSetIntegerValueField(pEv, kCGScrollWheelEventIsContinuous, 1);
   CGEventSetIntegerValueField(pEv, kCGScrollWheelEventScrollPhase, (int64_t)i64Phase);
   CGEventSetIntegerValueField(pEv, kCGScrollWheelEventMomentumPhase, (int64_t)i64Mom);
-  CGEventPost(kCGHIDEventTap, pEv);
+  CGEventSetFlags(pEv, (CGEventFlags)af_mac_hid_flags_state());
+  af_mac_ptr_post_hid(pSrc, pEv, AF_MAC_PTR_EV_SCROLL);
   CFRelease(pEv);
 }
 

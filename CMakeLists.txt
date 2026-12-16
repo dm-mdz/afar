@@ -459,6 +459,7 @@ if(NOT AF_WAVE0_ONLY)
 
     if(APPLE)
       af_add_unit_test(test_mac_stream test/mac/test_mac_stream.m af_plat ${AF_DM_LIBS})
+      af_add_unit_test(test_mac_inject test/mac/test_mac_inject.m af_plat ${AF_DM_LIBS})
       af_add_unit_test(test_kbd test/unit/test_kbd.c af_kbd af_base af_plat af_direct_proto ${AF_DM_LIBS})
       af_add_unit_test(test_life test/unit/test_life.c af_shell af_base af_plat af_direct_proto ${AF_DM_LIBS})
       target_include_directories(test_life PRIVATE "${AF_ROOT}/shell")
