@@ -1,0 +1,985 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0100010001000100000001 /* af_ipad_cards.c in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000001 /* af_ipad_cards.c */; };
+		AA0100010001000100000002 /* af_ipad_pair.c in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000002 /* af_ipad_pair.c */; };
+		AA0100010001000100000003 /* af_ipad_unlock.c in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000003 /* af_ipad_unlock.c */; };
+		AA0100010001000100000004 /* AFAppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000004 /* AFAppDelegate.m */; };
+		AA0100010001000100000005 /* AFBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000005 /* AFBridge.m */; };
+		AA0100010001000100000006 /* AFClient.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000006 /* AFClient.m */; };
+		AA0100010001000100000007 /* AFDiscover.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000007 /* AFDiscover.m */; };
+		AA0100010001000100000008 /* AFStore.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000008 /* AFStore.m */; };
+		AA0100010001000100000030 /* AFReviewTracker.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000053 /* AFReviewTracker.m */; };
+		AA0100010001000100000009 /* AFShim.js in Resources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000009 /* AFShim.js */; };
+		AA010001000100010000000A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000000A /* PrivacyInfo.xcprivacy */; };
+		AA010001000100010000000B /* ui in Resources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000000B /* ui */; };
+		AA010001000100010000000C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000000E /* Assets.xcassets */; };
+		AA010001000100010000000D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000000F /* LaunchScreen.storyboard */; };
+		AA010001000100010000002E /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000004D /* InfoPlist.strings */; };
+		AA010001000100010000000E /* af_direct_proto.c in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000012 /* af_direct_proto.c */; };
+		AA01000100010001000000F1 /* af_vid_udp.c in Sources */ = {isa = PBXBuildFile; fileRef = AF01000100010001000000F1 /* af_vid_udp.c */; };
+		AA01000100010001000000F2 /* af_aud_udp.c in Sources */ = {isa = PBXBuildFile; fileRef = AF01000100010001000000F2 /* af_aud_udp.c */; };
+		AA010001000100010000000F /* AFStreamTypes.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000015 /* AFStreamTypes.m */; };
+		AA0100010001000100000010 /* AFStreamCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000016 /* AFStreamCrypto.swift */; };
+		AA0100010001000100000011 /* AFStreamDecoder.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000018 /* AFStreamDecoder.m */; };
+		AA0100010001000100000012 /* AFStreamInput.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000001A /* AFStreamInput.m */; };
+		AA0100010001000100000013 /* AFStreamViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000001C /* AFStreamViewController.m */; };
+		AA0100010001000100000014 /* AFBridgeDirect.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000001E /* AFBridgeDirect.m */; };
+		AA0100010001000100000016 /* AFStreamInputIme.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000027 /* AFStreamInputIme.m */; };
+		AA0100010001000100000017 /* AFStreamCryptoHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000028 /* AFStreamCryptoHelpers.swift */; };
+		AA0100010001000100000018 /* af_ipad_touch.c in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000029 /* af_ipad_touch.c */; };
+		AA0100010001000100000019 /* AFStreamInputTouch.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000002B /* AFStreamInputTouch.m */; };
+		AA010001000100010000001A /* af_ipad_layout.c in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000002D /* af_ipad_layout.c */; };
+		AA010001000100010000001B /* AFBridgeDisplay.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000002E /* AFBridgeDisplay.m */; };
+		AA010001000100010000001C /* AFArrangeCanvasView.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000030 /* AFArrangeCanvasView.m */; };
+		AA010001000100010000001D /* AFArrangeOverlayView.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000032 /* AFArrangeOverlayView.m */; };
+		AA010001000100010000001E /* AFStreamAudioSync.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000034 /* AFStreamAudioSync.m */; };
+		AA010001000100010000001F /* AFStreamAudioEngine.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000036 /* AFStreamAudioEngine.m */; };
+		AA010001000100010000002F /* AFStreamMicCapture.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000051 /* AFStreamMicCapture.m */; };
+		AA0100010001000100000020 /* AFStreamAudioCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000037 /* AFStreamAudioCrypto.swift */; };
+		AA0100010001000100000022 /* AFStreamInputTouchRing.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000003A /* AFStreamInputTouchRing.m */; };
+		AA0100010001000100000024 /* AFStreamGlassUI.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000003D /* AFStreamGlassUI.m */; };
+		AA0100010001000100000025 /* AFStreamHudController.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000003F /* AFStreamHudController.m */; };
+		AA0100010001000100000026 /* AFStreamSwitchPopoverController.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000041 /* AFStreamSwitchPopoverController.m */; };
+		AA0100010001000100000027 /* AFStreamShortcutBarController.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000043 /* AFStreamShortcutBarController.m */; };
+		AA0100010001000100000028 /* AFStreamKeyboardAvoidance.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000045 /* AFStreamKeyboardAvoidance.m */; };
+		AA0100010001000100000029 /* AFStreamAudioOverlayView.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000047 /* AFStreamAudioOverlayView.m */; };
+		AA010001000100010000002A /* AFStreamAudioCoordinator.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000049 /* AFStreamAudioCoordinator.m */; };
+		AA010001000100010000002B /* AFBridgePairing.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000004A /* AFBridgePairing.m */; };
+		AA010001000100010000002C /* AFBridgeSession.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000004B /* AFBridgeSession.m */; };
+		AA010001000100010000002D /* AFReviewPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000004C /* AFReviewPresenter.swift */; };
+
+		AA0200010001000100000001 /* AfarBridgeTests.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000010 /* AfarBridgeTests.m */; };
+		AA0200010001000100000002 /* AfarClientAndStoreTests.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000011 /* AfarClientAndStoreTests.m */; };
+
+		AA0300010001000100000001 /* af_ipad_cards.c in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000001 /* af_ipad_cards.c */; };
+		AA0300010001000100000002 /* af_ipad_pair.c in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000002 /* af_ipad_pair.c */; };
+		AA0300010001000100000003 /* af_ipad_unlock.c in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000003 /* af_ipad_unlock.c */; };
+		AA0300010001000100000004 /* AFBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000005 /* AFBridge.m */; };
+		AA0300010001000100000005 /* AFClient.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000006 /* AFClient.m */; };
+		AA0300010001000100000006 /* AFDiscover.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000007 /* AFDiscover.m */; };
+		AA0300010001000100000007 /* AFStore.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000008 /* AFStore.m */; };
+		AA0300010001000100000017 /* AFReviewTracker.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000053 /* AFReviewTracker.m */; };
+		AA0300010001000100000008 /* AfarBridgeTests.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000010 /* AfarBridgeTests.m */; };
+		AA0300010001000100000009 /* AfarClientAndStoreTests.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000011 /* AfarClientAndStoreTests.m */; };
+		AA030001000100010000000A /* af_direct_proto.c in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000012 /* af_direct_proto.c */; };
+		AA03000100010001000000F1 /* af_vid_udp.c in Sources */ = {isa = PBXBuildFile; fileRef = AF01000100010001000000F1 /* af_vid_udp.c */; };
+		AA03000100010001000000F2 /* af_aud_udp.c in Sources */ = {isa = PBXBuildFile; fileRef = AF01000100010001000000F2 /* af_aud_udp.c */; };
+		AA030001000100010000000B /* AFStreamTypes.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000015 /* AFStreamTypes.m */; };
+		AA030001000100010000000C /* AFBridgeDirect.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000001E /* AFBridgeDirect.m */; };
+		AA030001000100010000000D /* af_ipad_touch.c in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000029 /* af_ipad_touch.c */; };
+		AA030001000100010000000E /* af_ipad_layout.c in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000002D /* af_ipad_layout.c */; };
+		AA030001000100010000000F /* AFBridgeDisplay.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000002E /* AFBridgeDisplay.m */; };
+		AA0300010001000100000010 /* AFStreamAudioSync.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000034 /* AFStreamAudioSync.m */; };
+		AA0300010001000100000011 /* AFStreamCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000016 /* AFStreamCrypto.swift */; };
+		AA0300010001000100000012 /* AFStreamCryptoHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000028 /* AFStreamCryptoHelpers.swift */; };
+		AA0300010001000100000013 /* AFStreamAudioCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000037 /* AFStreamAudioCrypto.swift */; };
+		AA0300010001000100000014 /* AfarAudioTests.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000038 /* AfarAudioTests.m */; };
+		AA0300010001000100000015 /* AFBridgePairing.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000004A /* AFBridgePairing.m */; };
+		AA0300010001000100000016 /* AFBridgeSession.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000004B /* AFBridgeSession.m */; };
+
+		AA0400010001000100000001 /* AfarRealDeviceUITests.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000001F /* AfarRealDeviceUITests.m */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		BB0100010001000100000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EE0000010001000100000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CC0100010001000100000001;
+			remoteInfo = Afar;
+		};
+		BB0100010001000100000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EE0000010001000100000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CC0100010001000100000001;
+			remoteInfo = Afar;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		AF0100010001000100000001 /* af_ipad_cards.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = core/af_ipad_cards.c; sourceTree = "<group>"; };
+		AF0100010001000100000002 /* af_ipad_pair.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = core/af_ipad_pair.c; sourceTree = "<group>"; };
+		AF0100010001000100000003 /* af_ipad_unlock.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = core/af_ipad_unlock.c; sourceTree = "<group>"; };
+		AF0100010001000100000004 /* AFAppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFAppDelegate.m; sourceTree = "<group>"; };
+		AF0100010001000100000005 /* AFBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFBridge.m; sourceTree = "<group>"; };
+		AF0100010001000100000006 /* AFClient.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFClient.m; sourceTree = "<group>"; };
+		AF0100010001000100000007 /* AFDiscover.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFDiscover.m; sourceTree = "<group>"; };
+		AF0100010001000100000008 /* AFStore.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStore.m; sourceTree = "<group>"; };
+		AF0100010001000100000052 /* AFReviewTracker.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFReviewTracker.h; sourceTree = "<group>"; };
+		AF0100010001000100000053 /* AFReviewTracker.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFReviewTracker.m; sourceTree = "<group>"; };
+		AF0100010001000100000009 /* AFShim.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = ios/AFShim.js; sourceTree = "<group>"; };
+		AF010001000100010000000A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = ios/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		AF010001000100010000000B /* ui */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ui; sourceTree = "<group>"; };
+		AF010001000100010000000C /* Info.ios.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = ios/Info.ios.plist; sourceTree = "<group>"; };
+		AF010001000100010000000D /* af_ipad_core.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = core/af_ipad_core.h; sourceTree = "<group>"; };
+		AF010001000100010000000E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = ios/Assets.xcassets; sourceTree = "<group>"; };
+		AF010001000100010000000F /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = ios/LaunchScreen.storyboard; sourceTree = "<group>"; };
+		AF0100010001000100000010 /* AfarBridgeTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../test/ipad/AfarTests/AfarBridgeTests.m; sourceTree = "<group>"; };
+		AF0100010001000100000011 /* AfarClientAndStoreTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../test/ipad/AfarTests/AfarClientAndStoreTests.m; sourceTree = "<group>"; };
+		AF0100010001000100000012 /* af_direct_proto.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../public/proto/af_direct_proto/af_direct_proto.c; sourceTree = "<group>"; };
+		AF01000100010001000000F1 /* af_vid_udp.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../public/proto/af_direct_proto/af_vid_udp.c; sourceTree = "<group>"; };
+		AF01000100010001000000F2 /* af_aud_udp.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../public/proto/af_direct_proto/af_aud_udp.c; sourceTree = "<group>"; };
+		AF0100010001000100000013 /* Afar-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/Afar-Bridging-Header.h; sourceTree = "<group>"; };
+		AF0100010001000100000014 /* AFStreamTypes.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamTypes.h; sourceTree = "<group>"; };
+		AF0100010001000100000015 /* AFStreamTypes.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamTypes.m; sourceTree = "<group>"; };
+		AF0100010001000100000016 /* AFStreamCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ios/AFStreamCrypto.swift; sourceTree = "<group>"; };
+		AF0100010001000100000017 /* AFStreamDecoder.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamDecoder.h; sourceTree = "<group>"; };
+		AF0100010001000100000018 /* AFStreamDecoder.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamDecoder.m; sourceTree = "<group>"; };
+		AF0100010001000100000019 /* AFStreamInput.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamInput.h; sourceTree = "<group>"; };
+		AF010001000100010000001A /* AFStreamInput.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamInput.m; sourceTree = "<group>"; };
+		AF010001000100010000001B /* AFStreamViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamViewController.h; sourceTree = "<group>"; };
+		AF010001000100010000001C /* AFStreamViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamViewController.m; sourceTree = "<group>"; };
+		AF0100010001000100000024 /* AFStreamInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamInternal.h; sourceTree = "<group>"; };
+		AF0100010001000100000026 /* AFStreamInputInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamInputInternal.h; sourceTree = "<group>"; };
+		AF0100010001000100000027 /* AFStreamInputIme.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamInputIme.m; sourceTree = "<group>"; };
+		AF0100010001000100000028 /* AFStreamCryptoHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ios/AFStreamCryptoHelpers.swift; sourceTree = "<group>"; };
+		AF0100010001000100000029 /* af_ipad_touch.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = core/af_ipad_touch.c; sourceTree = "<group>"; };
+		AF010001000100010000002A /* af_ipad_touch.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = core/af_ipad_touch.h; sourceTree = "<group>"; };
+		AF010001000100010000002B /* AFStreamInputTouch.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamInputTouch.m; sourceTree = "<group>"; };
+		AF010001000100010000002C /* af_ipad_layout.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = core/af_ipad_layout.h; sourceTree = "<group>"; };
+		AF010001000100010000002D /* af_ipad_layout.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = core/af_ipad_layout.c; sourceTree = "<group>"; };
+		AF010001000100010000002E /* AFBridgeDisplay.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFBridgeDisplay.m; sourceTree = "<group>"; };
+		AF010001000100010000002F /* AFArrangeCanvasView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFArrangeCanvasView.h; sourceTree = "<group>"; };
+		AF0100010001000100000030 /* AFArrangeCanvasView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFArrangeCanvasView.m; sourceTree = "<group>"; };
+		AF0100010001000100000031 /* AFArrangeOverlayView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFArrangeOverlayView.h; sourceTree = "<group>"; };
+		AF0100010001000100000032 /* AFArrangeOverlayView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFArrangeOverlayView.m; sourceTree = "<group>"; };
+		AF0100010001000100000033 /* AFStreamAudioSync.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamAudioSync.h; sourceTree = "<group>"; };
+		AF0100010001000100000034 /* AFStreamAudioSync.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamAudioSync.m; sourceTree = "<group>"; };
+		AF0100010001000100000035 /* AFStreamAudioEngine.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamAudioEngine.h; sourceTree = "<group>"; };
+		AF0100010001000100000036 /* AFStreamAudioEngine.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamAudioEngine.m; sourceTree = "<group>"; };
+		AF0100010001000100000050 /* AFStreamMicCapture.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamMicCapture.h; sourceTree = "<group>"; };
+		AF0100010001000100000051 /* AFStreamMicCapture.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamMicCapture.m; sourceTree = "<group>"; };
+		AF0100010001000100000037 /* AFStreamAudioCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ios/AFStreamAudioCrypto.swift; sourceTree = "<group>"; };
+		AF0100010001000100000038 /* AfarAudioTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../test/ipad/AfarTests/AfarAudioTests.m; sourceTree = "<group>"; };
+		AF010001000100010000003A /* AFStreamInputTouchRing.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamInputTouchRing.m; sourceTree = "<group>"; };
+		AF010001000100010000003C /* AFStreamGlassUI.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamGlassUI.h; sourceTree = "<group>"; };
+		AF010001000100010000003D /* AFStreamGlassUI.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamGlassUI.m; sourceTree = "<group>"; };
+		AF010001000100010000003E /* AFStreamHudController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamHudController.h; sourceTree = "<group>"; };
+		AF010001000100010000003F /* AFStreamHudController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamHudController.m; sourceTree = "<group>"; };
+		AF0100010001000100000040 /* AFStreamSwitchPopoverController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamSwitchPopoverController.h; sourceTree = "<group>"; };
+		AF0100010001000100000041 /* AFStreamSwitchPopoverController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamSwitchPopoverController.m; sourceTree = "<group>"; };
+		AF0100010001000100000042 /* AFStreamShortcutBarController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamShortcutBarController.h; sourceTree = "<group>"; };
+		AF0100010001000100000043 /* AFStreamShortcutBarController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamShortcutBarController.m; sourceTree = "<group>"; };
+		AF0100010001000100000044 /* AFStreamKeyboardAvoidance.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamKeyboardAvoidance.h; sourceTree = "<group>"; };
+		AF0100010001000100000045 /* AFStreamKeyboardAvoidance.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamKeyboardAvoidance.m; sourceTree = "<group>"; };
+		AF0100010001000100000046 /* AFStreamAudioOverlayView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamAudioOverlayView.h; sourceTree = "<group>"; };
+		AF0100010001000100000047 /* AFStreamAudioOverlayView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamAudioOverlayView.m; sourceTree = "<group>"; };
+		AF0100010001000100000048 /* AFStreamAudioCoordinator.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamAudioCoordinator.h; sourceTree = "<group>"; };
+		AF0100010001000100000049 /* AFStreamAudioCoordinator.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamAudioCoordinator.m; sourceTree = "<group>"; };
+		AF010001000100010000004A /* AFBridgePairing.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFBridgePairing.m; sourceTree = "<group>"; };
+		AF010001000100010000004B /* AFBridgeSession.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFBridgeSession.m; sourceTree = "<group>"; };
+		AF010001000100010000004C /* AFReviewPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ios/AFReviewPresenter.swift; sourceTree = "<group>"; };
+		AF010001000100010000004E /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "ios/zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		AF010001000100010000004F /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "ios/en.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		AF010001000100010000001D /* AFBridgeInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFBridgeInternal.h; sourceTree = "<group>"; };
+		AF010001000100010000001E /* AFBridgeDirect.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFBridgeDirect.m; sourceTree = "<group>"; };
+		AF010001000100010000001F /* AfarRealDeviceUITests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../test/ipad/AfarUITests/AfarRealDeviceUITests.m; sourceTree = "<group>"; };
+		AF0100010001000100000020 /* Afar.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Afar.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AF0100010001000100000021 /* AfarTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AfarTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AF0100010001000100000022 /* AfarHostTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AfarHostTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AF0100010001000100000023 /* AfarUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AfarUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		FF0100010001000100000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FF0100010001000100000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FF0100010001000100000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FF0100010001000100000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		DD0100010001000100000001 = {
+			isa = PBXGroup;
+			children = (
+				AF010001000100010000000D /* af_ipad_core.h */,
+				AF0100010001000100000001 /* af_ipad_cards.c */,
+				AF0100010001000100000002 /* af_ipad_pair.c */,
+				AF0100010001000100000003 /* af_ipad_unlock.c */,
+				AF0100010001000100000004 /* AFAppDelegate.m */,
+				AF0100010001000100000005 /* AFBridge.m */,
+				AF0100010001000100000006 /* AFClient.m */,
+				AF0100010001000100000007 /* AFDiscover.m */,
+				AF0100010001000100000008 /* AFStore.m */,
+				AF0100010001000100000052 /* AFReviewTracker.h */,
+				AF0100010001000100000053 /* AFReviewTracker.m */,
+				AF0100010001000100000009 /* AFShim.js */,
+				AF010001000100010000000A /* PrivacyInfo.xcprivacy */,
+				AF010001000100010000000C /* Info.ios.plist */,
+				AF010001000100010000004D /* InfoPlist.strings */,
+				AF010001000100010000000E /* Assets.xcassets */,
+				AF010001000100010000000F /* LaunchScreen.storyboard */,
+				AF010001000100010000000B /* ui */,
+				AF0100010001000100000010 /* AfarBridgeTests.m */,
+				AF0100010001000100000011 /* AfarClientAndStoreTests.m */,
+				AF0100010001000100000012 /* af_direct_proto.c */,
+				AF01000100010001000000F1 /* af_vid_udp.c */,
+				AF01000100010001000000F2 /* af_aud_udp.c */,
+				AF0100010001000100000013 /* Afar-Bridging-Header.h */,
+				AF0100010001000100000014 /* AFStreamTypes.h */,
+				AF0100010001000100000015 /* AFStreamTypes.m */,
+				AF0100010001000100000016 /* AFStreamCrypto.swift */,
+				AF0100010001000100000017 /* AFStreamDecoder.h */,
+				AF0100010001000100000018 /* AFStreamDecoder.m */,
+				AF0100010001000100000019 /* AFStreamInput.h */,
+				AF010001000100010000001A /* AFStreamInput.m */,
+				AF010001000100010000001B /* AFStreamViewController.h */,
+				AF010001000100010000001C /* AFStreamViewController.m */,
+				AF0100010001000100000024 /* AFStreamInternal.h */,
+				AF010001000100010000003C /* AFStreamGlassUI.h */,
+				AF010001000100010000003D /* AFStreamGlassUI.m */,
+				AF010001000100010000003E /* AFStreamHudController.h */,
+				AF010001000100010000003F /* AFStreamHudController.m */,
+				AF0100010001000100000040 /* AFStreamSwitchPopoverController.h */,
+				AF0100010001000100000041 /* AFStreamSwitchPopoverController.m */,
+				AF0100010001000100000042 /* AFStreamShortcutBarController.h */,
+				AF0100010001000100000043 /* AFStreamShortcutBarController.m */,
+				AF0100010001000100000044 /* AFStreamKeyboardAvoidance.h */,
+				AF0100010001000100000045 /* AFStreamKeyboardAvoidance.m */,
+				AF0100010001000100000046 /* AFStreamAudioOverlayView.h */,
+				AF0100010001000100000047 /* AFStreamAudioOverlayView.m */,
+				AF0100010001000100000048 /* AFStreamAudioCoordinator.h */,
+				AF0100010001000100000049 /* AFStreamAudioCoordinator.m */,
+				AF0100010001000100000026 /* AFStreamInputInternal.h */,
+				AF0100010001000100000027 /* AFStreamInputIme.m */,
+				AF0100010001000100000028 /* AFStreamCryptoHelpers.swift */,
+				AF010001000100010000004C /* AFReviewPresenter.swift */,
+				AF010001000100010000002A /* af_ipad_touch.h */,
+				AF0100010001000100000029 /* af_ipad_touch.c */,
+				AF010001000100010000002C /* af_ipad_layout.h */,
+				AF010001000100010000002D /* af_ipad_layout.c */,
+				AF010001000100010000002B /* AFStreamInputTouch.m */,
+				AF010001000100010000003A /* AFStreamInputTouchRing.m */,
+				AF010001000100010000001D /* AFBridgeInternal.h */,
+				AF010001000100010000001E /* AFBridgeDirect.m */,
+				AF010001000100010000004A /* AFBridgePairing.m */,
+				AF010001000100010000004B /* AFBridgeSession.m */,
+				AF010001000100010000002E /* AFBridgeDisplay.m */,
+				AF010001000100010000002F /* AFArrangeCanvasView.h */,
+				AF0100010001000100000030 /* AFArrangeCanvasView.m */,
+				AF0100010001000100000031 /* AFArrangeOverlayView.h */,
+				AF0100010001000100000032 /* AFArrangeOverlayView.m */,
+				AF0100010001000100000033 /* AFStreamAudioSync.h */,
+				AF0100010001000100000034 /* AFStreamAudioSync.m */,
+				AF0100010001000100000035 /* AFStreamAudioEngine.h */,
+				AF0100010001000100000036 /* AFStreamAudioEngine.m */,
+				AF0100010001000100000050 /* AFStreamMicCapture.h */,
+				AF0100010001000100000051 /* AFStreamMicCapture.m */,
+				AF0100010001000100000037 /* AFStreamAudioCrypto.swift */,
+				AF0100010001000100000038 /* AfarAudioTests.m */,
+				AF010001000100010000001F /* AfarRealDeviceUITests.m */,
+				DD0100010001000100000002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DD0100010001000100000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AF0100010001000100000020 /* Afar.app */,
+				AF0100010001000100000021 /* AfarTests.xctest */,
+				AF0100010001000100000022 /* AfarHostTests.xctest */,
+				AF0100010001000100000023 /* AfarUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		CC0100010001000100000001 /* Afar */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 110100010001000100000002 /* Build configuration list for PBXNativeTarget "Afar" */;
+			buildPhases = (
+				220100010001000100000001 /* Sources */,
+				FF0100010001000100000001 /* Frameworks */,
+				330100010001000100000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Afar;
+			productName = Afar;
+			productReference = AF0100010001000100000020 /* Afar.app */;
+			productType = "com.apple.product-type.application";
+		};
+		CC0100010001000100000002 /* AfarTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 110100010001000100000003 /* Build configuration list for PBXNativeTarget "AfarTests" */;
+			buildPhases = (
+				220100010001000100000002 /* Sources */,
+				FF0100010001000100000002 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				BB0200010001000100000001 /* PBXTargetDependency */,
+			);
+			name = AfarTests;
+			productName = AfarTests;
+			productReference = AF0100010001000100000021 /* AfarTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		CC0100010001000100000003 /* AfarHostTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 110100010001000100000004 /* Build configuration list for PBXNativeTarget "AfarHostTests" */;
+			buildPhases = (
+				220100010001000100000003 /* Sources */,
+				FF0100010001000100000003 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AfarHostTests;
+			productName = AfarHostTests;
+			productReference = AF0100010001000100000022 /* AfarHostTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		CC0100010001000100000004 /* AfarUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 110100010001000100000005 /* Build configuration list for PBXNativeTarget "AfarUITests" */;
+			buildPhases = (
+				220100010001000100000004 /* Sources */,
+				FF0100010001000100000004 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				BB0200010001000100000002 /* PBXTargetDependency */,
+			);
+			name = AfarUITests;
+			productName = AfarUITests;
+			productReference = AF0100010001000100000023 /* AfarUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		EE0000010001000100000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					CC0100010001000100000002 = {
+						TestTargetID = CC0100010001000100000001;
+					};
+					CC0100010001000100000004 = {
+						TestTargetID = CC0100010001000100000001;
+					};
+				};
+			};
+			buildConfigurationList = 110100010001000100000001 /* Build configuration list for PBXProject "Afar" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hans",
+				zh_CN,
+			);
+			mainGroup = DD0100010001000100000001;
+			productRefGroup = DD0100010001000100000002 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				CC0100010001000100000001 /* Afar */,
+				CC0100010001000100000002 /* AfarTests */,
+				CC0100010001000100000003 /* AfarHostTests */,
+				CC0100010001000100000004 /* AfarUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		330100010001000100000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0100010001000100000009 /* AFShim.js in Resources */,
+				AA010001000100010000000A /* PrivacyInfo.xcprivacy in Resources */,
+				AA010001000100010000000B /* ui in Resources */,
+				AA010001000100010000000C /* Assets.xcassets in Resources */,
+				AA010001000100010000000D /* LaunchScreen.storyboard in Resources */,
+				AA010001000100010000002E /* InfoPlist.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		220100010001000100000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0100010001000100000001 /* af_ipad_cards.c in Sources */,
+				AA0100010001000100000002 /* af_ipad_pair.c in Sources */,
+				AA0100010001000100000003 /* af_ipad_unlock.c in Sources */,
+				AA0100010001000100000004 /* AFAppDelegate.m in Sources */,
+				AA0100010001000100000005 /* AFBridge.m in Sources */,
+				AA0100010001000100000006 /* AFClient.m in Sources */,
+				AA0100010001000100000007 /* AFDiscover.m in Sources */,
+				AA0100010001000100000008 /* AFStore.m in Sources */,
+				AA0100010001000100000030 /* AFReviewTracker.m in Sources */,
+				AA010001000100010000000E /* af_direct_proto.c in Sources */,
+				AA01000100010001000000F1 /* af_vid_udp.c in Sources */,
+				AA01000100010001000000F2 /* af_aud_udp.c in Sources */,
+				AA010001000100010000000F /* AFStreamTypes.m in Sources */,
+				AA0100010001000100000010 /* AFStreamCrypto.swift in Sources */,
+				AA0100010001000100000011 /* AFStreamDecoder.m in Sources */,
+				AA0100010001000100000012 /* AFStreamInput.m in Sources */,
+				AA0100010001000100000013 /* AFStreamViewController.m in Sources */,
+				AA0100010001000100000014 /* AFBridgeDirect.m in Sources */,
+				AA0100010001000100000016 /* AFStreamInputIme.m in Sources */,
+				AA0100010001000100000017 /* AFStreamCryptoHelpers.swift in Sources */,
+				AA0100010001000100000018 /* af_ipad_touch.c in Sources */,
+				AA0100010001000100000019 /* AFStreamInputTouch.m in Sources */,
+				AA010001000100010000001A /* af_ipad_layout.c in Sources */,
+				AA010001000100010000001B /* AFBridgeDisplay.m in Sources */,
+				AA010001000100010000001C /* AFArrangeCanvasView.m in Sources */,
+				AA010001000100010000001D /* AFArrangeOverlayView.m in Sources */,
+				AA010001000100010000001E /* AFStreamAudioSync.m in Sources */,
+				AA010001000100010000001F /* AFStreamAudioEngine.m in Sources */,
+				AA010001000100010000002F /* AFStreamMicCapture.m in Sources */,
+				AA0100010001000100000020 /* AFStreamAudioCrypto.swift in Sources */,
+				AA0100010001000100000022 /* AFStreamInputTouchRing.m in Sources */,
+				AA0100010001000100000024 /* AFStreamGlassUI.m in Sources */,
+				AA0100010001000100000025 /* AFStreamHudController.m in Sources */,
+				AA0100010001000100000026 /* AFStreamSwitchPopoverController.m in Sources */,
+				AA0100010001000100000027 /* AFStreamShortcutBarController.m in Sources */,
+				AA0100010001000100000028 /* AFStreamKeyboardAvoidance.m in Sources */,
+				AA0100010001000100000029 /* AFStreamAudioOverlayView.m in Sources */,
+				AA010001000100010000002A /* AFStreamAudioCoordinator.m in Sources */,
+				AA010001000100010000002B /* AFBridgePairing.m in Sources */,
+				AA010001000100010000002C /* AFBridgeSession.m in Sources */,
+				AA010001000100010000002D /* AFReviewPresenter.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		220100010001000100000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0200010001000100000001 /* AfarBridgeTests.m in Sources */,
+				AA0200010001000100000002 /* AfarClientAndStoreTests.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		220100010001000100000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0300010001000100000001 /* af_ipad_cards.c in Sources */,
+				AA0300010001000100000002 /* af_ipad_pair.c in Sources */,
+				AA0300010001000100000003 /* af_ipad_unlock.c in Sources */,
+				AA0300010001000100000004 /* AFBridge.m in Sources */,
+				AA0300010001000100000005 /* AFClient.m in Sources */,
+				AA0300010001000100000006 /* AFDiscover.m in Sources */,
+				AA0300010001000100000007 /* AFStore.m in Sources */,
+				AA0300010001000100000017 /* AFReviewTracker.m in Sources */,
+				AA0300010001000100000008 /* AfarBridgeTests.m in Sources */,
+				AA0300010001000100000009 /* AfarClientAndStoreTests.m in Sources */,
+				AA030001000100010000000A /* af_direct_proto.c in Sources */,
+				AA03000100010001000000F1 /* af_vid_udp.c in Sources */,
+				AA03000100010001000000F2 /* af_aud_udp.c in Sources */,
+				AA030001000100010000000B /* AFStreamTypes.m in Sources */,
+				AA030001000100010000000C /* AFBridgeDirect.m in Sources */,
+				AA030001000100010000000D /* af_ipad_touch.c in Sources */,
+				AA030001000100010000000E /* af_ipad_layout.c in Sources */,
+				AA030001000100010000000F /* AFBridgeDisplay.m in Sources */,
+				AA0300010001000100000010 /* AFStreamAudioSync.m in Sources */,
+				AA0300010001000100000011 /* AFStreamCrypto.swift in Sources */,
+				AA0300010001000100000012 /* AFStreamCryptoHelpers.swift in Sources */,
+				AA0300010001000100000013 /* AFStreamAudioCrypto.swift in Sources */,
+				AA0300010001000100000014 /* AfarAudioTests.m in Sources */,
+				AA0300010001000100000015 /* AFBridgePairing.m in Sources */,
+				AA0300010001000100000016 /* AFBridgeSession.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		220100010001000100000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0400010001000100000001 /* AfarRealDeviceUITests.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		BB0200010001000100000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CC0100010001000100000001 /* Afar */;
+			targetProxy = BB0100010001000100000001 /* PBXContainerItemProxy */;
+		};
+		BB0200010001000100000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CC0100010001000100000001 /* Afar */;
+			targetProxy = BB0100010001000100000002 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		AF010001000100010000004D /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				AF010001000100010000004E /* zh-Hans */,
+				AF010001000100010000004F /* en */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		440100010001000100000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_C_LANGUAGE_STANDARD = c11;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)/core",
+					"$(SRCROOT)/ios",
+					"$(SRCROOT)/../public/proto/af_direct_proto",
+					"$(SRCROOT)/../public/dm/core/mbedtls/include",
+					"$(SRCROOT)/../public/third/opus/include",
+					"$(SRCROOT)/../public/dm/core",
+					"$(SRCROOT)/../ipad/third/libssh2/include",
+				);
+				OTHER_CFLAGS = (
+					"-DMBEDTLS_USER_CONFIG_FILE=\\\"mbedtls_user_config.h\\\"",
+					"-Wall",
+					"-Wextra",
+					"-Werror",
+				);
+			};
+			name = Debug;
+		};
+		440100010001000100000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_C_LANGUAGE_STANDARD = c11;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)/core",
+					"$(SRCROOT)/ios",
+					"$(SRCROOT)/../public/proto/af_direct_proto",
+					"$(SRCROOT)/../public/dm/core/mbedtls/include",
+					"$(SRCROOT)/../public/third/opus/include",
+					"$(SRCROOT)/../public/dm/core",
+					"$(SRCROOT)/../ipad/third/libssh2/include",
+				);
+				OTHER_CFLAGS = (
+					"-DMBEDTLS_USER_CONFIG_FILE=\\\"mbedtls_user_config.h\\\"",
+					"-Wall",
+					"-Wextra",
+					"-Werror",
+				);
+			};
+			name = Release;
+		};
+		440100010001000100000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEFINES_MODULE = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_TESTABILITY = YES;
+				GCC_SYMBOLS_PRIVATE_EXTERN = NO;
+				INFOPLIST_FILE = ios/Info.ios.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.6.4;
+				LIBRARY_SEARCH_PATHS = (
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/mbedtls/library",
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/libssh2/src",
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/opus",
+				);
+				OTHER_LDFLAGS = (
+					"-lmbedtls",
+					"-lmbedx509",
+					"-lmbedcrypto",
+					"-lssh2",
+					"-lopus",
+					"-framework",
+					UIKit,
+					"-framework",
+					WebKit,
+					"-framework",
+					Security,
+					"-framework",
+					LocalAuthentication,
+					"-framework",
+					Foundation,
+					"-framework",
+					Network,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					CoreVideo,
+					"-framework",
+					AVFoundation,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					QuartzCore,
+					"-framework",
+					GameController,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.afar;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_OBJC_BRIDGING_HEADER = "ios/Afar-Bridging-Header.h";
+				SWIFT_OBJC_INTERFACE_HEADER_NAME = "Afar-Swift.h";
+				SWIFT_VERSION = 5.0;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+		440100010001000100000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEFINES_MODULE = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				GCC_OPTIMIZATION_LEVEL = s;
+				INFOPLIST_FILE = ios/Info.ios.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.6.4;
+				LIBRARY_SEARCH_PATHS = (
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/mbedtls/library",
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/libssh2/src",
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/opus",
+				);
+				OTHER_LDFLAGS = (
+					"-lmbedtls",
+					"-lmbedx509",
+					"-lmbedcrypto",
+					"-lssh2",
+					"-lopus",
+					"-framework",
+					UIKit,
+					"-framework",
+					WebKit,
+					"-framework",
+					Security,
+					"-framework",
+					LocalAuthentication,
+					"-framework",
+					Foundation,
+					"-framework",
+					Network,
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					CoreVideo,
+					"-framework",
+					AVFoundation,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					QuartzCore,
+					"-framework",
+					GameController,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.afar;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OBJC_BRIDGING_HEADER = "ios/Afar-Bridging-Header.h";
+				SWIFT_OBJC_INTERFACE_HEADER_NAME = "Afar-Swift.h";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		440100010001000100000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LIBRARY_SEARCH_PATHS = (
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/mbedtls/library",
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/libssh2/src",
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/opus",
+				);
+				OTHER_LDFLAGS = (
+					"-lmbedtls",
+					"-lmbedx509",
+					"-lmbedcrypto",
+					"-lssh2",
+					"-lopus",
+					"-framework",
+					WebKit,
+					"-framework",
+					Security,
+					"-framework",
+					LocalAuthentication,
+					"-framework",
+					Foundation,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.afar.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Afar.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Afar";
+			};
+			name = Debug;
+		};
+		440100010001000100000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LIBRARY_SEARCH_PATHS = (
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/mbedtls/library",
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/libssh2/src",
+					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/opus",
+				);
+				OTHER_LDFLAGS = (
+					"-lmbedtls",
+					"-lmbedx509",
+					"-lmbedcrypto",
+					"-lssh2",
+					"-lopus",
+					"-framework",
+					WebKit,
+					"-framework",
+					Security,
+					"-framework",
+					LocalAuthentication,
+					"-framework",
+					Foundation,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.afar.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Afar.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Afar";
+			};
+			name = Release;
+		};
+		440100010001000100000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LIBRARY_SEARCH_PATHS = (
+					"$(SRCROOT)/../build/third_smoke/macos-host/mbedtls/library",
+					"$(SRCROOT)/../build/third_smoke/macos-host/libssh2/src",
+					"$(SRCROOT)/../build/third_smoke/macos-host/opus",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				OTHER_LDFLAGS = (
+					"-lmbedtls",
+					"-lmbedx509",
+					"-lmbedcrypto",
+					"-lssh2",
+					"-lopus",
+					"-framework",
+					WebKit,
+					"-framework",
+					Security,
+					"-framework",
+					LocalAuthentication,
+					"-framework",
+					Foundation,
+					"-framework",
+					Network,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.afar.hosttests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "ios/Afar-Bridging-Header.h";
+				SWIFT_OBJC_INTERFACE_HEADER_NAME = "Afar-Swift.h";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		440100010001000100000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LIBRARY_SEARCH_PATHS = (
+					"$(SRCROOT)/../build/third_smoke/macos-host/mbedtls/library",
+					"$(SRCROOT)/../build/third_smoke/macos-host/libssh2/src",
+					"$(SRCROOT)/../build/third_smoke/macos-host/opus",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				OTHER_LDFLAGS = (
+					"-lmbedtls",
+					"-lmbedx509",
+					"-lmbedcrypto",
+					"-lssh2",
+					"-lopus",
+					"-framework",
+					WebKit,
+					"-framework",
+					Security,
+					"-framework",
+					LocalAuthentication,
+					"-framework",
+					Foundation,
+					"-framework",
+					Network,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.afar.hosttests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "ios/Afar-Bridging-Header.h";
+				SWIFT_OBJC_INTERFACE_HEADER_NAME = "Afar-Swift.h";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		440100010001000100000009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.afar.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_TARGET_NAME = Afar;
+				USES_XCTRUNNER = YES;
+			};
+			name = Debug;
+		};
+		44010001000100010000000A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.afar.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_TARGET_NAME = Afar;
+				USES_XCTRUNNER = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		110100010001000100000001 /* Build configuration list for PBXProject "Afar" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				440100010001000100000001 /* Debug */,
+				440100010001000100000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		110100010001000100000002 /* Build configuration list for PBXNativeTarget "Afar" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				440100010001000100000003 /* Debug */,
+				440100010001000100000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		110100010001000100000003 /* Build configuration list for PBXNativeTarget "AfarTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				440100010001000100000005 /* Debug */,
+				440100010001000100000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		110100010001000100000004 /* Build configuration list for PBXNativeTarget "AfarHostTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				440100010001000100000007 /* Debug */,
+				440100010001000100000008 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		110100010001000100000005 /* Build configuration list for PBXNativeTarget "AfarUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				440100010001000100000009 /* Debug */,
+				44010001000100010000000A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = EE0000010001000100000001 /* Project object */;
+}

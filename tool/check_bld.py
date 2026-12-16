@@ -76,9 +76,9 @@ REQUIRED_VENDOR_FILES = {
 FROZEN_IPAD_UI = {
     "ipad/ui/index.html": "f35ebed702bfcae103402b4ef177ea30fca37da657e53776eb497c3d6a4160c3",
     "ipad/ui/i18n.js": "aa33720f0e44e9f0811f708e4de5461c29c31b0effd8405b03185d4f5fd7cc35",
-    "ipad/ui/app.js": "c3f283e73f4c18152b81056295de8af166b3a4020782639a96ad21753daf8815",
-    "ipad/ui/style.css": "1c506534a971be667ef2e370d34a93e207c94533c223b4db5beb990d080f927c",
-    "ipad/ui/arrange.js": "c86427626e931d0e0f3bccf8ae5fa9ac81dcb52ee95111c78f8d82c07e3c3877",
+    "ipad/ui/app.js": "cb1488ffe4b99f9035f4c0c885186dcb1ea4c30cdd3a7af1ae12333d56b38234",
+    "ipad/ui/style.css": "558216e40d4b4b19a14ecf160a5ecbd9e5b3e9cb88b323f81ba32e14744d461e",
+    "ipad/ui/arrange.js": "1a67a3e0ce511dc3a3dc35d14b55494fb01c86e7e463a2f35debd5e2e4432deb",
 }
 FROZEN_SETUP_HTML_SHA256 = "8dbee47ddd234cfa0bf13e1765d226e67a02d3c14ed93408bfc8147f1097a579"
 
@@ -507,6 +507,19 @@ def check_export_oss_sync(root: Path, errs: list) -> None:
                 errs.append("[T-DE-04] script/export-oss.sh FROZEN_IPAD_UI patch target out of sync with tool/check_bld.py")
 
 
+def check_dual_license(root: Path, errs: list) -> None:
+    """Verify ipad/ GPL-3.0 LICENSE and NOTICE dual-license/libssh2 attribution."""
+    if not (root / "ipad").is_dir():
+        return
+    lic, notice = root / "ipad" / "LICENSE", root / "NOTICE"
+    ltxt = lic.read_text(encoding="utf-8", errors="replace") if lic.is_file() else ""
+    if "GNU GENERAL PUBLIC LICENSE" not in ltxt or "Version 3" not in ltxt:
+        errs.append("[T-DE-04] ipad/LICENSE missing or not GPL-3.0")
+    ntxt = notice.read_text(encoding="utf-8", errors="replace") if notice.is_file() else ""
+    if notice.is_file() and ("GNU General Public License" not in ntxt or "libssh2" not in ntxt):
+        errs.append("[T-DE-04] NOTICE missing GPL-3.0 or libssh2 attribution")
+
+
 def collect_high_water_files(root: Path) -> list:
     """DE-14 Gate 4 stats: List non-driver production/tool files in 780-800 high-water mark."""
     hwm = []
@@ -683,13 +696,12 @@ def check_repo(root: Path, check_vendor_ui: bool = True, stats_out: dict = None)
             errs.append(f"[T-AF-BLD-03] VENDOR.txt missing required locked files: {sorted(missing_req)}")
 
     # 5. Frozen iPad UI SHA-256 + setup.html contract (T-AF-BLD-04)
-    if (root / "ipad" / "ui").is_dir():
-        for rel_f, exp_sha in FROZEN_IPAD_UI.items():
-            fp = root / rel_f
-            if not fp.is_file():
-                errs.append(f"[T-AF-BLD-04] missing frozen UI file: {rel_f}")
-            elif sha256_file(fp) != exp_sha:
-                errs.append(f"[T-AF-BLD-04] frozen UI {rel_f} SHA-256 mismatch!")
+    for rel_f, exp_sha in FROZEN_IPAD_UI.items():
+        fp = root / rel_f
+        if not fp.is_file():
+            errs.append(f"[T-AF-BLD-04] missing frozen UI file: {rel_f}")
+        elif sha256_file(fp) != exp_sha:
+            errs.append(f"[T-AF-BLD-04] frozen UI {rel_f} SHA-256 mismatch!")
 
     setup_html = root / "shell" / "ui" / "setup.html"
     if not setup_html.is_file():
@@ -723,6 +735,7 @@ def check_repo(root: Path, check_vendor_ui: bool = True, stats_out: dict = None)
     if (root / "src" / "af_modules.h").is_file():
         check_legacy_param_ratchet(root, errs)
     check_export_oss_sync(root, errs)
+    check_dual_license(root, errs)
     if stats_out is not None:
         stats_out["high_water"] = collect_high_water_files(root)
         stats_out["test_only_exports"] = test_only_cnt

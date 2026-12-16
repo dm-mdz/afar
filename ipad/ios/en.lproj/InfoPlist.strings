@@ -1,0 +1,3 @@
+"NSFaceIDUsageDescription" = "Verify your identity before remotely unlocking your Mac.";
+"NSLocalNetworkUsageDescription" = "Afar uses the local network to discover and connect to your Mac or Windows computer on the same Wi-Fi network.";
+"NSMicrophoneUsageDescription" = "Used to stream your iPad microphone to your computer's virtual microphone during Direct mode.";

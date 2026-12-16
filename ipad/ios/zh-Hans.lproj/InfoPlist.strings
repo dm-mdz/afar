@@ -1,0 +1,3 @@
+"NSFaceIDUsageDescription" = "用于在远程解锁 Mac 前验证你的身份。";
+"NSLocalNetworkUsageDescription" = "Afar 需要访问本地网络，以发现并连接同一局域网下的 Mac 或 Windows 电脑。";
+"NSMicrophoneUsageDescription" = "用于在日常直连模式下将 iPad 麦克风实时传输至电脑的虚拟麦克风。";

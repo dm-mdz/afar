@@ -1,14 +1,23 @@
 Afar (MDZ)
 Copyright 2026 MDZ
 
-The Afar Host Agent (macOS, Windows & Linux), accompanying host virtual drivers
-(driver/mac/AfarMicDriver, driver/win/AfarVDD), and the wire protocol library
-(public/proto/af_direct_proto) are licensed under the Apache License, Version 2.0.
+Dual-License Architecture
+-------------------------
+1. The Afar Host Agent (macOS, Windows & Linux), accompanying host virtual drivers
+   (driver/mac/AfarMicDriver, driver/win/AfarVDD), and the wire protocol library
+   (public/proto/af_direct_proto) are licensed under the Apache License, Version 2.0
+   (see root LICENSE).
+
+2. The Afar iPad Client (ipad/) is licensed under the GNU General Public License,
+   Version 3.0 (see ipad/LICENSE). The official free App Store release is
+   independently distributed by MDZ as the copyright holder. Unauthorized
+   closed-source redistribution or App Store repackaging is prohibited.
 
 Trademarks
 ----------
-The name "Afar" and its icon are trademarks/brand assets of MDZ and are excluded
-from the Apache-2.0 license (see Section 6 of the Apache License 2.0).
+The name "Afar" and its official App Store icon are trademarks/brand assets of MDZ
+and are excluded from the Apache-2.0 and GPL-3.0 license grants (see Section 6 of
+the Apache License 2.0 and Section 7(e) of the GNU General Public License 3.0).
 
 Third-Party Components
 ----------------------
@@ -40,3 +49,7 @@ Third-Party Components
 7. Opus / libopus 1.5.2 (public/third/opus)
    License: BSD-3-Clause License
    Upstream: https://opus-codec.org/ (https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz)
+
+8. libssh2 1.11.1 (ipad/third/libssh2)
+   License: BSD-3-Clause License
+   Upstream: https://libssh2.org/ (https://github.com/libssh2/libssh2)

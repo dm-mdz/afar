@@ -533,6 +533,7 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
     # Cases 14..17: DE-14 anti-regression gates
     from check_bld import (
         check_dead_exports,
+        check_dual_license,
         check_export_oss_sync,
         check_legacy_param_ratchet,
         check_version_and_deploy_target,
@@ -688,6 +689,20 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         for needle in ("src/deleted_file.c", "missing_dir", "FROZEN_IPAD_UI patch target"):
             if not any(needle in x and "T-DE-04" in x for x in e_bad):
                 failures.append(f"self-test T-DE-04 missed '{needle}': {e_bad}")
+
+        _write(td, "ipad/LICENSE", b"GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n")
+        _write(td, "NOTICE", b"GNU General Public License\nlibssh2 1.11.1\n")
+        e_dl_ok = []
+        check_dual_license(td, e_dl_ok)
+        if e_dl_ok:
+            failures.append(f"self-test T-DE-04 check_dual_license false positive: {e_dl_ok}")
+        (td / "ipad" / "LICENSE").unlink()
+        _write(td, "NOTICE", b"Apache License 2.0 only\n")
+        e_dl_bad = []
+        check_dual_license(td, e_dl_bad)
+        for needle in ("ipad/LICENSE missing", "NOTICE missing GPL-3.0"):
+            if not any(needle in x and "T-DE-04" in x for x in e_dl_bad):
+                failures.append(f"self-test T-DE-04 check_dual_license missed '{needle}': {e_dl_bad}")
 
     # Case 18: T-LIN-L0-01 Linux header isolation (src/ only; shell/linux/ allowed GTK/WebKit/GIO)
     with tempfile.TemporaryDirectory() as raw_td:

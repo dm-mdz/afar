@@ -20,6 +20,7 @@
 *.xcarchive/
 DerivedData/
 xcuserdata/
+ipad/Local.xcconfig
 
 # Python 字节码缓存
 __pycache__/

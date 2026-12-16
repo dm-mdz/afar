@@ -1,0 +1,7 @@
+// Copy to ipad/Local.xcconfig (git-ignored) and fill in your Apple Developer Team ID
+// and unique Bundle Identifier, then pass:
+//   xcodebuild -project ipad/Afar.xcodeproj -scheme Afar -xcconfig ipad/Local.xcconfig ...
+// Or set Team & Bundle Identifier directly in Xcode -> Target "Afar" -> Signing & Capabilities.
+
+DEVELOPMENT_TEAM =
+PRODUCT_BUNDLE_IDENTIFIER = com.example.afar

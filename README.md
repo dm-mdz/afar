@@ -1,14 +1,15 @@
-# Afar · Host 端（macOS / Windows / Linux · v0.6.4）
+# Afar · 电脑副屏套件（macOS / Windows / Linux + iPad · v0.6.4）
 
 <p align="center">
   <strong>让吃灰的 iPad，1 分钟变成你的 Mac + Windows + Linux 超低延迟触控副屏与无线麦克风</strong><br>
-  <sub>完全免费 · 无订阅 · 无广告 · 不限同一 Apple 账号 · 零云端纯局域网/USB 直连 · Apache-2.0 三端开源宿主</sub>
+  <sub>完全免费 · 无订阅 · 无广告 · 不限同一 Apple 账号 · 零云端纯局域网/USB 直连 · Host Apache-2.0 + iPad GPL-3.0 全链路开源</sub>
 </p>
 
 <p align="center">
   <a href="https://apps.apple.com/app/id6834720178"><img src="https://img.shields.io/badge/App%20Store-Free%20(iPadOS%2027+)-111111?style=for-the-badge&logo=apple&logoColor=FFE45C" alt="App Store"></a>
   <a href="https://github.com/dm-mdz/afar/releases/latest"><img src="https://img.shields.io/github/v/release/dm-mdz/afar?style=for-the-badge&color=FFE45C&labelColor=111111" alt="Latest Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-111111?style=for-the-badge" alt="Apache-2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Host-Apache--2.0-111111?style=for-the-badge" alt="Host Apache-2.0"></a>
+  <a href="ipad/LICENSE"><img src="https://img.shields.io/badge/iPad-GPL--3.0-111111?style=for-the-badge" alt="iPad GPL-3.0"></a>
 </p>
 
 <p align="center">
@@ -16,19 +17,19 @@
 </p>
 
 <p align="center">
-  <a href="#中文">中文介绍</a> · <a href="#english">English</a> · <a href="https://apps.apple.com/app/id6834720178">免费下载 iPad App</a> · <a href="https://github.com/dm-mdz/afar/releases/latest">下载 Mac / Windows / Linux 安装包</a>
+  <a href="#中文">中文介绍</a> · <a href="#english">English</a> · <a href="https://apps.apple.com/app/id6834720178">免费下载 iPad App</a> · <a href="https://github.com/dm-mdz/afar/releases/latest">下载 Mac / Windows / Linux 安装包</a> · <a href="ipad/README.md">iPad 自编译指南</a>
 </p>
 
 ---
 
 ## 中文
 
-> **完全免费，零内购、零订阅、零云端追踪。** 做 Afar 的初衷很简单——让手边的 iPad 真正用起来，不再为副屏软件按年交订阅费。如果它帮到了你，欢迎点一个 **Star** 或在 App Store 留一句好评，这就是作者持续更新的最大动力。
+> **完全免费，零内购、零订阅、零云端追踪，宿主机与 iPad 客户端全链路开源。** 做 Afar 的初衷很简单——让手边的 iPad 真正用起来，不再为副屏软件按年交订阅费。如果它帮到了你，欢迎点一个 **Star** 或在 App Store 留一句好评，这就是作者持续更新的最大动力。
 
 ### 3 步 1 分钟上手
 
 1. **装电脑端**：在 [Releases](../../releases) 下载对应的 **macOS 安装包（Developer ID 签名 `Afar-0.6.4.dmg`）**、**Windows 安装包** 或 **Linux `.deb` 安装包（Ubuntu Wayland）** 并运行；
-2. **装 iPad 端**：在 [App Store](https://apps.apple.com/app/id6834720178) 免费下载 **Afar**；
+2. **装 iPad 端**：在 [App Store](https://apps.apple.com/app/id6834720178) 免费下载官方 **Afar**（也可按下方指南用 Xcode 从 `ipad/` 源码自编译）；
 3. **点一下开用**：同一 Wi-Fi 或插一根 USB-C 线，在 iPad 上输入一次性配对码，**1 秒连接变成触控副屏**。
 
 <p align="center">
@@ -45,7 +46,7 @@
 | 不接显示器（无头主机） | **原生支持（Mac 虚拟屏 / Win 开源 `AfarVDD` / Linux Wayland 虚拟屏）** | 不稳定，常需买 HDMI 欺骗器 | 部分需购买专用硬件插头 |
 | 双向声音 + 无线麦 | **支持（电脑声音下传 + iPad 变无线麦克风）** | 仅单向播放，不支持麦克风 | 多数不支持或高阶版收费 |
 | 专业画板（原生随航） | **支持（Mac 端一键热切换原生随航）** | 原生支持 | 不支持 |
-| 开源与隐私透明 | **三端宿主与虚拟驱动 Apache-2.0 开源，零云端** | 闭源 | 闭源 |
+| 开源与隐私透明 | **全链路开源（Host Apache-2.0 + iPad GPL-3.0），零云端** | 闭源 | 闭源 |
 
 ### v0.6.4 重磅升级亮点
 
@@ -65,18 +66,20 @@
 - **Mac mini / Linux 工作站 / 无头主机玩家**：不用买副屏或 HDMI 欺骗器，iPad 点一下直接开干；
 - **Mac + Windows + Linux 多机办公/开发者**：一台 iPad 兼顾公司 Windows、开发机 Linux 和家里 Mac，切机只需 1 秒；
 - **移动办公 / 咖啡厅 / 床上刷电脑**：把旧 iPad 盘活成高分触控扩展屏，附带双向声音和语音输入；
-- **注重隐私的极客**：纯 C11 轻量核心，0 云端中转、0 账号登录、0 遥测，所有代码可自行审计与编译。
+- **注重隐私的极客**：纯 C11 轻量核心，0 云端中转、0 账号登录、0 遥测，宿主机与 iPad 端源码均可自行审计与编译。
 
-### 仓库内容与设备要求
+### 仓库内容、双许可架构与设备要求
 
-本仓库包含 Afar `0.6.4` 的 **macOS + Windows + Linux 三端被控宿主常驻程序**（纯 C11 核心 + 轻量原生平台层，Apache-2.0 开源）、配套开源虚拟驱动（`driver/mac/AfarMicDriver/`、`driver/win/AfarVDD/`）、Linux `.deb` 与 `systemd --user` 打包脚本（`packaging/linux/`），以及 **零依赖 Apache-2.0 独立协议库**（`public/proto/af_direct_proto/`）。配套的 iPad 客户端以免费软件形式发布于 [App Store](https://apps.apple.com/app/id6834720178)（不开源，不在此仓库）。
+本仓库采用清晰的双许可隔离结构：
+- **宿主机、虚拟驱动与独立协议库**（`src/`、`shell/`、`driver/`、`packaging/`、`public/proto/af_direct_proto/` 等）：采用 **[Apache License 2.0](LICENSE)**；
+- **iPad 客户端**（`ipad/`）：采用 **[GNU GPL v3.0](ipad/LICENSE)**（详见 [ipad/README.md](ipad/README.md)）。欢迎审计、修改、提交 PR 与个人账号自编译自用；未经版权方（MDZ）书面许可，**严禁闭源或换皮套壳上架 App Store**。官方免费 [App Store 版](https://apps.apple.com/app/id6834720178) 由版权方（MDZ）独立分发；「Afar」名称与官方图标属 MDZ 商标，开源树中的 iPad 图标已替换为极简占位图标。
 
 | 设备 | 最低要求 |
 |---|---|
 | macOS 宿主机 | Apple 芯片，macOS 27 及以上 |
 | Windows 宿主机 | Windows 10 / 11（64 位 x64），建议具备 HEVC 硬件编码 GPU |
 | Linux 宿主机 | Ubuntu 24.04 LTS 及以上（Wayland 桌面 + PipeWire），建议具备 NVIDIA NVENC 或 Intel/AMD VA-API HEVC 硬件编码 GPU |
-| iPad 客户端 | iPadOS 27 及以上（App Store 免费下载） |
+| iPad 客户端 | iPadOS 27 及以上（[App Store 免费下载](https://apps.apple.com/app/id6834720178) 或从 `ipad/` 自编译） |
 | 连接方式 | 同一局域网 Wi-Fi 或 USB-C 有线直连（仅 macOS「画板」原生随航额外需要同一 Apple 账户与蓝牙/接力） |
 
 ### 权限与安全设计（按需最小授权、零云端）
@@ -87,7 +90,7 @@
 
 ### 开发者：从源码编译（纯 C11，无 Rust 依赖）
 
-全部第三方 C 依赖（`DM v3.5.1` 及其内嵌单份 `libuv 1.52.2`、`mbedTLS 3.6.8`、`llhttp 9.4.4`、`yyjson 0.13.0`、`monocypher 4.x`，以及 `opus / libopus 1.5.2` 与 `af_direct_proto`）均已去重并内嵌在 `public/` 下。
+全部第三方 C 依赖（`DM v3.5.1` 及其内嵌单份 `libuv 1.52.2`、`mbedTLS 3.6.8`、`llhttp 9.4.4`、`yyjson 0.13.0`、`monocypher 4.x`，`opus / libopus 1.5.2`，以及 `ipad/third/libssh2` 1.11.1）均已内嵌，支持离线构建。
 
 #### 1. macOS 宿主端
 需要 Xcode 命令行工具、`cmake`（3.20+）与 `python3`：
@@ -137,7 +140,23 @@ systemctl --user enable --now afar-agent.service
 - 硬件编码自动探测 NVIDIA NVENC（动态加载运行时驱动）与 Intel/AMD VA-API，并经 PipeWire 捕获画面与系统音/虚拟麦。
 - 配置与日志：`~/.local/share/Afar/config.json`（或 `$XDG_DATA_HOME/Afar`，默认端口 `47911`，支持 `AFAR_DATA_DIR` 覆盖）与 `agent.log`。
 
-#### 4. Windows 虚拟显示器驱动 `AfarVDD`（可选）
+#### 4. iPad 客户端（`ipad/`，GNU GPL v3.0）
+需要 Mac + Xcode + `cmake`（3.20+），完整说明与许可细则见 [ipad/README.md](ipad/README.md)：
+
+```bash
+./script/build-ipad-deps.sh --sdk iphoneos   # 离线编译 mbedTLS / libssh2 / Opus 静态库
+```
+
+然后打开 `ipad/Afar.xcodeproj`，在 **Signing & Capabilities** 修改你自己的 Apple Team 与 Bundle Identifier（或复制 `ipad/Local.xcconfig.example` 为 `ipad/Local.xcconfig` 传入 `xcodebuild -xcconfig`）。无签名编译校验命令：
+
+```bash
+xcodebuild -project ipad/Afar.xcodeproj -scheme Afar \
+  -configuration Release -sdk iphoneos \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
+```
+
+#### 5. Windows 虚拟显示器驱动 `AfarVDD`（可选）
 `driver/win/AfarVDD/` 提供纯用户态 UMDF2 + IddCx 虚拟屏驱动，需 Windows 10/11 WDK（默认查找 `C:\Program Files (x86)\Windows Kits\10`，可通过 `-WdkRoot` 或 `AFAR_WDK_ROOT` 指定）：
 
 ```powershell
@@ -146,23 +165,23 @@ systemctl --user enable --now afar-agent.service
 
 产物输出在 `build\vdd-pkg\`；本地测试机可按需运行 `.\driver\win\sign_dev_drivers.ps1` 做本机免费测试签名（默认不动 `bcdedit`）。
 
-#### 5. Apache-2.0 独立协议库（`public/proto/af_direct_proto/`）
+#### 6. Apache-2.0 独立协议库（`public/proto/af_direct_proto/`）
 纯 C11、零外部依赖，完整定义 24B 视频帧头、HEVC `CONFIG`/HVCC、UDP 视频分片与 XOR FEC、32B 输入头与离散键鼠/触控/Pencil TLV，以及双向 Opus 音频帧，第三方客户端可按 Apache-2.0 直接复用。
 
-### 关于 macOS 私有接口与许可证
+### 关于 macOS 私有接口与双许可证
 - macOS 端随航、虚拟屏与部分显示模式使用了 Apple 未公开接口，集中隔离在 `src/plat/private/`，因此 Mac 端通过 Developer ID 签名 dmg 分发。
-- Copyright 2026 MDZ。macOS、Windows 与 Linux 宿主程序、虚拟驱动与 `public/proto/af_direct_proto/` 统一采用 [Apache License 2.0](LICENSE)（第三方归属见 [NOTICE](NOTICE)）；「Afar」名称与图标为 MDZ 商标，修改后再发布请更换名称与图标。
+- Copyright 2026 MDZ。macOS、Windows 与 Linux 宿主程序、虚拟驱动与 `public/proto/af_direct_proto/` 采用 [Apache License 2.0](LICENSE)；`ipad/` 客户端采用 [GNU GPL v3.0](ipad/LICENSE)（第三方归属见 [NOTICE](NOTICE)）。「Afar」名称与官方图标为 MDZ 商标（依据 Apache-2.0 第 6 条及 GPL-3.0 第 7(e) 条不在开源授权范围内），修改后再发布请更换名称与图标。
 
 ---
 
 ## English
 
-> **100% Free. No subscriptions, no in-app purchases, no ads, no cloud accounts.** Afar's macOS, Windows & Linux host agents, virtual drivers, and wire protocol library are open source under Apache-2.0, while the companion iPad app is distributed free on the App Store (closed source, not in this repo). If it saves you a subscription or revives an idle iPad, a GitHub **Star** or App Store review makes our day.
+> **100% Free. No subscriptions, no in-app purchases, no ads, no cloud accounts — fully open source end-to-end.** Afar uses a clean dual-license boundary: the macOS, Windows & Linux host agents, virtual drivers, and wire protocol library are licensed under [Apache-2.0](LICENSE), while the iPad client (`ipad/`) is licensed under [GNU GPL v3.0](ipad/LICENSE). The official free [App Store release](https://apps.apple.com/app/id6834720178) is independently distributed by MDZ as the copyright holder. If Afar saves you a subscription or revives an idle iPad, a GitHub **Star** or App Store review makes our day.
 
 ### Up and Running in 1 Minute
 
 1. **Install the Host**: Grab the Developer ID signed macOS build (`Afar-0.6.4.dmg`), Windows installer, or Linux `.deb` package (Ubuntu Wayland) from [Releases](../../releases).
-2. **Install the iPad App**: Download **Afar** free on the [App Store](https://apps.apple.com/app/id6834720178).
+2. **Install the iPad App**: Download the official **Afar** app free on the [App Store](https://apps.apple.com/app/id6834720178) (or build from `ipad/` yourself using Xcode).
 3. **Pair & Go**: Connect over the same Wi-Fi or a USB-C cable, enter the one-time pairing code, and tap to start.
 
 ### Why Afar v0.6.4?
@@ -175,7 +194,7 @@ systemctl --user enable --now afar-agent.service
 | Headless Support | **Built-in (Mac virtual display / open-source Win `AfarVDD` / Linux Wayland virtual display)** | Unreliable without dummy plug | Often needs hardware dongle |
 | 2-Way Audio + Mic | **Yes (Host audio + iPad as wireless mic)** | Audio out only | Rare / paid tier |
 | Native Sidecar Mode | **One-tap switch on macOS** | Native | No |
-| Open Source & Privacy | **Apache-2.0 hosts & drivers (macOS/Win/Linux), zero cloud** | Closed | Closed |
+| Open Source & Privacy | **End-to-end open source (Host Apache-2.0 + iPad GPL-3.0), zero cloud** | Closed | Closed |
 
 ### What's New & Highlights in v0.6.4
 
@@ -187,7 +206,7 @@ systemctl --user enable --now afar-agent.service
 
 ### Requirements & Build from Source
 
-All C dependencies (`DM v3.5.1` with deduplicated `libuv 1.52.2`, `mbedTLS 3.6.8`, `llhttp 9.4.4`, `yyjson 0.13.0`, `monocypher 4.x`, plus `opus 1.5.2` and `af_direct_proto`) are vendored under `public/` (no Rust toolchain needed).
+All C dependencies (`DM v3.5.1` with deduplicated `libuv 1.52.2`, `mbedTLS 3.6.8`, `llhttp 9.4.4`, `yyjson 0.13.0`, `monocypher 4.x`, `opus 1.5.2`, `af_direct_proto`, and `ipad/third/libssh2` 1.11.1) are vendored in-tree (no Rust toolchain needed).
 
 - **macOS Host** (Apple silicon, macOS 27+, Xcode CLT, `cmake` 3.20+, `python3`):
   ```bash
@@ -216,13 +235,24 @@ All C dependencies (`DM v3.5.1` with deduplicated `libuv 1.52.2`, `mbedTLS 3.6.8
   sudo apt install ./dist/afar-agent_0.6.4_amd64.deb
   systemctl --user enable --now afar-agent.service
   ```
+- **iPad Client (`ipad/`, GNU GPL v3.0)** (Mac + Xcode + `cmake` 3.20+; see [ipad/README.md](ipad/README.md) for full details):
+  ```bash
+  ./script/build-ipad-deps.sh --sdk iphoneos
+  # Then open ipad/Afar.xcodeproj and set your Team & Bundle ID under Signing & Capabilities
+  # (or copy ipad/Local.xcconfig.example -> ipad/Local.xcconfig for CLI -xcconfig).
+  # Unsigned verification build:
+  xcodebuild -project ipad/Afar.xcodeproj -scheme Afar \
+    -configuration Release -sdk iphoneos \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
+  ```
 - **Windows Virtual Display Driver (`AfarVDD`, optional, WDK required)**:
   ```powershell
   .\driver\win\AfarVDD\build_vdd.ps1
   ```
 - **Standalone Apache-2.0 Wire Protocol (`public/proto/af_direct_proto/`)**: Zero-dependency pure C11 library covering video headers/FEC, input TLVs, and bidirectional Opus audio packets.
 
-### Security, Privacy & License
+### Security, Privacy & Dual License
 - **Privacy Policy**: [PRIVACY.md](PRIVACY.md) · **Security**: [SECURITY.md](SECURITY.md)
 - Undocumented Apple APIs for macOS Sidecar and virtual displays are isolated under `src/plat/private/`.
-- Copyright 2026 MDZ. The macOS, Windows, and Linux host agents, virtual drivers, and `public/proto/af_direct_proto/` are licensed under [Apache License 2.0](LICENSE) (third-party notices in [NOTICE](NOTICE)). "Afar" name and icon are trademarks of MDZ (see Apache-2.0 Section 6).
+- Copyright 2026 MDZ. The macOS, Windows, and Linux host agents, virtual drivers, and `public/proto/af_direct_proto/` are licensed under [Apache License 2.0](LICENSE). The iPad client (`ipad/`) is licensed under [GNU GPL v3.0](ipad/LICENSE) — auditing, PRs, and personal self-builds are welcome, while unauthorized closed-source redistribution or App Store repackaging is prohibited (the official free [App Store](https://apps.apple.com/app/id6834720178) release is independently distributed by MDZ). Third-party attributions are listed in [NOTICE](NOTICE). The "Afar" name and official App Store icon are trademarks of MDZ (Apache-2.0 Section 6 & GPL-3.0 Section 7(e)); the open-source tree ships with minimal placeholder icons.

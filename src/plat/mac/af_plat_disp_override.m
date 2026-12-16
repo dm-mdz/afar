@@ -212,7 +212,7 @@ int af_plat_disp_add_hidpi(const af_disp_info_st *pstDisp, uint32 u32W, uint32 u
   static dispatch_once_t tOnce;
   static dispatch_queue_t oQueue;
   dispatch_once(&tOnce, ^{
-    oQueue = dispatch_queue_create("io.github.dmmdz.afar.hidpi", DISPATCH_QUEUE_SERIAL);
+    oQueue = dispatch_queue_create("com.example.afar.hidpi", DISPATCH_QUEUE_SERIAL);
   });
   dispatch_async(oQueue, ^{
     @autoreleasepool
