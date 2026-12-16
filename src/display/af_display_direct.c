@@ -16,7 +16,6 @@
 
 #include <dm.h>
 #include <dm/log.h>
-#include <dm/timer.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -72,7 +71,7 @@ void af__disp_cancel_vd_wait(void)
 {
   if (0u != g_stDir.u32VdWaitTimerId)
   {
-    (void)dm_timer_cancel(g_stDir.u32VdWaitTimerId);
+    (void)af_rt_timer_del(g_stDir.u32VdWaitTimerId);
     g_stDir.u32VdWaitTimerId = 0u;
   }
   g_stDir.bVdWaitOnline = DM_FALSE;
@@ -152,8 +151,8 @@ static bool_t af__disp_try_phys_fallback(dm_in int iErr, dm_in af_vd_ready_cb pf
   uint32 u32CurVd = af__disp_mod_vd_id();
   uint64 u64VdHandle = af__disp_mod_vd_handle();
 
-  if ((!g_stDir.bDirectStreaming) || af__disp_mod_is_draining() || (DM_CANCELED == iErr) ||
-      (DM_SHUTTING_DOWN == iErr) || (NULL == pstOps->pfDispOnline))
+  if ((!g_stDir.bDirectStreaming) || af__disp_mod_is_draining() || (AF_ERR_CANCELED == iErr) ||
+      (AF_ERR_SHUTTING_DOWN == iErr) || (NULL == pstOps->pfDispOnline))
   {
     return DM_FALSE;
   }
@@ -225,7 +224,7 @@ int af__disp_direct_exit_mirror_phys(dm_in af_layout_done_cb pfDone, dm_io void 
   bool_t bDraining = DM_FALSE;
 
   if (!af__disp_direct_is_mirror_phys()) { return DM_INVALID; }
-  if (af__disp_mod_is_busy(&bDraining)) { return bDraining ? DM_SHUTTING_DOWN : AF_ERR_LAYOUT_BUSY; }
+  if (af__disp_mod_is_busy(&bDraining)) { return bDraining ? AF_ERR_SHUTTING_DOWN : AF_ERR_LAYOUT_BUSY; }
   af__disp_layout_save_default_mode("extend");
   DM_LOG_INFO("direct display exit mirror_phys -> creating VD");
   g_stDir.bDirectPhysFallback = DM_FALSE;
@@ -248,7 +247,7 @@ void af__disp_fire_direct_cb(dm_in int iErr)
 
   if ((DM_SUCCESS != iErr) && g_stDir.bExitingMirrorPhys)
   {
-    bool_t bRestore = ((DM_CANCELED != iErr) && (DM_SHUTTING_DOWN != iErr)) ? DM_TRUE : DM_FALSE;
+    bool_t bRestore = ((AF_ERR_CANCELED != iErr) && (AF_ERR_SHUTTING_DOWN != iErr)) ? DM_TRUE : DM_FALSE;
     af__disp_fail_exit_cb(iErr, bRestore);
   }
   if (NULL == pfCb) { return; }
@@ -261,7 +260,7 @@ void af__disp_fire_direct_cb(dm_in int iErr)
     else { iErr = DM_FAILD; }
   }
   if ((DM_SUCCESS != iErr) && af__disp_try_phys_fallback(iErr, pfCb, pvCtx)) { return; }
-  if ((DM_SUCCESS != iErr) && (DM_CANCELED != iErr))
+  if ((DM_SUCCESS != iErr) && (AF_ERR_CANCELED != iErr))
   {
     g_stDir.bDirectStreaming = DM_FALSE;
     g_stDir.acDirectKey[0] = '\0';
@@ -276,8 +275,8 @@ void af__disp_begin_vd_wait(void)
   af__disp_cancel_vd_wait();
   g_stDir.bVdWaitOnline = DM_TRUE;
   g_stDir.u64VdWaitDeadlineMs = pstOps->pfNowMs() + AF_VD_WAIT_TIMEOUT_MS;
-  (void)dm_timer_add(AF_VD_WAIT_POLL_MS, AF_VD_WAIT_POLL_MS, AF_LINK_DISP_RECONF,
-                     AF_DISP_VD_WAIT_TAG, &g_stDir.u32VdWaitTimerId);
+  (void)af_rt_timer_add(AF_VD_WAIT_POLL_MS, AF_VD_WAIT_POLL_MS, AF_LINK_DISP_RECONF,
+                        AF_DISP_VD_WAIT_TAG, &g_stDir.u32VdWaitTimerId);
 }
 
 void af__disp_direct_on_vd_done(dm_in int iStatus)
@@ -476,7 +475,7 @@ int af_display_ensure_direct_vd(dm_in const af_direct_vd_req_st *pstReq,
   if ((NULL == pstReq) || (NULL == pstReq->pcKeyId) || ('\0' == pstReq->pcKeyId[0]) ||
       (NULL == pfCb))
   { return DM_INVALID; }
-  if (af__disp_mod_is_draining()) { return DM_SHUTTING_DOWN; }
+  if (af__disp_mod_is_draining()) { return AF_ERR_SHUTTING_DOWN; }
   af__disp_cancel_vd_wait();
   (void)af__disp_vd_backoff_ctl(0, 0, 0u);
   if ((!af_plat_has_virtual_display()) && (pstOps->pfVdCreate == af_plat_vd_create))
@@ -488,8 +487,8 @@ int af_display_ensure_direct_vd(dm_in const af_direct_vd_req_st *pstReq,
     if ((DM_SUCCESS == iRc) && g_stDir.bDirectStreaming) { af__disp_mod_set_vd_id(u32SelId); }
     return iRc;
   }
-  if (g_stDir.bExitingMirrorPhys) { af__disp_fail_exit_cb(DM_CANCELED, DM_FALSE); }
-  if (NULL != g_stDir.pfDirectCb) { af__disp_fire_direct_cb(DM_CANCELED); }
+  if (g_stDir.bExitingMirrorPhys) { af__disp_fail_exit_cb(AF_ERR_CANCELED, DM_FALSE); }
+  if (NULL != g_stDir.pfDirectCb) { af__disp_fire_direct_cb(AF_ERR_CANCELED); }
   if (af__disp_try_mirror_phys_start(pstReq, pfCb, pvCtx)) { return DM_SUCCESS; }
   g_stDir.bDirectPhysFallback = DM_FALSE;
   g_stDir.bDirectMirrorPhys = DM_FALSE;
@@ -537,7 +536,7 @@ void af_display_direct_stop(void)
   g_stDir.acDirectKey[0] = '\0';
   af__disp_mod_clear_follow_esc();
   if (0u == af__disp_mod_vd_handle()) { af__disp_mod_set_vd_id(0u); }
-  if (g_stDir.bExitingMirrorPhys) { af__disp_fail_exit_cb(DM_CANCELED, DM_FALSE); }
-  if (NULL != g_stDir.pfDirectCb) { af__disp_fire_direct_cb(DM_CANCELED); }
+  if (g_stDir.bExitingMirrorPhys) { af__disp_fail_exit_cb(AF_ERR_CANCELED, DM_FALSE); }
+  if (NULL != g_stDir.pfDirectCb) { af__disp_fire_direct_cb(AF_ERR_CANCELED); }
   af__disp_mod_reconcile();
 }

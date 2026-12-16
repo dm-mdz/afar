@@ -11,6 +11,7 @@
 
 #include "af_lin_int.h"
 #include "af_direct_proto.h"
+#include <dm/diag.h>
 
 #include <errno.h>
 #include <string.h>
@@ -81,15 +82,15 @@ typedef struct af__lin_stream_ctl
 
 typedef struct af__lin_stream_diag
 {
-  _Atomic uint64 u64FramesCap;
-  _Atomic uint64 u64FramesEnc;
-  _Atomic uint64 u64FramesDrop;
-  _Atomic uint64 u64IdrReq;
-  _Atomic uint64 u64IdrOut;
-  _Atomic uint64 u64IdleSharp;
-  _Atomic uint64 u64SwitchCnt;
-  _Atomic uint64 u64ErrCnt;
-  _Atomic uint64 u64WarnNs;
+  dm_diag_u64_st u64FramesCap;
+  dm_diag_u64_st u64FramesEnc;
+  dm_diag_u64_st u64FramesDrop;
+  dm_diag_u64_st u64IdrReq;
+  dm_diag_u64_st u64IdrOut;
+  dm_diag_u64_st u64IdleSharp;
+  dm_diag_u64_st u64SwitchCnt;
+  dm_diag_u64_st u64ErrCnt;
+  dm_diag_u64_st u64WarnNs;
   _Atomic uint32 u32EncW;
   _Atomic uint32 u32EncH;
   _Atomic bool_t bChroma444;
@@ -113,14 +114,14 @@ void af_plat_stream_diag_get(dm_out af_plat_stream_diag_st *pstOut)
 {
   if (NULL == pstOut) { return; }
   memset(pstOut, 0, sizeof(*pstOut));
-  pstOut->u64FramesCap = af_diag_load(&g_stDiag.u64FramesCap);
-  pstOut->u64FramesEnc = af_diag_load(&g_stDiag.u64FramesEnc);
-  pstOut->u64FramesDrop = af_diag_load(&g_stDiag.u64FramesDrop);
-  pstOut->u64IdrReq = af_diag_load(&g_stDiag.u64IdrReq);
-  pstOut->u64IdrOut = af_diag_load(&g_stDiag.u64IdrOut);
-  pstOut->u64IdleSharp = af_diag_load(&g_stDiag.u64IdleSharp);
-  pstOut->u64SwitchCnt = af_diag_load(&g_stDiag.u64SwitchCnt);
-  pstOut->u64ErrCnt = af_diag_load(&g_stDiag.u64ErrCnt);
+  pstOut->u64FramesCap = dm_diag_load(&g_stDiag.u64FramesCap);
+  pstOut->u64FramesEnc = dm_diag_load(&g_stDiag.u64FramesEnc);
+  pstOut->u64FramesDrop = dm_diag_load(&g_stDiag.u64FramesDrop);
+  pstOut->u64IdrReq = dm_diag_load(&g_stDiag.u64IdrReq);
+  pstOut->u64IdrOut = dm_diag_load(&g_stDiag.u64IdrOut);
+  pstOut->u64IdleSharp = dm_diag_load(&g_stDiag.u64IdleSharp);
+  pstOut->u64SwitchCnt = dm_diag_load(&g_stDiag.u64SwitchCnt);
+  pstOut->u64ErrCnt = dm_diag_load(&g_stDiag.u64ErrCnt);
   pstOut->u32EncW = atomic_load_explicit(&g_stDiag.u32EncW, memory_order_relaxed);
   pstOut->u32EncH = atomic_load_explicit(&g_stDiag.u32EncH, memory_order_relaxed);
   pstOut->bActive = atomic_load_explicit(&g_stCtl.bActive, memory_order_relaxed);
@@ -189,14 +190,14 @@ static void af__lin_on_cap_frame(dm_in const af_lin_cap_frame_st *pstFrame, dm_i
 {
   (void)pvUser;
   if ((NULL == pstFrame) || atomic_load(&g_stCtl.bStop)) { return; }
-  af_diag_inc(&g_stDiag.u64FramesCap);
+  dm_diag_inc(&g_stDiag.u64FramesCap);
   pthread_mutex_lock(&g_stCtl.stFrmMtx);
   if (af__lin_slot_copy(&g_stCtl.stInbox, pstFrame))
   {
     g_stCtl.bInboxDirty = DM_TRUE;
     pthread_cond_signal(&g_stCtl.stFrmCond);
   }
-  else { af_diag_inc(&g_stDiag.u64FramesDrop); }
+  else { dm_diag_inc(&g_stDiag.u64FramesDrop); }
   pthread_mutex_unlock(&g_stCtl.stFrmMtx);
 }
 
@@ -335,7 +336,7 @@ static int af__lin_pipe_open(dm_io af__lin_pipe_st *pstP, dm_in uint32 u32DispId
   iRc = af_lin_enc_open(&stEncCfg, &pstP->pstEnc, &pstP->bEff444);
   if (DM_SUCCESS != iRc)
   {
-    af_diag_inc(&g_stDiag.u64ErrCnt);
+    dm_diag_inc(&g_stDiag.u64ErrCnt);
     DM_LOG_WARN("lin_stream enc_open failed disp=%u %ux%u rc=%d", (unsigned)u32DispId,
                 (unsigned)pstP->u16EncW, (unsigned)pstP->u16EncH, iRc);
     return iRc;
@@ -344,7 +345,7 @@ static int af__lin_pipe_open(dm_io af__lin_pipe_st *pstP, dm_in uint32 u32DispId
   iRc = af__lin_fill_cap_cfg(u32DispId, bIsVd, pstP, &stCapCfg);
   if (DM_SUCCESS != iRc)
   {
-    af_diag_inc(&g_stDiag.u64ErrCnt);
+    dm_diag_inc(&g_stDiag.u64ErrCnt);
     DM_LOG_WARN("lin_stream portal/cap cfg failed disp=%u vd=%d rc=%d", (unsigned)u32DispId,
                 (int)bIsVd, iRc);
     af__lin_pipe_close(pstP);
@@ -353,7 +354,7 @@ static int af__lin_pipe_open(dm_io af__lin_pipe_st *pstP, dm_in uint32 u32DispId
   iRc = af_lin_pw_cap_open(&stCapCfg, &pstP->pstCap);
   if (DM_SUCCESS != iRc)
   {
-    af_diag_inc(&g_stDiag.u64ErrCnt);
+    dm_diag_inc(&g_stDiag.u64ErrCnt);
     DM_LOG_WARN("lin_stream pw_cap_open failed disp=%u vd=%d rc=%d", (unsigned)u32DispId,
                 (int)bIsVd, iRc);
     af__lin_pipe_close(pstP);
@@ -399,18 +400,18 @@ static int af__lin_encode_and_emit(dm_io af__lin_pipe_st *pstP, dm_in bool_t bFo
   int iRc = DM_SUCCESS;
 
   if ((!pstP->stLastFrm.bValid) || (NULL == pstP->pstEnc)) { return DM_SUCCESS; }
-  af_diag_inc(&g_stDiag.u64FramesEnc);
-  if (bForceIdr) { af_diag_inc(&g_stDiag.u64IdrReq); }
-  if (0u != (u32ExtraFlags & AF_VFLAG_IDLE_SHARP)) { af_diag_inc(&g_stDiag.u64IdleSharp); }
+  dm_diag_inc(&g_stDiag.u64FramesEnc);
+  if (bForceIdr) { dm_diag_inc(&g_stDiag.u64IdrReq); }
+  if (0u != (u32ExtraFlags & AF_VFLAG_IDLE_SHARP)) { dm_diag_inc(&g_stDiag.u64IdleSharp); }
   memset(&stPkt, 0, sizeof(stPkt));
   iRc = af_lin_enc_encode(pstP->pstEnc, &pstP->stLastFrm.stMeta, bForceIdr, &stPkt);
   if (DM_SUCCESS != iRc)
   {
-    af_diag_inc(&g_stDiag.u64ErrCnt);
-    if (af_diag_warn_allow(&g_stDiag.u64WarnNs, AF_DIAG_WARN_WIN_NS))
+    dm_diag_inc(&g_stDiag.u64ErrCnt);
+    if (dm_diag_warn_allow(&g_stDiag.u64WarnNs, DM_DIAG_WARN_WIN_NS))
     {
       DM_LOG_WARN("lin_stream encode failed rc=%d (err=%llu)", iRc,
-                  (unsigned long long)af_diag_load(&g_stDiag.u64ErrCnt));
+                  (unsigned long long)dm_diag_load(&g_stDiag.u64ErrCnt));
     }
     return iRc;
   }
@@ -423,14 +424,14 @@ static int af__lin_encode_and_emit(dm_io af__lin_pipe_st *pstP, dm_in bool_t bFo
   dm_free_tag(stPkt.pu8AnnexB);
   if (DM_SUCCESS != iRc)
   {
-    af_diag_inc(&g_stDiag.u64ErrCnt);
-    if (af_diag_warn_allow(&g_stDiag.u64WarnNs, AF_DIAG_WARN_WIN_NS))
+    dm_diag_inc(&g_stDiag.u64ErrCnt);
+    if (dm_diag_warn_allow(&g_stDiag.u64WarnNs, DM_DIAG_WARN_WIN_NS))
     {
       DM_LOG_WARN("lin_stream annexb convert failed rc=%d", iRc);
     }
     return iRc;
   }
-  if (stOut.bIsKey) { af_diag_inc(&g_stDiag.u64IdrOut); }
+  if (stOut.bIsKey) { dm_diag_inc(&g_stDiag.u64IdrOut); }
   if (NULL != stOut.pu8Config)
   {
     af__lin_deliver_vid(u64Gen, stOut.u32ConfigFlags, stPkt.u64CaptureUs, stOut.pu8Config,
@@ -467,7 +468,7 @@ static bool_t af__lin_handle_ctrl(dm_io af__lin_pipe_st *pstP)
     if (0u == u64Rev) { u64Rev = g_stCtl.stCfg.u64Revision + 1u; }
     g_stCtl.stCfg.u64Revision = u64Rev;
     atomic_store(&g_stCtl.bForceIdr, DM_TRUE);
-    af_diag_inc(&g_stDiag.u64SwitchCnt);
+    dm_diag_inc(&g_stDiag.u64SwitchCnt);
     iSwRc = af__lin_pipe_open(pstP, u32NewDisp, DM_TRUE);
     DM_LOG_INFO("lin_stream switch disp=%u rev=%llu rc=%d", (unsigned)u32NewDisp,
                 (unsigned long long)u64Rev, iSwRc);

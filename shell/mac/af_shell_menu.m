@@ -3,12 +3,11 @@
  * @file    af_shell_menu.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   macOS 原生 NSStatusItem 菜单栏壳实现（仅通过 dm_queue_post_async 与 DM 通信）。
+ * @brief   macOS 原生 NSStatusItem 菜单栏壳实现（仅通过 af_rt_post_async 与 DM 通信）。
  ******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_ui_ipc.h"
 #include "plat/af_plat.h"
@@ -27,7 +26,7 @@ static NSString *const kAfLangDefaultsKey = @"AfarLang";
 static void af__post_menu_act(af_menu_act_et eAct, bool_t bVal)
 {
   af_ui_action_msg_st stMsg = {.eAct = eAct, .bVal = bVal};
-  (void)dm_queue_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
+  (void)af_rt_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
 }
 
 static NSString *af__lang_pref(void)
@@ -489,7 +488,7 @@ static AFMenuController *g_oMenuCtrl = nil;
   NSData *oData = [NSJSONSerialization dataWithJSONObject:oPayload options:0 error:nil];
   if ((nil != oData) && (oData.length > 0u))
   {
-    (void)dm_queue_post_async(AF_LINK_DISP_LAYOUT_MSG, oData.bytes, (uint32)oData.length);
+    (void)af_rt_post_async(AF_LINK_DISP_LAYOUT_MSG, oData.bytes, (uint32)oData.length);
   }
 }
 

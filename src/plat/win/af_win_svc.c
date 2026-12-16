@@ -153,7 +153,7 @@ int af_win_svc_format_child_cmd(dm_in const char *pcExe, dm_in const char *pcDat
   iN = snprintf(acCmd, sizeof(acCmd),
                 "\"%s\" run --service-child --data-dir \"%s\" --stop-event %llu",
                 acExe, acDir, (unsigned long long)uStopHandle);
-  if ((iN <= 0) || ((size_t)iN >= sizeof(acCmd))) { return DM_TOO_BIG; }
+  if ((iN <= 0) || ((size_t)iN >= sizeof(acCmd))) { return AF_ERR_TOO_BIG; }
   return af_win_utf8_to_wide(acCmd, pwcOut, uCap);
 }
 

@@ -7,8 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_ui_ipc.h"
 #include "af_store.h"
@@ -399,8 +398,8 @@ static void *af__dm_thread_entry(void *pvArg)
 {
   AFAppDelegate *oDel = (__bridge AFAppDelegate *)pvArg;
   const af_shell_run_cfg_st *pstC = oDel.cfg;
-  int iRc = dm_main_ex(pstC->argc, pstC->argv, pstC->pstDmCfg, pstC->pastMods, pstC->uiModCount);
-  int iLastErr = dm_main_last_err();
+  int iRc = af_rt_run(pstC->pstDmCfg, pstC->pastMods, pstC->uiModCount);
+  int iLastErr = af_rt_last_err();
   dispatch_async(dispatch_get_main_queue(), ^{
     [oDel onDmExited:iRc lastErr:iLastErr];
   });
@@ -453,7 +452,7 @@ static void af__stop_nsapp(void)
   (void)oApp;
   (void)bFlag;
   af_ui_action_msg_st stMsg = {.eAct = AF_MENU_REOPEN, .bVal = DM_FALSE};
-  (void)dm_queue_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
+  (void)af_rt_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
   return YES;
 }
 
@@ -466,7 +465,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)oResp
   if ((nil != oId) && [oId hasPrefix:@"paired"])
   {
     af_ui_action_msg_st stMsg = {.eAct = AF_MENU_NOTIFY_DEVICES, .bVal = DM_FALSE};
-    (void)dm_queue_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
+    (void)af_rt_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
   }
   if (nil != oDone)
   {
@@ -485,7 +484,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)oResp
   {
     self.terminating = YES;
     atomic_store(&g_bAfQuitRequested, DM_TRUE);
-    (void)dm_queue_post_async(AF_LINK_QUIT, NULL, 0u);
+    (void)af_rt_post_async(AF_LINK_QUIT, NULL, 0u);
   }
   return NSTerminateLater;
 }

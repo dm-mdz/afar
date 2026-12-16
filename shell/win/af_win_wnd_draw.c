@@ -7,8 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_win_wnd_gfx.h"
 

@@ -7,8 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_ui_ipc.h"
 #include "plat/af_plat.h"
@@ -370,7 +369,7 @@ static void af__post_ui_action(af_menu_act_et eAct, bool_t bVal, uint32 u32Val)
   stMsg.eAct = eAct;
   stMsg.bVal = bVal;
   stMsg.u32Val = u32Val;
-  (void)dm_queue_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
+  (void)af_rt_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
 }
 
 static HMENU af__build_disp_submenu(bool_t bZh)
@@ -690,7 +689,7 @@ void af_shell_menu_update(const af_menu_snap_st *pstSnap)
     af_win_wnd_on_menu_snap(&g_stTraySnap);
     return;
   }
-  pstCopy = (af_menu_snap_st *)dm_calloc_tag(1u, sizeof(*pstCopy), DM_MEM_TAG_JSON);
+  pstCopy = (af_menu_snap_st *)dm_calloc_tag(1u, sizeof(*pstCopy), AF_TAG_JSON);
   if (NULL != pstCopy)
   {
     *pstCopy = *pstSnap;

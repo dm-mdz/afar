@@ -10,11 +10,11 @@
 #define AF_LIN_INT_H
 
 #include <dm.h>
-#include <dm/fs.h>
+#include <dm/diag.h>
+#include <dm/fs_util.h>
 #include <dm/log.h>
 #include <dm/mem.h>
 #include "af_modules.h"
-#include "base/af_diag.h"
 #include "plat/af_plat.h"
 #include "plat/af_plat_mic.h"
 

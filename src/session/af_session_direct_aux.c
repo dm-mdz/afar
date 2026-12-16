@@ -15,8 +15,7 @@
 
 #include <af_direct_proto.h>
 #include <dm/crypto.h>
-#include <mbedtls/hkdf.h>
-#include <mbedtls/md.h>
+#include <dm/diag.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -27,10 +26,9 @@ int af__sess_derive_direct_keys(dm_out af_ses_direct_keys_st *pstK)
                                          AF_DP_HKDF_INFO_CTL_M2I, AF_DP_HKDF_INFO_AUD_M2I,
                                          AF_DP_HKDF_INFO_AUD_I2M};
   uint8 *apu8Out[5];
-  const mbedtls_md_info_t *pstMd = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
   uint32 i = 0u;
 
-  if ((NULL == pstK) || (NULL == pstMd) || (DM_SUCCESS != dm_crypto_random(pstK->au8SidBe, 8u)) ||
+  if ((NULL == pstK) || (DM_SUCCESS != dm_crypto_random(pstK->au8SidBe, 8u)) ||
       (DM_SUCCESS != dm_crypto_random(pstK->au8Master, 32u)))
   {
     return DM_FAILD;
@@ -42,8 +40,15 @@ int af__sess_derive_direct_keys(dm_out af_ses_direct_keys_st *pstK)
   apu8Out[4] = pstK->au8AudI2M;
   for (i = 0u; i < 5u; i++)
   {
-    if (0 != mbedtls_hkdf(pstMd, pstK->au8SidBe, 8u, pstK->au8Master, 32u,
-                          (const unsigned char *)apcInfo[i], strlen(apcInfo[i]), apu8Out[i], 32u))
+    dm_crypto_hkdf_opt_st stOpt = {
+        .pu8Ikm = pstK->au8Master,
+        .uIkmLen = 32u,
+        .pu8Salt = pstK->au8SidBe,
+        .uSaltLen = 8u,
+        .pu8Info = (const uint8 *)apcInfo[i],
+        .uInfoLen = strlen(apcInfo[i]),
+    };
+    if (DM_OK != dm_crypto_hkdf_sha256(&stOpt, apu8Out[i], 32u))
     {
       return DM_FAILD;
     }
@@ -75,7 +80,7 @@ void af__sess_audio_start(dm_in const af_ses_direct_keys_st *pstK, dm_in bool_t 
   stReq.bInitDownOn = bWantDown;
 
   iRc = af_audio_start(&stReq, &stRes);
-  dm_secure_zero(&stReq, sizeof(stReq));
+  dm_mem_zeroize(&stReq, sizeof(stReq));
   if (DM_SUCCESS != iRc)
   {
     DM_LOG_WARN("af_audio_start degraded (rc=%d), continuing without audio", iRc);
@@ -102,7 +107,7 @@ void af__sess_audio_stop(void)
 
 void af__sess_send_start_ok(dm_in uint64 u64ReplyId, dm_in const af_ses_direct_ok_resp_st *pstResp)
 {
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc_sensitive());
+  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc_sensitive());
   yyjson_mut_val *pstRoot = NULL;
   char *pcJson = NULL;
   size_t uLen = 0u;
@@ -131,12 +136,12 @@ void af__sess_send_start_ok(dm_in uint64 u64ReplyId, dm_in const af_ses_direct_o
   yyjson_mut_obj_add_strcpy(pstDoc, pstRoot, "tls_cert_sha256", pstResp->acCertSha);
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "host_os", af_plat_host_os());
 
-  pcJson = dm_json_write_mut_sensitive(pstDoc, &uLen);
+  pcJson = af_json_write_mut_sensitive(pstDoc, &uLen);
   yyjson_mut_doc_free(pstDoc);
   if (NULL != pcJson)
   {
     (void)af_https_reply(u64ReplyId, 200u, pcJson, (uint32)uLen);
-    dm_json_free_str_sensitive(pcJson);
+    af_json_free_str_sensitive(pcJson);
   }
   else
   {
@@ -268,24 +273,23 @@ static void af__diag_add_plat(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_mut_val
   yyjson_mut_obj_add_val(pstDoc, pstRoot, "plat_stream", pstSt);
 }
 
-static int af__on_cli_diag(dm_io void *pvArg)
+static int af__on_cli_diag(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
-  dm_reply_st stReply;
+  af_rt_ipc_reply_st stReply;
   yyjson_mut_doc *pstDoc = NULL;
   yyjson_mut_val *pstRoot = NULL;
   char *pcJson = NULL;
   size_t uLen = 0u;
 
-  if (DM_SUCCESS != dm_reply_take(pstMsg, &stReply))
+  if (DM_SUCCESS != af_rt_ipc_reply_take(pstMsg, &stReply))
   {
     return DM_SUCCESS;
   }
-  pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  pstDoc = yyjson_mut_doc_new(af_json_alc());
   if (NULL == pstDoc)
   {
     static const char kOom[] = "{\"ok\":false,\"error\":\"oom\"}";
-    (void)dm_reply_send(&stReply, DM_ALLOC, kOom, (uint32)(sizeof(kOom) - 1u));
+    (void)af_rt_ipc_reply_send(&stReply, DM_ALLOC, kOom, (uint32)(sizeof(kOom) - 1u));
     return DM_SUCCESS;
   }
   pstRoot = yyjson_mut_obj(pstDoc);
@@ -297,17 +301,17 @@ static int af__on_cli_diag(dm_io void *pvArg)
   af__diag_add_stream(pstDoc, pstRoot);
   af__diag_add_input_audio(pstDoc, pstRoot);
   af__diag_add_plat(pstDoc, pstRoot);
-  pcJson = dm_json_write_mut(pstDoc, &uLen);
+  pcJson = af_json_write_mut(pstDoc, &uLen);
   yyjson_mut_doc_free(pstDoc);
   if (NULL != pcJson)
   {
-    (void)dm_reply_send(&stReply, DM_SUCCESS, pcJson, (uint32)uLen);
-    dm_json_free_str(pcJson);
+    (void)af_rt_ipc_reply_send(&stReply, DM_SUCCESS, pcJson, (uint32)uLen);
+    af_json_free_str(pcJson);
   }
   else
   {
     static const char kFail[] = "{\"ok\":false,\"error\":\"serialize\"}";
-    (void)dm_reply_send(&stReply, DM_FAILD, kFail, (uint32)(sizeof(kFail) - 1u));
+    (void)af_rt_ipc_reply_send(&stReply, DM_FAILD, kFail, (uint32)(sizeof(kFail) - 1u));
   }
   return DM_SUCCESS;
 }
@@ -340,10 +344,9 @@ static int af__apply_trace_target(dm_in const char *pcMod, dm_in uint32 u32Sec,
   return DM_INVALID;
 }
 
-static int af__on_cli_trace(dm_io void *pvArg)
+static int af__on_cli_trace(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
-  dm_reply_st stReply;
+  af_rt_ipc_reply_st stReply;
   yyjson_doc *pstDoc = NULL;
   char acMod[24] = "off";
   uint32 u32Sec = 60u;
@@ -353,13 +356,13 @@ static int af__on_cli_trace(dm_io void *pvArg)
   char acResp[160];
   int iN = 0;
 
-  if (DM_SUCCESS != dm_reply_take(pstMsg, &stReply))
+  if (DM_SUCCESS != af_rt_ipc_reply_take(pstMsg, &stReply))
   {
     return DM_SUCCESS;
   }
   if ((NULL != pstMsg->pu8Data) && (pstMsg->u32Len > 0u))
   {
-    pstDoc = dm_json_read((const char *)pstMsg->pu8Data, pstMsg->u32Len, 4096u, &iErr);
+    pstDoc = af_json_read((const char *)pstMsg->pu8Data, pstMsg->u32Len, 4096u, &iErr);
   }
   if ((NULL != pstDoc) && yyjson_is_obj(yyjson_doc_get_root(pstDoc)))
   {
@@ -373,7 +376,7 @@ static int af__on_cli_trace(dm_io void *pvArg)
     if ((NULL != pstS) && yyjson_is_uint(pstS))
     {
       uint64 u64V = yyjson_get_uint(pstS);
-      u32Sec = (u64V > (uint64)AF_DIAG_L3_MAX_SEC) ? AF_DIAG_L3_MAX_SEC : (uint32)u64V;
+      u32Sec = (u64V > (uint64)DM_DIAG_L3_MAX_SEC) ? DM_DIAG_L3_MAX_SEC : (uint32)u64V;
     }
   }
   if (NULL != pstDoc)
@@ -392,33 +395,28 @@ static int af__on_cli_trace(dm_io void *pvArg)
                 (DM_SUCCESS == iRc) ? "true" : "false", acMod, (unsigned)u32Sec, iRc, iPlatRc);
   if (iN > 0)
   {
-    (void)dm_reply_send(&stReply, iRc, acResp, (uint32)iN);
+    (void)af_rt_ipc_reply_send(&stReply, iRc, acResp, (uint32)iN);
   }
   return DM_SUCCESS;
 }
 
 int af__sess_diag_register(void)
 {
-  static const dm_iface_st stCliDiag = {
+  static const af_rt_ipc_iface_st stCliDiag = {
+      .u16OpID = AF_IPC_OP_SES_DIAG,
       .uiLinkID = AF_LINK_CLI_DIAG,
       .pcName = "session.diag",
-      .u32Roles = AF_ROLE_CLI | DM_ROLE_DIAG,
-      .u32Flags = DM_IFACE_DIAG,
-      .pcDesc = "Read-only direct session, stream, input, audio and platform DFX snapshot",
-      .pcArgs = NULL};
-  static const dm_iface_st stCliTrace = {
+      .pcDesc = "Read-only direct session, stream, input, audio and platform DFX snapshot"};
+  static const af_rt_ipc_iface_st stCliTrace = {
+      .u16OpID = AF_IPC_OP_SES_TRACE,
       .uiLinkID = AF_LINK_CLI_TRACE,
       .pcName = "session.trace",
-      .u32Roles = AF_ROLE_CLI | DM_ROLE_DIAG,
-      .u32Flags = DM_IFACE_MUTATE | DM_IFACE_DIAG,
-      .pcDesc = "Toggle auto-expiring L3 diagnostic trace (<=300s)",
-      .pcArgs = "{\"mod\":\"input|mac_touch|win_inject|all|off\",\"sec\":60}"};
+      .pcDesc = "Toggle auto-expiring L3 diagnostic trace (<=300s)"};
 
-  return ((DM_SUCCESS == dm_link_register_handler(AF_LINK_CLI_DIAG, af__on_cli_diag, NULL, NULL)) &&
-          (DM_SUCCESS == dm_iface_register(&stCliDiag)) &&
-          (DM_SUCCESS ==
-           dm_link_register_handler(AF_LINK_CLI_TRACE, af__on_cli_trace, NULL, NULL)) &&
-          (DM_SUCCESS == dm_iface_register(&stCliTrace)))
+  return ((DM_SUCCESS == af_rt_queue_reg(AF_LINK_CLI_DIAG, af__on_cli_diag)) &&
+          (DM_SUCCESS == af_rt_ipc_register(&stCliDiag)) &&
+          (DM_SUCCESS == af_rt_queue_reg(AF_LINK_CLI_TRACE, af__on_cli_trace)) &&
+          (DM_SUCCESS == af_rt_ipc_register(&stCliTrace)))
              ? DM_SUCCESS
              : DM_FAILD;
 }

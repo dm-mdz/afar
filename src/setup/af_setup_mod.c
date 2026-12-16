@@ -17,13 +17,8 @@
 #include "../plat/af_plat.h"
 #include "../sidecar/af_sidecar.h"
 
-#include <dm/event.h>
-#include <dm/json.h>
-#include <dm/link.h>
+#include "../base/af_json.h"
 #include <dm/log.h>
-#include <dm/pool.h>
-#include <dm/rpc.h>
-#include <dm/timer.h>
 
 #include <ctype.h>
 #include <stdio.h>
@@ -161,7 +156,7 @@ static void af__build_view(dm_out af_setup_view_st *pstV)
 
 static char *af__serialize_view(dm_in const af_setup_view_st *pstV)
 {
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc());
   yyjson_mut_val *pstRoot = NULL;
   yyjson_mut_val *pstArr = NULL;
   char *pcJson = NULL;
@@ -204,7 +199,7 @@ static char *af__serialize_view(dm_in const af_setup_view_st *pstV)
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "plan", pstV->acPlan);
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "busy", pstV->acBusy);
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "error", pstV->acError);
-  pcJson = dm_json_write_mut(pstDoc, &uLen);
+  pcJson = af_json_write_mut(pstDoc, &uLen);
   yyjson_mut_doc_free(pstDoc);
   return pcJson;
 }
@@ -222,7 +217,7 @@ static void af__publish_todo_and_push(dm_in bool_t bForcePush)
     af_ev_setup_todo_st stEv = {.u32TodoCount = u32Todo};
     g_stSetup.bTodoPublished = DM_TRUE;
     g_stSetup.u32LastTodo = u32Todo;
-    (void)dm_event_publish(AF_EV_SETUP_TODO, &stEv, (uint32)sizeof(stEv));
+    (void)af_rt_ev_pub(AF_EV_SETUP_TODO, &stEv, (uint32)sizeof(stEv));
   }
   if ((NULL != g_stSetup.pfPush) && (bForcePush || g_stSetup.bWinOpen))
   {
@@ -230,7 +225,7 @@ static void af__publish_todo_and_push(dm_in bool_t bForcePush)
     if (NULL != pcJson)
     {
       g_stSetup.pfPush(pcJson);
-      dm_json_free_str(pcJson);
+      af_json_free_str(pcJson);
     }
   }
 }
@@ -265,7 +260,7 @@ static void af__cmd_work(dm_io void *pvArg)
 
   if (DM_SUCCESS != af_setup_applescript_str(pstJob->acScript, acAsArg, sizeof(acAsArg)))
   {
-    pstJob->iRc = DM_TOO_BIG;
+    pstJob->iRc = AF_ERR_TOO_BIG;
     return;
   }
   snprintf(acExpr, sizeof(acExpr), "do shell script %s with administrator privileges", acAsArg);
@@ -304,9 +299,9 @@ static void af__cmd_after(dm_io void *pvArg, dm_in int iStatus)
   if (g_stSetup.bDraining || atomic_load(&g_bAfQuitting))
   {
     dm_free_tag(pstJob);
-    if (g_stSetup.iDrainHold >= 0)
+    if (g_stSetup.iDrainHold > 0)
     {
-      dm_drain_release(g_stSetup.iDrainHold);
+      af_rt_drain_release(g_stSetup.iDrainHold);
       g_stSetup.iDrainHold = -1;
     }
     return;
@@ -358,7 +353,7 @@ static void af__start_admin_cmd(dm_in const char *pcKind)
   {
     return;
   }
-  pstJob = (af__setup_cmd_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), DM_MEM_TAG_JSON);
+  pstJob = (af__setup_cmd_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), AF_TAG_JSON);
   if (NULL == pstJob)
   {
     return;
@@ -387,7 +382,7 @@ static void af__start_admin_cmd(dm_in const char *pcKind)
   snprintf(g_stSetup.acBusy, sizeof(g_stSetup.acBusy), "%s", pcKind);
   g_stSetup.acError[0] = '\0';
   af__publish_todo_and_push(DM_TRUE);
-  if (DM_SUCCESS != dm_pool_submit(DM_LANE_HEAVY, af__cmd_work, af__cmd_after, pstJob))
+  if (DM_SUCCESS != af_rt_pool_submit(AF_LANE_HEAVY, af__cmd_work, af__cmd_after, pstJob))
   {
     g_stSetup.acBusy[0] = '\0';
     snprintf(g_stSetup.acError, sizeof(g_stSetup.acError), "后台任务提交失败");
@@ -425,7 +420,7 @@ static void af__handle_open_cmd(dm_in const char *pcWhat)
   }
   {
     size_t uLen = strlen(pcUrl) + 1u;
-    char *pcDup = (char *)dm_malloc_tag(uLen, DM_MEM_TAG_JSON);
+    char *pcDup = (char *)dm_malloc_tag(uLen, AF_TAG_JSON);
     if (NULL != pcDup)
     {
       af_main_fn pfMain = af__open_url_on_main;
@@ -453,17 +448,17 @@ static void af__handle_unpair_cmd(dm_in const char *pcId)
   {
     return;
   }
-  pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  pstDoc = yyjson_mut_doc_new(af_json_alc());
   if (NULL == pstDoc) { return; }
   pstRoot = yyjson_mut_obj(pstDoc);
   yyjson_mut_doc_set_root(pstDoc, pstRoot);
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "id", pcId);
-  pcBody = dm_json_write_mut(pstDoc, &uLen);
+  pcBody = af_json_write_mut(pstDoc, &uLen);
   yyjson_mut_doc_free(pstDoc);
   if (NULL != pcBody)
   {
-    (void)dm_queue_post_async(AF_LINK_UI_UNPAIR, pcBody, (uint32)uLen);
-    dm_json_free_str(pcBody);
+    (void)af_rt_post_async(AF_LINK_UI_UNPAIR, pcBody, (uint32)uLen);
+    af_json_free_str(pcBody);
   }
 }
 
@@ -499,11 +494,11 @@ static void af__dispatch_setup_cmd(dm_in const char *pcCmd, dm_in yyjson_val *ps
   else if (0 == strcmp(pcCmd, "pair_open"))
   {
     g_stSetup.acPairDone[0] = '\0';
-    (void)dm_queue_post_async(AF_LINK_UI_PAIR_OPEN, NULL, 0u);
+    (void)af_rt_post_async(AF_LINK_UI_PAIR_OPEN, NULL, 0u);
   }
   else if (0 == strcmp(pcCmd, "pair_close"))
   {
-    (void)dm_queue_post_async(AF_LINK_UI_PAIR_CLOSE, NULL, 0u);
+    (void)af_rt_post_async(AF_LINK_UI_PAIR_CLOSE, NULL, 0u);
   }
   else if (0 == strcmp(pcCmd, "unpair"))
   {
@@ -523,16 +518,15 @@ static void af__dispatch_setup_cmd(dm_in const char *pcCmd, dm_in yyjson_val *ps
   }
   else if (0 == strcmp(pcCmd, "close"))
   {
-    (void)dm_queue_post_async(AF_LINK_UI_PAIR_CLOSE, NULL, 0u);
+    (void)af_rt_post_async(AF_LINK_UI_PAIR_CLOSE, NULL, 0u);
     af__set_win(DM_FALSE);
   }
 }
 
 /* ============================ LinkID / RPC / 事件回调 ============================ */
 
-static int af__on_ui_setup_msg(dm_io void *pvArg)
+static int af__on_ui_setup_msg(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
   yyjson_doc *pstDoc = NULL;
   yyjson_val *pstRoot = NULL;
   const char *pcCmd = NULL;
@@ -542,7 +536,7 @@ static int af__on_ui_setup_msg(dm_io void *pvArg)
   {
     return DM_SUCCESS;
   }
-  pstDoc = dm_json_read((const char *)pstMsg->pu8Data, pstMsg->u32Len, 4096u, &iErr);
+  pstDoc = af_json_read((const char *)pstMsg->pu8Data, pstMsg->u32Len, 4096u, &iErr);
   if (NULL == pstDoc)
   {
     return DM_SUCCESS;
@@ -573,7 +567,7 @@ static void af__apply_go_target(dm_in const char *pcTarget, dm_in bool_t bReset)
     if (0 == strcmp(pcTarget, "pair"))
     {
       g_stSetup.acPairDone[0] = '\0';
-      (void)dm_queue_post_async(AF_LINK_UI_PAIR_OPEN, NULL, 0u);
+      (void)af_rt_post_async(AF_LINK_UI_PAIR_OPEN, NULL, 0u);
     }
   }
   af__set_win(DM_TRUE);
@@ -581,9 +575,8 @@ static void af__apply_go_target(dm_in const char *pcTarget, dm_in bool_t bReset)
   af__publish_todo_and_push(DM_TRUE);
 }
 
-static int af__on_ui_setup_go(dm_io void *pvArg)
+static int af__on_ui_setup_go(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
   char acTarget[32] = {0};
   bool_t bReset = DM_FALSE;
 
@@ -593,7 +586,7 @@ static int af__on_ui_setup_go(dm_io void *pvArg)
     if ('{' == pcRaw[0])
     {
       int iErr = 0;
-      yyjson_doc *pstDoc = dm_json_read(pcRaw, pstMsg->u32Len, 1024u, &iErr);
+      yyjson_doc *pstDoc = af_json_read(pcRaw, pstMsg->u32Len, 1024u, &iErr);
       if (NULL != pstDoc)
       {
         yyjson_val *pstRoot = yyjson_doc_get_root(pstDoc);
@@ -617,25 +610,22 @@ static int af__on_ui_setup_go(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__on_cli_win_open(dm_io void *pvArg)
+static int af__on_cli_win_open(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
-  dm_reply_st stReply;
+  af_rt_ipc_reply_st stReply;
   static const char acOk[] = "{\"ok\":true}";
 
   af__apply_go_target("status", DM_FALSE);
-  if (DM_SUCCESS == dm_reply_take(pstMsg, &stReply))
+  if (DM_SUCCESS == af_rt_ipc_reply_take(pstMsg, &stReply))
   {
-    (void)dm_reply_send(&stReply, DM_SUCCESS, acOk, (uint32)(sizeof(acOk) - 1u));
+    (void)af_rt_ipc_reply_send(&stReply, DM_SUCCESS, acOk, (uint32)(sizeof(acOk) - 1u));
   }
   return DM_SUCCESS;
 }
 
-static int af__on_setup_ev(dm_io void *pvArg)
+static int af__on_setup_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
-
-  if ((NULL != pstMsg) && (AF_EV_AUTH_CHANGED == pstMsg->u64Tag)
+  if ((NULL != pstMsg) && (AF_EV_AUTH_CHANGED == pstMsg->uiLinkID)
       && (NULL != pstMsg->pu8Data) && (pstMsg->u32Len >= sizeof(af_ev_auth_st)))
   {
     const af_ev_auth_st *pstAuth = (const af_ev_auth_st *)pstMsg->pu8Data;
@@ -648,11 +638,11 @@ static int af__on_setup_ev(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__on_setup_tick(dm_io void *pvArg)
+static int af__on_setup_tick(dm_io af_rt_msg_st *pstMsg)
 {
   af_pair_view_st stPair;
 
-  (void)pvArg;
+  (void)pstMsg;
   if (!g_stSetup.bWinOpen)
   {
     return DM_SUCCESS;
@@ -671,11 +661,11 @@ static int af__on_setup_tick(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__on_setup_ready(dm_io void *pvArg)
+static int af__on_setup_ready(dm_io af_rt_msg_st *pstMsg)
 {
-  (void)pvArg;
-  (void)dm_timer_add(AF_SETUP_TICK_MS, AF_SETUP_TICK_MS, DM_MOD_LINKID(AF_MOD_SETUP, 0x04u), 0u,
-                     &g_stSetup.u32TickTimerId);
+  (void)pstMsg;
+  (void)af_rt_timer_add(AF_SETUP_TICK_MS, AF_SETUP_TICK_MS, AF_MOD_LINKID(AF_MOD_SETUP, 0x04u), 0u,
+                        &g_stSetup.u32TickTimerId);
   af__publish_todo_and_push(DM_FALSE);
   return DM_SUCCESS;
 }
@@ -702,15 +692,13 @@ void af_setup_set_ops(dm_in const af_setup_ops_st *pstOps)
 
 static int af__setup_init(void)
 {
-  static const dm_iface_st stCliWinOpen = {
+  static const af_rt_ipc_iface_st stCliWinOpen = {
+      .u16OpID = AF_IPC_OP_SETUP_OPEN,
       .uiLinkID = AF_LINK_CLI_WIN_OPEN,
       .pcName = "setup.window_open",
-      .u32Roles = AF_ROLE_CLI,
-      .u32Flags = DM_IFACE_MUTATE,
-      .pcDesc = "Open setup window and push current view",
-      .pcArgs = NULL
+      .pcDesc = "Open setup window and push current view"
   };
-  uint uiTickLink = DM_MOD_LINKID(AF_MOD_SETUP, 0x04u);
+  uint uiTickLink = AF_MOD_LINKID(AF_MOD_SETUP, 0x04u);
 
   g_stSetup.acGo[0] = '\0';
   g_stSetup.acPairDone[0] = '\0';
@@ -724,44 +712,42 @@ static int af__setup_init(void)
   g_stSetup.u32TickTimerId = 0u;
   g_stSetup.iDrainHold = -1;
 
-  if ((DM_SUCCESS != dm_link_register_handler(AF_LINK_UI_SETUP_MSG, af__on_ui_setup_msg, NULL, NULL))
-      || (DM_SUCCESS != dm_link_register_handler(AF_LINK_CLI_WIN_OPEN, af__on_cli_win_open, NULL,
-                                                 NULL))
-      || (DM_SUCCESS != dm_iface_register(&stCliWinOpen))
-      || (DM_SUCCESS != dm_link_register_handler(AF_LINK_UI_SETUP_GO, af__on_ui_setup_go, NULL,
-                                                 NULL))
-      || (DM_SUCCESS != dm_link_register_handler(uiTickLink, af__on_setup_tick, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(DM_EV_READY, af__on_setup_ready, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(AF_EV_ENV_UPDATED, af__on_setup_ev, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(AF_EV_AUTH_CHANGED, af__on_setup_ev, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(AF_EV_SIDECAR_CHANGED, af__on_setup_ev, NULL, NULL)))
+  if ((DM_SUCCESS != af_rt_queue_reg(AF_LINK_UI_SETUP_MSG, af__on_ui_setup_msg))
+      || (DM_SUCCESS != af_rt_queue_reg(AF_LINK_CLI_WIN_OPEN, af__on_cli_win_open))
+      || (DM_SUCCESS != af_rt_ipc_register(&stCliWinOpen))
+      || (DM_SUCCESS != af_rt_queue_reg(AF_LINK_UI_SETUP_GO, af__on_ui_setup_go))
+      || (DM_SUCCESS != af_rt_queue_reg(uiTickLink, af__on_setup_tick))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_READY, af__on_setup_ready))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_ENV_UPDATED, af__on_setup_ev))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_AUTH_CHANGED, af__on_setup_ev))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_SIDECAR_CHANGED, af__on_setup_ev)))
   {
     return DM_FAILD;
   }
   return DM_SUCCESS;
 }
 
-static void af__setup_drain(dm_io dm_drain_st *pstDrain)
+static void af__setup_drain(dm_io af_rt_drain_st *pstDrain)
 {
   g_stSetup.bDraining = DM_TRUE;
   if (0u != g_stSetup.u32TickTimerId)
   {
-    (void)dm_timer_cancel(g_stSetup.u32TickTimerId);
+    (void)af_rt_timer_del(g_stSetup.u32TickTimerId);
     g_stSetup.u32TickTimerId = 0u;
   }
   if ('\0' != g_stSetup.acBusy[0])
   {
     atomic_store(&g_bAfQuitting, DM_TRUE);
-    g_stSetup.iDrainHold = dm_drain_hold(pstDrain);
+    g_stSetup.iDrainHold = af_rt_drain_hold(pstDrain);
   }
 }
 
 static void af__setup_fini(void)
 {
-  (void)dm_event_unsubscribe(AF_EV_SIDECAR_CHANGED, af__on_setup_ev);
-  (void)dm_event_unsubscribe(AF_EV_AUTH_CHANGED, af__on_setup_ev);
-  (void)dm_event_unsubscribe(AF_EV_ENV_UPDATED, af__on_setup_ev);
-  (void)dm_event_unsubscribe(DM_EV_READY, af__on_setup_ready);
+  (void)af_rt_ev_unsub(AF_EV_SIDECAR_CHANGED, af__on_setup_ev);
+  (void)af_rt_ev_unsub(AF_EV_AUTH_CHANGED, af__on_setup_ev);
+  (void)af_rt_ev_unsub(AF_EV_ENV_UPDATED, af__on_setup_ev);
+  (void)af_rt_ev_unsub(AF_EV_READY, af__on_setup_ready);
   g_stSetup.acGo[0] = '\0'; g_stSetup.acPairDone[0] = '\0';
   g_stSetup.acBusy[0] = '\0'; g_stSetup.acError[0] = '\0';
   g_stSetup.bWinOpen = DM_FALSE; g_stSetup.bDraining = DM_FALSE;
@@ -769,16 +755,15 @@ static void af__setup_fini(void)
   g_stSetup.u32TickTimerId = 0u; g_stSetup.iDrainHold = -1;
 }
 
-const dm_module_st g_stAfSetupMod = {
+const af_rt_module_st g_stAfSetupMod = {
     .u16ModID = AF_MOD_SETUP,
     .pcName = "af_setup",
     .pfInit = af__setup_init,
     .pfDrain = af__setup_drain,
-    .pfFini = af__setup_fini,
-    .pastErrMap = NULL
+    .pfFini = af__setup_fini
 };
 
-const dm_module_st *af_setup_module(void)
+const af_rt_module_st *af_setup_module(void)
 {
   return &g_stAfSetupMod;
 }

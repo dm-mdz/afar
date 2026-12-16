@@ -9,8 +9,7 @@
 #ifndef AF_STREAM_H
 #define AF_STREAM_H
 
-#include <dm/module.h>
-#include <dm/type.h>
+#include "base/af_rt.h"
 #include "../af_events.h"
 #include "../plat/af_plat.h"
 
@@ -89,8 +88,8 @@ typedef struct af_stream_ops
   uint16 (*pfMaxFps)(dm_in uint32 u32DispId);
 } af_stream_ops_st;
 
-extern const dm_module_st g_stAfStreamMod;
-const dm_module_st *af_stream_module(void);
+extern const af_rt_module_st g_stAfStreamMod;
+const af_rt_module_st *af_stream_module(void);
 
 void af_stream_set_ops(dm_in const af_stream_ops_st *pstOps);
 

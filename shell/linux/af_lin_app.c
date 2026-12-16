@@ -7,8 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_ui_ipc.h"
 #include "plat/af_plat.h"
@@ -200,7 +199,7 @@ void af_lin_app_request_quit(void)
   atomic_store(&g_bAfQuitRequested, DM_TRUE);
   if (atomic_load(&g_bCoreRunning))
   {
-    (void)dm_queue_post_async(AF_LINK_QUIT, NULL, 0u);
+    (void)af_rt_post_async(AF_LINK_QUIT, NULL, 0u);
     return;
   }
   if (atomic_load(&g_bMainRunning))
@@ -407,7 +406,7 @@ void af_lin_shell_post_action(dm_in af_menu_act_et eAct, dm_in bool_t bVal, dm_i
   stMsg.eAct = eAct;
   stMsg.bVal = bVal;
   stMsg.u32Val = u32Val;
-  (void)dm_queue_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
+  (void)af_rt_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
 }
 
 /* ============================ T_core 托管与主循环入口 ============================ */
@@ -426,9 +425,8 @@ static void *af__lin_core_thread(void *pvArg)
 
   if ((NULL != pstC) && (NULL != pstC->pstDmCfg))
   {
-    g_iDmExit = dm_main_ex(pstC->argc, pstC->argv, pstC->pstDmCfg, pstC->pastMods,
-                           pstC->uiModCount);
-    g_iDmLastErr = dm_main_last_err();
+    g_iDmExit = af_rt_run(pstC->pstDmCfg, pstC->pastMods, pstC->uiModCount);
+    g_iDmLastErr = af_rt_last_err();
   }
   else
   {

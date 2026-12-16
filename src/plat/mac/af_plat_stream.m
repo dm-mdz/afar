@@ -10,8 +10,8 @@
 #define DM_LOG_MOD "plat_stream"
 
 #include <dm.h>
+#include <dm/diag.h>
 #include <dm/log.h>
-#include <dm/module.h>
 #include "af_direct_proto.h"
 #include "af_modules.h"
 #include "plat/mac/af_plat_stream_int.h"
@@ -24,7 +24,6 @@
 #include <stdatomic.h>
 #include <string.h>
 
-#define AF_PLAT_IDLE_SHARP_NS (350ULL * NSEC_PER_MSEC)
 #define AF_PLAT_SC_WAIT_NS (5ULL * NSEC_PER_SEC)
 #define AF_PLAT_STOP_WAIT_NS (2ULL * NSEC_PER_SEC)
 
@@ -50,7 +49,6 @@ af__plat_stream_ctx_st g_stAfPs;
 static SCStream *g_oScStream = nil;
 static AFPlatStreamDel *g_oScDel = nil;
 static id g_oSleepObs = nil;
-static dispatch_source_t g_oIdleTimer = nil;
 static dispatch_queue_t g_oCapQueue = nil;
 static dispatch_group_t g_oStopGrp = nil;
 static uint32 g_u32StopInflight = 0u;
@@ -77,7 +75,7 @@ static void af__ps_on_sample(AFPlatStreamDel *delegate, CMSampleBufferRef sample
   const char *pcDom = error.domain.UTF8String;
   const char *pcMsg = error.localizedDescription.UTF8String;
   (void)stream;
-  af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+  dm_diag_inc(&g_stAfPsDiag.u64ErrCnt);
   DM_LOG_WARN("SCStream didStopWithError gen=%llu rev=%llu dom=%s code=%ld msg=%s",
               (unsigned long long)self.u64Gen, (unsigned long long)self.revision,
               (NULL != pcDom) ? pcDom : "none", (long)error.code,
@@ -112,37 +110,6 @@ static dispatch_group_t af__ps_stop_grp(void)
   return g_oStopGrp;
 }
 
-static void af__ps_arm_idle_timer(void)
-{
-  if (nil == g_oIdleTimer)
-  {
-    g_oIdleTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0u, 0u, af__ps_queue());
-    dispatch_source_set_event_handler(g_oIdleTimer, ^{
-      if (g_stAfPs.bActive && (!g_stAfPs.bStopping) && (NULL != g_stAfPs.pLastBuf))
-      {
-        af__ps_vt_encode_buf(g_stAfPs.pLastBuf, DM_FALSE, AF_VFLAG_IDLE_SHARP,
-                             dm_hrtime() / 1000ULL);
-      }
-      if (nil != g_oIdleTimer)
-      {
-        dispatch_source_set_timer(g_oIdleTimer, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0u);
-      }
-    });
-    dispatch_resume(g_oIdleTimer);
-  }
-  dispatch_source_set_timer(g_oIdleTimer, dispatch_time(DISPATCH_TIME_NOW, AF_PLAT_IDLE_SHARP_NS),
-                            DISPATCH_TIME_FOREVER, 10ULL * NSEC_PER_MSEC);
-}
-
-static void af__ps_cancel_idle_timer(void)
-{
-  if (nil != g_oIdleTimer)
-  {
-    dispatch_source_cancel(g_oIdleTimer);
-    g_oIdleTimer = nil;
-  }
-}
-
 bool_t af__ps_current(uint64 gen, uint64 revision)
 {
   return g_stAfPs.bActive && !g_stAfPs.bStopping && g_stAfPs.stCfg.u64Gen == gen &&
@@ -154,6 +121,7 @@ static void af__ps_on_sample(AFPlatStreamDel *delegate, CMSampleBufferRef pSampl
   uint64 u64CapUs = dm_hrtime() / 1000ULL;
   CVPixelBufferRef pBuf = NULL;
   bool_t bForceKey = DM_FALSE;
+  uint32 u32Flags = 0u;
 
   if (!af__ps_current(delegate.u64Gen, delegate.revision) || !CMSampleBufferDataIsReady(pSample))
   {
@@ -178,17 +146,17 @@ static void af__ps_on_sample(AFPlatStreamDel *delegate, CMSampleBufferRef pSampl
     CVPixelBufferRelease(g_stAfPs.pLastBuf);
   }
   g_stAfPs.pLastBuf = CVPixelBufferRetain(pBuf);
-  af_diag_inc(&g_stAfPsDiag.u64FramesCap);
+  dm_diag_inc(&g_stAfPsDiag.u64FramesCap);
   bForceKey = g_stAfPs.bForceNextIdr;
   g_stAfPs.bForceNextIdr = DM_FALSE;
-  af__ps_vt_encode_buf(pBuf, bForceKey, 0u, u64CapUs);
-  af__ps_arm_idle_timer();
+  u32Flags = af__ps_idle_on_frame(pSample, pBuf, bForceKey);
+  af__ps_vt_encode_buf(pBuf, bForceKey, u32Flags, u64CapUs);
 }
 
 static void af__ps_diag_note_err(dm_in const char *pcTag, dm_in uint64 u64Gen, dm_in uint64 u64Rev,
                                  dm_in int iCode)
 {
-  af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+  dm_diag_inc(&g_stAfPsDiag.u64ErrCnt);
   DM_LOG_WARN("mac_stream %s gen=%llu rev=%llu code=%d", pcTag, (unsigned long long)u64Gen,
               (unsigned long long)u64Rev, iCode);
 }
@@ -302,9 +270,9 @@ bool_t af_plat_video_view(uint32 display, const af_rect_f_st *bounds, uint16 wid
   return DM_TRUE;
 }
 
-static SCStreamConfiguration *af__ps_make_sc_cfg(dm_in const af_plat_stream_cfg_st *pstCfg,
-                                                 dm_in const af_video_view_st *pstView,
-                                                 dm_in bool_t bEff444)
+SCStreamConfiguration *af__ps_make_sc_cfg(dm_in const af_plat_stream_cfg_st *pstCfg,
+                                          dm_in const af_video_view_st *pstView,
+                                          dm_in bool_t bEff444)
 {
   SCStreamConfiguration *oCfg = [[SCStreamConfiguration alloc] init];
   int32 i32Fps = (0u != pstCfg->u16Fps) ? (int32)pstCfg->u16Fps : 60;
@@ -320,7 +288,9 @@ static SCStreamConfiguration *af__ps_make_sc_cfg(dm_in const af_plat_stream_cfg_
   oCfg.queueDepth = 6;
   oCfg.showsCursor = af__ps_cur_showing_host() ? YES : NO;
   oCfg.pixelFormat = bEff444 ? kCVPixelFormatType_444YpCbCr8BiPlanarFullRange
-                             : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+                             : kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+  oCfg.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2;
+  oCfg.colorSpaceName = kCGColorSpaceSRGB;
   if (@available(macOS 13.0, *))
   {
     /* AF-058: 创建即常开系统音频采集（未推流时音频回调 O(1) 早退），规避运行时 updateConfiguration 静默无声 */
@@ -453,7 +423,7 @@ static void af__ps_attach_sleep_obs(dm_in uint64 u64Gen)
                 (void)oNote;
                 dispatch_async(af__ps_queue(), ^{
                   if (g_stAfPs.bActive && g_stAfPs.stCfg.u64Gen == u64Gen && g_stAfPs.stCfg.pfOnStopped)
-                  { g_stAfPs.stCfg.pfOnStopped(u64Gen, DM_SHUTTING_DOWN, g_stAfPs.stCfg.pvUser); }
+                  { g_stAfPs.stCfg.pfOnStopped(u64Gen, AF_ERR_SHUTTING_DOWN, g_stAfPs.stCfg.pvUser); }
                 });
               }];
 }
@@ -577,7 +547,7 @@ int af_plat_stream_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_
     {
       if (nil != oNewSt) { af__ps_stop_orphan_sc(oNewSt); }
       if (atomic_load(&g_u64PsGen) == pstCfg->u64Gen) { af__ps_teardown_all_locked(); }
-      iErr = (DM_SUCCESS != iErr) ? iErr : DM_SHUTTING_DOWN;
+      iErr = (DM_SUCCESS != iErr) ? iErr : AF_ERR_SHUTTING_DOWN;
       return;
     }
     af__ps_install_sc(oNewSt, oNewDel);
@@ -622,7 +592,7 @@ void af_plat_stream_stop_async(dm_in uint64 u64Gen, dm_in af_plat_vid_stop_cb pf
     g_stAfPs.bActive = DM_FALSE;
     atomic_store(&g_u64PsRev, AF_PLAT_REV_NONE);
     af__ps_activity_end();
-    af__ps_cancel_idle_timer();
+    af__ps_idle_cancel();
     af__ps_cur_stop_on_q();
     af__ps_remove_sleep_obs();
     if (nil == oSt)
@@ -736,7 +706,7 @@ void af_plat_stream_switch_source(uint64 u64Gen, uint32 u32NewDispId, uint64 rev
     oOld = g_oScStream;
     g_oScStream = nil;
     g_oScDel = nil;
-    af__ps_cancel_idle_timer();
+    af__ps_idle_cancel();
     af__ps_cur_stop_on_q();
     /* VT 输出按提交时的代数过滤；连静止补帧也必须来自新源。 */
     if (g_stAfPs.pLastBuf) { CVPixelBufferRelease(g_stAfPs.pLastBuf); g_stAfPs.pLastBuf = NULL; }
@@ -745,7 +715,7 @@ void af_plat_stream_switch_source(uint64 u64Gen, uint32 u32NewDispId, uint64 rev
     atomic_store(&g_u64PsFirstKeyRev, AF_PLAT_REV_NONE);
     g_stAfPs.stCfg.u32DispId = u32NewDispId;
     g_stAfPs.bForceNextIdr = DM_TRUE;
-    af_diag_inc(&g_stAfPsDiag.u64SwitchCnt);
+    dm_diag_inc(&g_stAfPsDiag.u64SwitchCnt);
     DM_LOG_INFO("mac_stream switch_source gen=%llu disp=%u rev=%llu",
                 (unsigned long long)u64Gen, (unsigned)u32NewDispId,
                 (unsigned long long)g_stAfPs.stCfg.u64Revision);

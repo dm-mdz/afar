@@ -9,9 +9,7 @@
 
 #define DM_LOG_MOD "plat_disp"
 
-#include <dm.h>
-#include <dm/link.h>
-#include <dm/log.h>
+#include "base/af_rt.h"
 #include "plat/af_plat.h"
 #include "plat/mac/private/af_priv_internal.h"
 #include "plat/af_objc_undef.h"
@@ -694,7 +692,7 @@ static void af__disp_reconf_cb(CGDirectDisplayID uDisp, CGDisplayChangeSummaryFl
   af_plat_run_on_main(af__disp_refresh_names_cb, NULL);
   if (0u != g_uiDispWatchLink)
   {
-    (void)dm_queue_post_async(g_uiDispWatchLink, NULL, 0u);
+    (void)af_rt_post_async(g_uiDispWatchLink, NULL, 0u);
   }
 }
 

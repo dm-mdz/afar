@@ -14,20 +14,14 @@
 #endif
 #include <dm.h>
 #include <dm/crypto.h>
-#include <dm/event.h>
-#include <dm/link.h>
+#include <dm/diag.h>
 #include <dm/log.h>
-#include <dm/loop.h>
-#include <dm/module.h>
-#include <dm/sock.h>
-#include <dm/thread.h>
+#include <dm/mem.h>
 
 #include "af_direct_proto.h"
 #include "af_modules.h"
-#include "base/af_diag.h"
+#include "base/af_rt.h"
 #include "stream/af_stream.h"
-
-#include <mbedtls/chachapoly.h>
 
 #include <stdatomic.h>
 
@@ -122,14 +116,23 @@ typedef struct af__tx_cur
 
 typedef struct af__stream_tx
 {
-  dm_mutex_st *pstMtx;
-  dm_thread_st *pstThread;
-  dm_loop_st *pstLoop;
-  dm_async_st *pstAsync;
-  dm_udp_st *pstUdp;
-  dm_loop_timer_st *pstSessTimer;
-  dm_loop_timer_st *pstPeerTimer;
-  dm_loop_timer_st *pstPaceTimer;
+  dm_mutex_t stMtx;
+  dm_thread_t stThread;
+  dm_loop_st stLoop;
+  dm_async_st stAsync;
+  dm_udp_st stUdp;
+  dm_timer_st stSessTimer;
+  dm_timer_st stPeerTimer;
+  dm_timer_st stPaceTimer;
+  bool_t bMtxInited;
+  bool_t bThreadStarted;
+  bool_t bLoopInited;
+  bool_t bAsyncInited;
+  bool_t bAsyncArmed;
+  bool_t bUdpInited;
+  bool_t bSessTmrInited;
+  bool_t bPeerTmrInited;
+  bool_t bPaceTmrInited;
 
   bool_t bRunning;
   bool_t bStop;
@@ -146,8 +149,8 @@ typedef struct af__stream_tx
   uint64 u64TxPktSeq;
   uint8 au8SidBe[8];
   uint8 au8VidAuthKey[32];
-  dm_sockaddr_st stPeerAddr;
-  mbedtls_chachapoly_context stAead;
+  struct sockaddr_storage stPeerAddr;
+  uint8 au8RxScratch[AF_DP_UDP_MTU_MAX + 64u];
   af_dp_replay_t stRxReplay;
 
   uint32 au32BrLadder[AF_STREAM_BR_LADDER_LEN];
@@ -163,12 +166,12 @@ typedef struct af__stream_tx
   af__tx_frame_st astPending[AF_STREAM_PENDING_SLOTS];
   uint32 u32PendingCnt;
 
-  _Atomic uint64 u64SendAgainCnt;
-  _Atomic uint64 u64DroppedPCnt;
-  _Atomic uint64 u64TxPktCnt;
-  _Atomic uint64 u64AeadFailCnt;
-  _Atomic uint64 u64ReplayDropCnt;
-  _Atomic uint64 u64BrWarnNs;
+  dm_diag_u64_st u64SendAgainCnt;
+  dm_diag_u64_st u64DroppedPCnt;
+  dm_diag_u64_st u64TxPktCnt;
+  dm_diag_u64_st u64AeadFailCnt;
+  dm_diag_u64_st u64ReplayDropCnt;
+  dm_diag_u64_st u64BrWarnNs;
   _Atomic bool_t bLoopAlive;
   _Atomic bool_t bCurActive;
   _Atomic bool_t bHasPeerAtomic;
@@ -202,7 +205,10 @@ void af__stream_tx_get_stats(dm_out af__stream_tx_stats_st *pstOut);
 void af__tx_post_core(dm_in af__stream_cb_kind_et eKind, dm_in int iReason);
 void af__tx_br_fill_ladder(dm_in uint16 u16EffFps, dm_in bool_t bChroma444,
                            dm_out uint32 au32Out[AF_STREAM_BR_LADDER_LEN]);
-bool_t af__tx_br_is_link_local(dm_in const dm_sockaddr_st *pstAddr);
+bool_t af__tx_br_is_link_local(dm_in const struct sockaddr *pstAddr);
+void af__tx_copy_addr(dm_out struct sockaddr_storage *pstDst, dm_in const struct sockaddr *pstSrc);
+uint16 af__tx_addr_port(dm_in const struct sockaddr *pstAddr);
+bool_t af__tx_peer_eq(dm_in const struct sockaddr *pstA, dm_in const struct sockaddr *pstB);
 uint32 af__tx_br_boost_wired_bps(dm_in uint32 u32BaseBps);
 void af__tx_br_init(dm_in uint16 u16EffFps, dm_in bool_t bChroma444);
 void af__tx_br_set_profile(dm_in uint16 u16EffFps, dm_in bool_t bChroma444);

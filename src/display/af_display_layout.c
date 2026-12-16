@@ -12,9 +12,7 @@
 #include "../af_modules.h"
 #include "../af_store.h"
 
-#include <dm/event.h>
-#include <dm/json.h>
-#include <dm/link.h>
+#include "../base/af_json.h"
 #include <dm/mem.h>
 
 #include <stdio.h>
@@ -358,7 +356,7 @@ static int af__lay_start(dm_in const af_layout_apply_req_st *pstReq, dm_in bool_
   int iRc = DM_SUCCESS;
 
   if ((NULL == pstReq) || (pstReq->bMirror && pstReq->bUnmirror)) { return DM_INVALID; }
-  if (af__disp_mod_is_busy(&bDraining)) { return bDraining ? DM_SHUTTING_DOWN : AF_ERR_LAYOUT_BUSY; }
+  if (af__disp_mod_is_busy(&bDraining)) { return bDraining ? AF_ERR_SHUTTING_DOWN : AF_ERR_LAYOUT_BUSY; }
   if (pstReq->bMirror) { return af__lay_start_mode(DM_TRUE, pstReq->acMainKey, pfDone, pvCtx); }
   if (pstReq->bUnmirror && af__disp_direct_is_mirror_phys())
   { return af__disp_direct_exit_mirror_phys(pfDone, pvCtx); }
@@ -417,7 +415,7 @@ static void af__mode_done(int status)
   af__lay_describe(&live, &g_stLay.stSnap);
   const bool_t matched = af_mode_verify(plan, &live) &&
       !strcmp(g_stLay.stSnap.acDisplayMode, plan->mirror ? "mirror" : "extend");
-  const bool_t stale = status == DM_CANCELED || !af_mode_same_devices(&plan->before, &live);
+  const bool_t stale = status == AF_ERR_CANCELED || !af_mode_same_devices(&plan->before, &live);
   if (stale) { g_stLay.modeSaved.count = 0; }
   if (status == DM_SUCCESS && !matched) { status = DM_FAILD; }
   if (plan->mirror && !g_stLay.modeSaved.count &&
@@ -461,7 +459,7 @@ void af__disp_layout_done(dm_in int iStatus)
   int32 i32VdX = 0, i32VdY = 0;
 
   (void)af__disp_mod_is_busy(&bDraining);
-  if (bDraining) { af__lay_fire_cb(DM_SHUTTING_DOWN, NULL); af__disp_mod_check_drain(); return; }
+  if (bDraining) { af__lay_fire_cb(AF_ERR_SHUTTING_DOWN, NULL); af__disp_mod_check_drain(); return; }
   if (g_stLay.modePending) { af__mode_done(iStatus); return; }
   if (DM_SUCCESS != iStatus) { af__lay_fire_cb(iStatus, NULL); return; }
   g_stLay.u32LayoutGen++;
@@ -705,16 +703,15 @@ static void af__lay_display_mode(yyjson_val *root)
   af__lay_push_ui();
 }
 
-static int af__lay_on_ui_msg(void *pvArg)
+static int af__lay_on_ui_msg(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   yyjson_doc *pstDoc = NULL;
   yyjson_val *pstRoot = NULL, *pstV = NULL;
   af_layout_apply_req_st stReq;
   const char *pcCmd = NULL;
 
   if ((NULL == pstMsg) || (NULL == pstMsg->pu8Data) || (0u == pstMsg->u32Len)) { return DM_SUCCESS; }
-  pstDoc = dm_json_read((const char *)pstMsg->pu8Data, pstMsg->u32Len, 65536u, NULL);
+  pstDoc = af_json_read((const char *)pstMsg->pu8Data, pstMsg->u32Len, 65536u, NULL);
   if ((NULL == pstDoc) || (!yyjson_is_obj(yyjson_doc_get_root(pstDoc)))) { if (NULL != pstDoc) { yyjson_doc_free(pstDoc); } return DM_SUCCESS; }
   pstRoot = yyjson_doc_get_root(pstDoc);
   pstV = yyjson_obj_get(pstRoot, "cmd");
@@ -739,9 +736,8 @@ static int af__lay_on_ui_msg(void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__lay_on_auth_ev(void *pvArg)
+static int af__lay_on_auth_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af_ev_auth_st stEv;
   uint32 i = 0u;
   if ((NULL == pstMsg) || (NULL == pstMsg->pu8Data) || (pstMsg->u32Len < sizeof(stEv))) { return DM_SUCCESS; }
@@ -772,14 +768,14 @@ int af__disp_layout_init(void)
 {
   int iRc = DM_SUCCESS;
   memset(&g_stLay, 0, sizeof(g_stLay));
-  iRc = dm_link_register_handler(AF_LINK_DISP_LAYOUT_MSG, af__lay_on_ui_msg, NULL, NULL);
+  iRc = af_rt_queue_reg(AF_LINK_DISP_LAYOUT_MSG, af__lay_on_ui_msg);
   if (DM_SUCCESS != iRc) { return iRc; }
-  return dm_event_subscribe(AF_EV_AUTH_CHANGED, af__lay_on_auth_ev, NULL, NULL);
+  return af_rt_ev_sub(AF_EV_AUTH_CHANGED, af__lay_on_auth_ev);
 }
 
-bool_t af__disp_layout_drain(void) { af__lay_fire_cb(DM_SHUTTING_DOWN, NULL); return (g_stLay.u32SaveInflight > 0u) ? DM_TRUE : DM_FALSE; }
+bool_t af__disp_layout_drain(void) { af__lay_fire_cb(AF_ERR_SHUTTING_DOWN, NULL); return (g_stLay.u32SaveInflight > 0u) ? DM_TRUE : DM_FALSE; }
 bool_t af__disp_layout_has_save(void) { return (g_stLay.u32SaveInflight > 0u) ? DM_TRUE : DM_FALSE; }
-void af__disp_layout_fini(void) { (void)dm_event_unsubscribe(AF_EV_AUTH_CHANGED, af__lay_on_auth_ev); memset(&g_stLay, 0, sizeof(g_stLay)); }
+void af__disp_layout_fini(void) { (void)af_rt_ev_unsub(AF_EV_AUTH_CHANGED, af__lay_on_auth_ev); memset(&g_stLay, 0, sizeof(g_stLay)); }
 void af_display_set_layout_ui_cb(dm_in af_layout_push_cb pfCb) { g_pfLayoutUiCb = pfCb; }
 
 void af_display_get_layout_snap(dm_out af_layout_snap_st *pstOut)

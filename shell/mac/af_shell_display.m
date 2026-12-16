@@ -5,8 +5,7 @@
  *******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_shell_menu.h"
 #include "plat/af_plat.h"
@@ -75,7 +74,7 @@ static void af__add_reply(int iStatus)
 {
   dispatch_async(dispatch_get_main_queue(), ^{
     g_bInstallingMode = NO;
-    if (DM_CANCELED == iStatus)
+    if (AF_ERR_CANCELED == iStatus)
     {
       return;
     }
@@ -91,7 +90,7 @@ static void af__add_reply(int iStatus)
     }
     else
     {
-      NSString *oDetails = (DM_AGAIN == iStatus)
+      NSString *oDetails = (AF_ERR_AGAIN == iStatus)
           ? af__tr(@"显示器配置刚被修改，请重试。", @"The display configuration changed. Try again.")
           : af__tr(@"请确认显示器在线，并用管理员权限保存配置。",
                    @"Make sure the display is connected and authorize saving the configuration.");
@@ -230,7 +229,7 @@ static BOOL af__read_size(NSString *oValue, af_phys_ui_cmd_st *pstCmd)
   af_phys_ui_cmd_st stCmd;
   [oItem.representedObject getValue:&stCmd size:sizeof(stCmd)];
   stCmd.pfReply = af__mode_reply;
-  int iRc = dm_queue_post_async(AF_LINK_DISP_PHYS_UI, &stCmd, sizeof(stCmd));
+  int iRc = af_rt_post_async(AF_LINK_DISP_PHYS_UI, &stCmd, sizeof(stCmd));
   if (DM_SUCCESS != iRc)
   {
     af__mode_reply(iRc);
@@ -270,7 +269,7 @@ static BOOL af__read_size(NSString *oValue, af_phys_ui_cmd_st *pstCmd)
   g_bInstallingMode = YES;
   stCmd.bAdd = DM_TRUE;
   stCmd.pfReply = af__add_reply;
-  int iRc = dm_queue_post_async(AF_LINK_DISP_PHYS_UI, &stCmd, sizeof(stCmd));
+  int iRc = af_rt_post_async(AF_LINK_DISP_PHYS_UI, &stCmd, sizeof(stCmd));
   if (DM_SUCCESS != iRc)
   {
     af__add_reply(iRc);

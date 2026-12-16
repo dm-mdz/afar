@@ -12,8 +12,6 @@
 #include "af_win_int.h"
 #include "af_vdd_ioctl.h"
 
-#include <dm/os.h>
-
 #include <stdio.h>
 #include <string.h>
 

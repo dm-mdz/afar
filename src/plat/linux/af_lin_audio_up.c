@@ -10,6 +10,7 @@
 #define DM_LOG_MOD "lin_mic"
 
 #include "af_lin_int.h"
+#include <dm/diag.h>
 
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
@@ -52,9 +53,9 @@ typedef struct af__lin_mic_ctx
   bool_t bNodeErr;
   _Atomic bool_t bStopping;
   _Atomic uint32 u32ProcCount;
-  _Atomic uint64 u64Underruns;
-  _Atomic uint64 u64ErrCnt;
-  _Atomic uint64 u64WarnNs;
+  dm_diag_u64_st u64Underruns;
+  dm_diag_u64_st u64ErrCnt;
+  dm_diag_u64_st u64WarnNs;
 } af__lin_mic_ctx_st;
 
 static pthread_mutex_t g_stMicMtx = PTHREAD_MUTEX_INITIALIZER;
@@ -65,9 +66,9 @@ static _Atomic uint32 g_u32MicWr = 0u;
 static _Atomic uint32 g_u32MicRd = 0u;
 static _Atomic uint8 g_u8MicInCh = 1u;
 static _Atomic bool_t g_bMicOpen = DM_FALSE;
-static _Atomic uint64 g_u64MicWrites = 0ULL;
-static _Atomic uint64 g_u64MicDropFrames = 0ULL;
-static _Atomic uint64 g_u64MicDropWarnNs = 0ULL;
+static dm_diag_u64_st g_u64MicWrites = DM_DIAG_INIT;
+static dm_diag_u64_st g_u64MicDropFrames = DM_DIAG_INIT;
+static dm_diag_u64_st g_u64MicDropWarnNs = DM_DIAG_INIT;
 
 bool_t af_plat_mic_name_is_virtual(dm_in const char *pcName)
 {
@@ -162,7 +163,7 @@ static void af__mic_on_process(void *pvData)
     if (u32Want > 0u)
     {
       uint32 u32Got = af__mic_ring_pop((int16 *)pstD->data, u32Want);
-      if (u32Got < u32Want) { af_diag_inc(&pstM->u64Underruns); }
+      if (u32Got < u32Want) { dm_diag_inc(&pstM->u64Underruns); }
       pstD->chunk->offset = 0u;
       pstD->chunk->stride = (int32)u32Stride;
       pstD->chunk->size = u32Want * u32Stride;
@@ -186,8 +187,8 @@ static void af__mic_on_stream_state(void *pvData, enum pw_stream_state eOld,
   if (PW_STREAM_STATE_ERROR == eState)
   {
     pstM->bNodeErr = DM_TRUE;
-    af_diag_inc(&pstM->u64ErrCnt);
-    if (af_diag_warn_allow(&pstM->u64WarnNs, AF_DIAG_WARN_WIN_NS))
+    dm_diag_inc(&pstM->u64ErrCnt);
+    if (dm_diag_warn_allow(&pstM->u64WarnNs, DM_DIAG_WARN_WIN_NS))
     {
       DM_LOG_WARN("PipeWire virtual mic stream error: %s", (NULL != pcErr) ? pcErr : "unknown");
     }
@@ -213,8 +214,8 @@ static void af__mic_on_core_error(void *pvData, uint32_t u32Id, int iSeq, int iR
   if (NULL != pstM)
   {
     pstM->bNodeErr = DM_TRUE;
-    af_diag_inc(&pstM->u64ErrCnt);
-    if (af_diag_warn_allow(&pstM->u64WarnNs, AF_DIAG_WARN_WIN_NS))
+    dm_diag_inc(&pstM->u64ErrCnt);
+    if (dm_diag_warn_allow(&pstM->u64WarnNs, DM_DIAG_WARN_WIN_NS))
     {
       DM_LOG_WARN("PipeWire virtual mic core error id=%u res=%d msg=%s", (unsigned)u32Id, iRes,
                   (NULL != pcMsg) ? pcMsg : "unknown");
@@ -241,8 +242,8 @@ static void af__mic_on_node_error(void *pvData, int iSeq, int iRes, const char *
   if (NULL != pstM)
   {
     pstM->bNodeErr = DM_TRUE;
-    af_diag_inc(&pstM->u64ErrCnt);
-    if (af_diag_warn_allow(&pstM->u64WarnNs, AF_DIAG_WARN_WIN_NS))
+    dm_diag_inc(&pstM->u64ErrCnt);
+    if (dm_diag_warn_allow(&pstM->u64WarnNs, DM_DIAG_WARN_WIN_NS))
     {
       DM_LOG_WARN("PipeWire virtual mic node error res=%d msg=%s", iRes,
                   (NULL != pcMsg) ? pcMsg : "unknown");
@@ -517,9 +518,9 @@ int af_plat_mic_open(dm_in uint32 u32SampleRate, dm_in uint8 u8Channels)
   atomic_store_explicit(&g_u32MicWr, 0u, memory_order_relaxed);
   atomic_store_explicit(&g_u32MicRd, 0u, memory_order_relaxed);
   atomic_store_explicit(&g_u8MicInCh, u8Channels, memory_order_relaxed);
-  atomic_store_explicit(&g_u64MicWrites, 0ULL, memory_order_relaxed);
-  atomic_store_explicit(&g_u64MicDropFrames, 0ULL, memory_order_relaxed);
-  atomic_store_explicit(&g_u64MicDropWarnNs, 0ULL, memory_order_relaxed);
+  dm_diag_store(&g_u64MicWrites, 0ULL);
+  dm_diag_store(&g_u64MicDropFrames, 0ULL);
+  dm_diag_store(&g_u64MicDropWarnNs, 0ULL);
   iRc = af__mic_create_virt_node_locked(pstM);
   if (DM_SUCCESS == iRc) { iRc = af__mic_connect_feed_locked(pstM); }
   pw_thread_loop_unlock(pstM->pstLoop);
@@ -560,15 +561,14 @@ int af_plat_mic_write(dm_in const int16 *pi16Pcm, dm_in uint32 u32Frames)
   u32Write = (u32Frames < u32Space) ? u32Frames : u32Space;
   u8InCh = atomic_load_explicit(&g_u8MicInCh, memory_order_relaxed);
 
-  af_diag_inc(&g_u64MicWrites);
+  dm_diag_inc(&g_u64MicWrites);
   if (u32Write < u32Frames)
   {
-    (void)atomic_fetch_add_explicit(&g_u64MicDropFrames, (uint64)(u32Frames - u32Write),
-                                    memory_order_relaxed);
-    if (af_diag_warn_allow(&g_u64MicDropWarnNs, AF_DIAG_SLOW_WARN_WIN_NS))
+    dm_diag_add(&g_u64MicDropFrames, (uint64)(u32Frames - u32Write));
+    if (dm_diag_warn_allow(&g_u64MicDropWarnNs, DM_DIAG_SLOW_WARN_WIN_NS))
     {
       DM_LOG_WARN("PipeWire virtual mic ring overrun (drop_frames=%llu)",
-                  (unsigned long long)af_diag_load(&g_u64MicDropFrames));
+                  (unsigned long long)dm_diag_load(&g_u64MicDropFrames));
     }
   }
   if (0u == u32Write) { return DM_SUCCESS; }
@@ -611,13 +611,13 @@ void af_plat_mic_close(void)
   if (NULL != pstM)
   {
     uint32 u32Procs = atomic_load_explicit(&pstM->u32ProcCount, memory_order_relaxed);
-    uint64 u64Underrun = af_diag_load(&pstM->u64Underruns);
-    uint64 u64Err = af_diag_load(&pstM->u64ErrCnt);
+    uint64 u64Underrun = dm_diag_load(&pstM->u64Underruns);
+    uint64 u64Err = dm_diag_load(&pstM->u64ErrCnt);
     af__mic_destroy_ctx(pstM);
     DM_LOG_INFO("PipeWire virtual mic closed: procs=%u writes=%llu drop_frames=%llu underrun=%llu "
                 "err=%llu",
-                (unsigned)u32Procs, (unsigned long long)af_diag_load(&g_u64MicWrites),
-                (unsigned long long)af_diag_load(&g_u64MicDropFrames),
+                (unsigned)u32Procs, (unsigned long long)dm_diag_load(&g_u64MicWrites),
+                (unsigned long long)dm_diag_load(&g_u64MicDropFrames),
                 (unsigned long long)u64Underrun, (unsigned long long)u64Err);
   }
   atomic_store_explicit(&g_u32MicWr, 0u, memory_order_release);

@@ -10,8 +10,9 @@
 #define DM_LOG_MOD "auth"
 
 #include "af_auth_internal.h"
-#include <dm/json.h>
+#include "base/af_json.h"
 #include <dm/log.h>
+#include <dm/mem.h>
 
 #include <mbedtls/base64.h>
 #include <mbedtls/md.h>
@@ -42,8 +43,8 @@ static void af__slot_clear(dm_io af_pair_slot_st *pstSlot)
   if (pstSlot->bUsed)
   {
     mbedtls_ecjpake_free(&pstSlot->stJpake);
-    dm_secure_zero(pstSlot->acPairId, sizeof(pstSlot->acPairId));
-    dm_secure_zero(pstSlot->acDevName, sizeof(pstSlot->acDevName));
+    dm_mem_zeroize(pstSlot->acPairId, sizeof(pstSlot->acPairId));
+    dm_mem_zeroize(pstSlot->acDevName, sizeof(pstSlot->acDevName));
     pstSlot->u64ExpireMs = 0u;
     pstSlot->bUsed = DM_FALSE;
   }
@@ -86,7 +87,7 @@ static void af__gen_code6(dm_out char acOut[7], dm_in const char *pcAvoid)
     }
     u32Val = ((uint32)au8R[0] << 24u) | ((uint32)au8R[1] << 16u) | ((uint32)au8R[2] << 8u) |
              (uint32)au8R[3];
-    dm_secure_zero(au8R, sizeof(au8R));
+    dm_mem_zeroize(au8R, sizeof(au8R));
     if (u32Val >= 4294000000u)
     {
       continue;
@@ -114,7 +115,7 @@ static int af__gen_uuid_v4(dm_out char acUuid[37])
   snprintf(acUuid, 37u, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
            au8B[0], au8B[1], au8B[2], au8B[3], au8B[4], au8B[5], au8B[6], au8B[7], au8B[8], au8B[9],
            au8B[10], au8B[11], au8B[12], au8B[13], au8B[14], au8B[15]);
-  dm_secure_zero(au8B, sizeof(au8B));
+  dm_mem_zeroize(au8B, sizeof(au8B));
   return DM_SUCCESS;
 }
 
@@ -148,7 +149,7 @@ void af_auth_pair_close(dm_in bool_t bKeepLastPaired)
   bool_t bWasOpen = g_stAfAuth.bPairOpen;
 
   af__slots_clear_all();
-  dm_secure_zero(g_stAfAuth.acCode, sizeof(g_stAfAuth.acCode));
+  dm_mem_zeroize(g_stAfAuth.acCode, sizeof(g_stAfAuth.acCode));
   g_stAfAuth.bPairOpen = DM_FALSE;
   g_stAfAuth.u64WinUntilMs = 0u;
   g_stAfAuth.u32Attempts = 0u;
@@ -215,7 +216,7 @@ static void af__trigger_pair_lock(dm_in uint64 u64Now)
   g_stAfAuth.u32Attempts = 0u;
   af__slots_clear_all();
   af__gen_code6(g_stAfAuth.acCode, acOld);
-  dm_secure_zero(acOld, sizeof(acOld));
+  dm_mem_zeroize(acOld, sizeof(acOld));
   DM_LOG_WARN("pair window locked (rounds=%u lock_min=%u)", (unsigned)g_stAfAuth.u32LockRounds,
               (unsigned)u32Min);
   af_auth_publish_ev(AF_AUTH_EV_PAIR_WIN, NULL, NULL, NULL);
@@ -266,15 +267,15 @@ static int af__pair_start_crypto(dm_io af_pair_slot_st *pstSlot, dm_in const uin
   {
     mbedtls_ecjpake_free(&pstSlot->stJpake);
   }
-  dm_secure_zero(au8SR1, sizeof(au8SR1));
-  dm_secure_zero(au8SR2, sizeof(au8SR2));
+  dm_mem_zeroize(au8SR1, sizeof(au8SR1));
+  dm_mem_zeroize(au8SR2, sizeof(au8SR2));
   return iRc;
 }
 
 static void af__pair_start_reply(dm_in uint64 u64ReplyId, dm_in const char *pcPairId,
                                  dm_in const char *pcSR1B64, dm_in const char *pcSR2B64)
 {
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc());
   yyjson_mut_val *pstRoot = NULL;
   char *pcJson = NULL;
   size_t uLen = 0u;
@@ -289,12 +290,12 @@ static void af__pair_start_reply(dm_in uint64 u64ReplyId, dm_in const char *pcPa
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "pair_id", pcPairId);
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "s_r1", pcSR1B64);
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "s_r2", pcSR2B64);
-  pcJson = dm_json_write_mut(pstDoc, &uLen);
+  pcJson = af_json_write_mut(pstDoc, &uLen);
   yyjson_mut_doc_free(pstDoc);
   if (NULL != pcJson)
   {
     (void)af_https_reply(u64ReplyId, 200u, pcJson, (uint32)uLen);
-    dm_json_free_str(pcJson);
+    af_json_free_str(pcJson);
   }
   else
   {
@@ -352,7 +353,7 @@ void af_auth_pair_on_start(dm_in const af_https_msg_st *pstMsg)
   char acSR2B64[AF_JPAKE_B64_MAX];
   uint8 au8Pid[16];
 
-  pstDoc = dm_json_read_sensitive((const char *)pstMsg->pu8Body, pstMsg->u32BodyLen, 65536u, &iErr);
+  pstDoc = af_json_read_sensitive((const char *)pstMsg->pu8Body, pstMsg->u32BodyLen, 65536u, &iErr);
   if ((NULL == pstDoc) || (!yyjson_is_obj(yyjson_doc_get_root(pstDoc))))
   {
     if (NULL != pstDoc)
@@ -394,22 +395,22 @@ void af_auth_pair_on_start(dm_in const af_https_msg_st *pstMsg)
 
   if (DM_SUCCESS != af__pair_start_crypto(pstSlot, au8CR1, uCR1Len, acSR1B64, acSR2B64))
   {
-    dm_secure_zero(au8CR1, sizeof(au8CR1));
+    dm_mem_zeroize(au8CR1, sizeof(au8CR1));
     af_https_send_err(pstMsg->u64ReplyId, 400u, "bad_request", "无效的配对握手");
     return;
   }
-  dm_secure_zero(au8CR1, sizeof(au8CR1));
+  dm_mem_zeroize(au8CR1, sizeof(au8CR1));
   memset(au8Pid, 0, sizeof(au8Pid));
   if (DM_SUCCESS != af_auth_rng_bytes(au8Pid, sizeof(au8Pid)))
   {
     mbedtls_ecjpake_free(&pstSlot->stJpake);
-    dm_secure_zero(pstSlot->acDevName, sizeof(pstSlot->acDevName));
+    dm_mem_zeroize(pstSlot->acDevName, sizeof(pstSlot->acDevName));
     af_https_send_err(pstMsg->u64ReplyId, 500u, "internal", "随机数生成失败");
     return;
   }
   g_stAfAuth.u32Attempts++;
   af_auth_hex_encode(au8Pid, sizeof(au8Pid), pstSlot->acPairId);
-  dm_secure_zero(au8Pid, sizeof(au8Pid));
+  dm_mem_zeroize(au8Pid, sizeof(au8Pid));
   pstSlot->u64ExpireMs = u64Now + AF_PAIR_PENDING_MS;
   pstSlot->bUsed = DM_TRUE;
   af__pair_start_reply(pstMsg->u64ReplyId, pstSlot->acPairId, acSR1B64, acSR2B64);
@@ -438,7 +439,7 @@ static void af__pair_fin_on_saved(dm_in int iStatus, dm_io void *pvCtx)
   else if (0 == mbedtls_base64_encode((unsigned char *)acSConfB64, sizeof(acSConfB64), &uB64Len,
                                       pstC->au8SConfirm, sizeof(pstC->au8SConfirm)))
   {
-    yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc_sensitive());
+    yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc_sensitive());
     yyjson_mut_val *pstRoot = (NULL != pstDoc) ? yyjson_mut_obj(pstDoc) : NULL;
     char *pcJson = NULL;
     size_t uLen = 0u;
@@ -448,7 +449,7 @@ static void af__pair_fin_on_saved(dm_in int iStatus, dm_io void *pvCtx)
       yyjson_mut_obj_add_str(pstDoc, pstRoot, "device_id", pstC->acDevId);
       yyjson_mut_obj_add_str(pstDoc, pstRoot, "token", pstC->acTok);
       yyjson_mut_obj_add_str(pstDoc, pstRoot, "s_confirm", acSConfB64);
-      pcJson = dm_json_write_mut_sensitive(pstDoc, &uLen);
+      pcJson = af_json_write_mut_sensitive(pstDoc, &uLen);
     }
     if (NULL != pstDoc)
     {
@@ -456,19 +457,19 @@ static void af__pair_fin_on_saved(dm_in int iStatus, dm_io void *pvCtx)
     }
     if (NULL != pcJson)
     {
+      af_auth_publish_ev(AF_AUTH_EV_PAIRED, pstC->acDevId, pstC->acDevName, NULL);
       (void)af_https_reply(pstC->u64ReplyId, 200u, pcJson, (uint32)uLen);
-      dm_json_free_str_sensitive(pcJson);
+      af_json_free_str_sensitive(pcJson);
       DM_LOG_INFO("pair completed (dev_cnt=%u)", (unsigned)g_stAfAuth.u32DevCnt);
       af_plat_notify("新 iPad 已配对", pstC->acDevName, "pair");
-      af_auth_publish_ev(AF_AUTH_EV_PAIRED, pstC->acDevId, pstC->acDevName, NULL);
     }
     else
     {
       af_https_send_err(pstC->u64ReplyId, 500u, "internal", "序列化失败");
     }
   }
-  dm_secure_zero(acSConfB64, sizeof(acSConfB64));
-  dm_secure_zero(pstC, sizeof(*pstC));
+  dm_mem_zeroize(acSConfB64, sizeof(acSConfB64));
+  dm_mem_zeroize(pstC, sizeof(*pstC));
   dm_free_tag(pstC);
 }
 
@@ -497,7 +498,7 @@ static int af__pair_parse_finish(dm_in const af_https_msg_st *pstMsg, dm_out cha
 {
   int iErr = 0;
   yyjson_doc *pstDoc =
-      dm_json_read_sensitive((const char *)pstMsg->pu8Body, pstMsg->u32BodyLen, 65536u, &iErr);
+      af_json_read_sensitive((const char *)pstMsg->pu8Body, pstMsg->u32BodyLen, 65536u, &iErr);
   yyjson_val *pstRoot = NULL;
   const char *pcPid = NULL;
   const char *pcCR2 = NULL;
@@ -544,7 +545,7 @@ static void af__pair_commit_device(dm_in uint64 u64ReplyId, dm_in const char *pc
     af_https_send_err(u64ReplyId, 400u, "bad_request", "已配对设备数量已达上限");
     return;
   }
-  pstC = (af__pair_fin_ctx_st *)dm_calloc_tag(1u, sizeof(*pstC), DM_MEM_TAG_SECRET);
+  pstC = (af__pair_fin_ctx_st *)dm_calloc_tag(1u, sizeof(*pstC), AF_TAG_SECRET);
   if (NULL == pstC)
   {
     af_https_send_err(u64ReplyId, 500u, "internal", "内存不足");
@@ -555,15 +556,15 @@ static void af__pair_commit_device(dm_in uint64 u64ReplyId, dm_in const char *pc
   if ((DM_SUCCESS != af__gen_uuid_v4(pstC->acDevId)) ||
       (DM_SUCCESS != af_auth_rng_bytes(au8TokRaw, sizeof(au8TokRaw))))
   {
-    dm_secure_zero(au8TokRaw, sizeof(au8TokRaw));
-    dm_secure_zero(pstC, sizeof(*pstC));
+    dm_mem_zeroize(au8TokRaw, sizeof(au8TokRaw));
+    dm_mem_zeroize(pstC, sizeof(*pstC));
     dm_free_tag(pstC);
     af_https_send_err(u64ReplyId, 500u, "internal", "随机数生成失败");
     return;
   }
   snprintf(pstC->acDevName, sizeof(pstC->acDevName), "%s", pcDevName);
   af_auth_hex_encode(au8TokRaw, sizeof(au8TokRaw), pstC->acTok);
-  dm_secure_zero(au8TokRaw, sizeof(au8TokRaw));
+  dm_mem_zeroize(au8TokRaw, sizeof(au8TokRaw));
   memcpy(pstC->au8SConfirm, au8SConfirm, 32u);
 
   pstDev = &g_stAfAuth.astDevs[g_stAfAuth.u32DevCnt++];
@@ -580,7 +581,7 @@ static void af__pair_commit_device(dm_in uint64 u64ReplyId, dm_in const char *pc
   if (DM_SUCCESS != af_auth_store_save_async(af__pair_fin_on_saved, pstC))
   {
     (void)af_auth_store_remove_by_id(pstC->acDevId, NULL);
-    dm_secure_zero(pstC, sizeof(*pstC));
+    dm_mem_zeroize(pstC, sizeof(*pstC));
     dm_free_tag(pstC);
     af_https_send_err(u64ReplyId, 500u, "internal", "保存设备失败");
   }
@@ -610,7 +611,7 @@ void af_auth_pair_on_finish(dm_in const af_https_msg_st *pstMsg)
   pstSlot = af__find_slot(acPairId);
   if (NULL == pstSlot)
   {
-    dm_secure_zero(au8CR2, sizeof(au8CR2));
+    dm_mem_zeroize(au8CR2, sizeof(au8CR2));
     af_https_send_err(pstMsg->u64ReplyId, 400u, "bad_request", "配对会话已失效");
     return;
   }
@@ -623,11 +624,11 @@ void af_auth_pair_on_finish(dm_in const af_https_msg_st *pstMsg)
   }
   /* 无论成败立即原子摘除槽位，彻底杜绝 pair_id 重放 */
   af__slot_clear(pstSlot);
-  dm_secure_zero(au8CR2, sizeof(au8CR2));
+  dm_mem_zeroize(au8CR2, sizeof(au8CR2));
 
   if ((0 != iR2Rc) || (0 != iDerRc) || (0u == uSecLen))
   {
-    dm_secure_zero(au8Secret, sizeof(au8Secret));
+    dm_mem_zeroize(au8Secret, sizeof(au8Secret));
     DM_LOG_WARN("pair finish rejected: handshake invalid (r2=%d der=%d)", iR2Rc, iDerRc);
     af_https_send_err(pstMsg->u64ReplyId, 400u, "bad_request", "无效的配对握手");
     return;
@@ -636,8 +637,8 @@ void af_auth_pair_on_finish(dm_in const af_https_msg_st *pstMsg)
        af__hmac_confirm(au8Secret, uSecLen, "client", g_stAfAuth.au8OwnCertFp, au8ExpC)) ||
       (!af_auth_ct_eq(au8ExpC, au8CConf, 32u)))
   {
-    dm_secure_zero(au8Secret, sizeof(au8Secret));
-    dm_secure_zero(au8ExpC, sizeof(au8ExpC));
+    dm_mem_zeroize(au8Secret, sizeof(au8Secret));
+    dm_mem_zeroize(au8ExpC, sizeof(au8ExpC));
     DM_LOG_WARN("pair finish rejected: wrong_code (attempts=%u)", (unsigned)g_stAfAuth.u32Attempts);
     af_https_send_err(pstMsg->u64ReplyId, 403u, "wrong_code", "配对码不对");
     return;
@@ -645,13 +646,13 @@ void af_auth_pair_on_finish(dm_in const af_https_msg_st *pstMsg)
   if (DM_SUCCESS !=
       af__hmac_confirm(au8Secret, uSecLen, "server", g_stAfAuth.au8OwnCertFp, au8SConf))
   {
-    dm_secure_zero(au8Secret, sizeof(au8Secret));
-    dm_secure_zero(au8ExpC, sizeof(au8ExpC));
+    dm_mem_zeroize(au8Secret, sizeof(au8Secret));
+    dm_mem_zeroize(au8ExpC, sizeof(au8ExpC));
     af_https_send_err(pstMsg->u64ReplyId, 500u, "internal", "内部错误");
     return;
   }
-  dm_secure_zero(au8Secret, sizeof(au8Secret));
-  dm_secure_zero(au8ExpC, sizeof(au8ExpC));
+  dm_mem_zeroize(au8Secret, sizeof(au8Secret));
+  dm_mem_zeroize(au8ExpC, sizeof(au8ExpC));
   af__pair_commit_device(pstMsg->u64ReplyId, acDevName, au8SConf);
-  dm_secure_zero(au8SConf, sizeof(au8SConf));
+  dm_mem_zeroize(au8SConf, sizeof(au8SConf));
 }

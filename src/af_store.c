@@ -11,11 +11,12 @@
 
 #include "af_modules.h"
 #include "af_store.h"
+#include "base/af_json.h"
+#include "base/af_rt.h"
 #include "plat/af_plat.h"
 #include <dm.h>
-#include <dm/json.h>
 #include <dm/log.h>
-#include <dm/pool.h>
+#include <dm/mem.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -80,7 +81,7 @@ static void af__parse_config_json(dm_in const char *pcPath)
   {
     return;
   }
-  pstDoc = dm_json_read(pcText, uLen, 0u, NULL);
+  pstDoc = af_json_read(pcText, uLen, 0u, NULL);
   dm_free_tag(pcText);
   if ((NULL == pstDoc) || (!yyjson_is_obj(yyjson_doc_get_root(pstDoc))))
   {
@@ -345,7 +346,7 @@ static void af__parse_state_json(dm_in const char *pcPath)
   {
     return;
   }
-  pstDoc = dm_json_read(pcText, uLen, 0u, NULL);
+  pstDoc = af_json_read(pcText, uLen, 0u, NULL);
   dm_free_tag(pcText);
   if ((NULL == pstDoc) || (!yyjson_is_obj(yyjson_doc_get_root(pstDoc))))
   {
@@ -484,7 +485,7 @@ static void af__serialize_state_maps(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_
 
 static char *af__serialize_state(dm_in const af_state_st *pstSt, dm_out size_t *puLen)
 {
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc());
   yyjson_mut_val *pstRoot = NULL;
   char *pcJson = NULL;
 
@@ -530,7 +531,7 @@ static char *af__serialize_state(dm_in const af_state_st *pstSt, dm_out size_t *
     yyjson_mut_obj_add_val(pstDoc, pstRoot, "orig_screensaver", pstSs);
   }
   af__serialize_state_maps(pstDoc, pstRoot, pstSt);
-  pcJson = yyjson_mut_write_opts(pstDoc, YYJSON_WRITE_PRETTY, dm_json_alc(), puLen, NULL);
+  pcJson = yyjson_mut_write_opts(pstDoc, YYJSON_WRITE_PRETTY, af_json_alc(), puLen, NULL);
   yyjson_mut_doc_free(pstDoc);
   return pcJson;
 }
@@ -572,7 +573,7 @@ int af_store_save_sync(dm_in const char *pcDataDir)
   }
   snprintf(acPath, sizeof(acPath), "%s/state.json", pcDir);
   iErr = af_store_write_atomic(acPath, pcJson, uLen);
-  dm_json_free_str(pcJson);
+  af_json_free_str(pcJson);
   return iErr;
 }
 
@@ -599,7 +600,7 @@ static void af__save_after(void *pvArg, int iStatus)
   af_store_saved_cb pfCb = pstJob->pfOnDone;
   void *pvCtx = pstJob->pvCtx;
 
-  dm_json_free_str(pstJob->pcJson);
+  af_json_free_str(pstJob->pcJson);
   dm_free_tag(pstJob);
   if (NULL != pfCb)
   {
@@ -616,7 +617,7 @@ int af_store_save_async(dm_in af_store_saved_cb pfOnDone, dm_io void *pvCtx)
   {
     return DM_INVALID;
   }
-  pstJob = (af__save_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), DM_MEM_TAG_JSON);
+  pstJob = (af__save_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), AF_TAG_JSON);
   if (NULL == pstJob)
   {
     return DM_ALLOC;
@@ -630,10 +631,10 @@ int af_store_save_async(dm_in af_store_saved_cb pfOnDone, dm_io void *pvCtx)
   }
   pstJob->pfOnDone = pfOnDone;
   pstJob->pvCtx = pvCtx;
-  iErr = dm_pool_submit(DM_LANE_DB, af__save_work, af__save_after, pstJob);
+  iErr = af_rt_pool_submit(AF_LANE_DB, af__save_work, af__save_after, pstJob);
   if (DM_SUCCESS != iErr)
   {
-    dm_json_free_str(pstJob->pcJson);
+    af_json_free_str(pstJob->pcJson);
     dm_free_tag(pstJob);
   }
   return iErr;
@@ -641,7 +642,7 @@ int af_store_save_async(dm_in af_store_saved_cb pfOnDone, dm_io void *pvCtx)
 
 static char *af__serialize_cfg(dm_in const af_config_st *pstC, dm_out size_t *puLen)
 {
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc());
   yyjson_mut_val *pstRoot = NULL;
   char *pcOut = NULL;
   uint32 i = 0u;
@@ -676,7 +677,7 @@ static char *af__serialize_cfg(dm_in const af_config_st *pstC, dm_out size_t *pu
     }
     yyjson_mut_obj_add_val(pstDoc, pstRoot, "extra_sizes", pstEx);
   }
-  pcOut = yyjson_mut_write_opts(pstDoc, YYJSON_WRITE_PRETTY, dm_json_alc(), puLen, NULL);
+  pcOut = yyjson_mut_write_opts(pstDoc, YYJSON_WRITE_PRETTY, af_json_alc(), puLen, NULL);
   yyjson_mut_doc_free(pstDoc);
   return pcOut;
 }
@@ -690,7 +691,7 @@ int af_store_save_cfg_async(dm_in af_store_saved_cb pfOnDone, dm_io void *pvCtx)
   {
     return DM_INVALID;
   }
-  pstJob = (af__save_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), DM_MEM_TAG_JSON);
+  pstJob = (af__save_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), AF_TAG_JSON);
   if (NULL == pstJob)
   {
     return DM_ALLOC;
@@ -704,10 +705,10 @@ int af_store_save_cfg_async(dm_in af_store_saved_cb pfOnDone, dm_io void *pvCtx)
   }
   pstJob->pfOnDone = pfOnDone;
   pstJob->pvCtx = pvCtx;
-  iErr = dm_pool_submit(DM_LANE_DB, af__save_work, af__save_after, pstJob);
+  iErr = af_rt_pool_submit(AF_LANE_DB, af__save_work, af__save_after, pstJob);
   if (DM_SUCCESS != iErr)
   {
-    dm_json_free_str(pstJob->pcJson);
+    af_json_free_str(pstJob->pcJson);
     dm_free_tag(pstJob);
   }
   return iErr;

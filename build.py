@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Afar_C unified build, static gate, and test runner.
+"""Afar_C unified CMake build, static gate, and CTest runner (macOS / Windows / Linux).
 
 Usage:
-  python3 build.py [build] [flags...]     Build libs + afar-agent + dmcmd (default)
+  python3 build.py [build] [flags...]     Build libs + afar-agent (default)
   python3 build.py check                  Run L0 static gate & self-test fixtures
-  python3 build.py test [filter] [flags]  Build and run tests (default / asan / tsan / aqua / stress)
+  python3 build.py test [filter] [flags]  Build and run CTest suite (default / asan / tsan / aqua / stress)
   python3 build.py clean [all]            Remove current config output (or entire build/)
   python3 build.py help                   Show usage
 
@@ -21,10 +21,6 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = ROOT_DIR / "build"
-LIBUV_DIR = ROOT_DIR / "public" / "third" / "libuv"
-MBEDTLS_DIR = ROOT_DIR / "public" / "third" / "mbedtls"
-OPUS_DIR = ROOT_DIR / "public" / "third" / "opus"
-
 FLAGS = {"debug", "release", "mem", "asan", "tsan", "aqua", "stress"}
 
 
@@ -53,6 +49,14 @@ def find_cmake() -> str:
             return alt
     fail("cmake not found in PATH (set CMAKE=/path/to/cmake or install CMake)")
     return ""
+
+
+def find_ctest(cmake_bin: str) -> str:
+    exe = "ctest.exe" if sys.platform == "win32" else "ctest"
+    cand = Path(cmake_bin).with_name(exe)
+    if cand.is_file():
+        return str(cand)
+    return shutil.which("ctest") or exe
 
 
 def find_msvc_env() -> tuple:
@@ -112,6 +116,8 @@ class Config:
             fail("asan and tsan are mutually exclusive; run them separately")
         if self.aqua and self.stress:
             fail("aqua and stress are mutually exclusive; run them separately")
+        if self.mem:
+            say("note: DM v3.5.1 SLUB leak tracking is always enabled")
         self.is_win = sys.platform == "win32"
         self.is_linux = sys.platform.startswith("linux")
         self.os_target = "windows" if self.is_win else ("linux" if self.is_linux else "darwin")
@@ -133,34 +139,10 @@ class Config:
         self.out_rel = self.out.relative_to(ROOT_DIR).as_posix()
         self.log_dir = self.out / "log"
         self.cmake = find_cmake()
+        self.ctest = find_ctest(self.cmake)
         self.jobs = os.environ.get("JOBS") or str(os.cpu_count() or 4)
         self.win_env = None
         self.ninja = None
-
-    def san_cflags(self) -> str:
-        if self.asan:
-            return "-fsanitize=address,undefined -fno-omit-frame-pointer"
-        if self.tsan:
-            return "-fsanitize=thread -fno-omit-frame-pointer"
-        return ""
-
-    def make_args(self) -> list:
-        args = [
-            "make", "-C", str(ROOT_DIR), "--no-print-directory", f"-j{self.jobs}",
-            f"OS_TARGET={self.os_target}",
-            f"MODE={self.mode}",
-            f"MEM={1 if self.mem else 0}",
-            f"ASAN={1 if self.asan else 0}",
-            f"TSAN={1 if self.tsan else 0}",
-            f"STRESS={1 if self.stress else 0}",
-            f"AQUA={1 if self.aqua else 0}",
-            f"OUT={self.out_rel}",
-        ]
-        if os.environ.get("CFLAGS"):
-            args.append(f"CFLAGS={os.environ['CFLAGS']}")
-        if os.environ.get("LDFLAGS"):
-            args.append(f"LDFLAGS={os.environ['LDFLAGS']}")
-        return args
 
 
 def run_logged(cfg: Config, name: str, args: list, env: dict = None) -> None:
@@ -178,125 +160,34 @@ def run_logged(cfg: Config, name: str, args: list, env: dict = None) -> None:
         fail(f"{name} failed (exit {rc}); log: {logfile}")
 
 
-def cmake_configure(cfg: Config, name: str, bdir: Path, args: list) -> None:
-    cfg.log_dir.mkdir(parents=True, exist_ok=True)
-    logfile = cfg.log_dir / f"{name}.log"
-    p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    assert p.stdout is not None
-    with open(logfile, "wb") as lf:
-        for line in p.stdout:
-            lf.write(line)
-        rc = p.wait()
-    if rc != 0:
-        shutil.rmtree(bdir, ignore_errors=True)
-        sys.stderr.write(logfile.read_text(encoding="utf-8", errors="replace"))
-        fail(f"{name} failed (exit {rc}); log: {logfile}")
-
-
-def build_third_party(cfg: Config) -> None:
+def cmake_ensure_configured(cfg: Config, build_tests: bool) -> None:
     cmake_type = "Release" if cfg.mode == "release" else "Debug"
-    san = cfg.san_cflags()
-    gen = ["-G", "Ninja"] if shutil.which("ninja") else []
+    env = None
+    if cfg.is_win:
+        if cfg.win_env is None:
+            cfg.win_env, cfg.ninja = find_msvc_env()
+        env = cfg.win_env
+        gen = ["-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={cfg.ninja}", "-DCMAKE_C_COMPILER=cl"]
+    else:
+        gen = ["-G", "Ninja"] if shutil.which("ninja") else []
 
-    # 1. libuv
-    prefix_map = f"-ffile-prefix-map={ROOT_DIR.as_posix()}=/afar"
-    uv_dir = cfg.out / "libuv"
-    uv_lib = uv_dir / "libuv.a"
-    if not uv_lib.is_file():
-        say(f"building libuv ({cmake_type})...")
-        uv_flags = f"{prefix_map} {san}".strip()
-        c_args = [
-            cfg.cmake, *gen, "-S", str(LIBUV_DIR), "-B", str(uv_dir),
-            f"-DCMAKE_BUILD_TYPE={cmake_type}",
-            "-DLIBUV_BUILD_TESTS=OFF", "-DLIBUV_BUILD_BENCH=OFF",
-            "-DBUILD_TESTING=OFF",
-            f"-DCMAKE_C_FLAGS={uv_flags}",
-        ]
-        cmake_configure(cfg, "libuv-configure", uv_dir, c_args)
-        run_logged(cfg, "libuv-build", [cfg.cmake, "--build", str(uv_dir), "--target", "uv_a", "-j", cfg.jobs])
-
-    # 2. mbedTLS 3.6.8 (with mbedtls_user_config.h)
-    mb_dir = cfg.out / "mbedtls"
-    mb_libs = [mb_dir / "library" / f"libmbed{x}.a" for x in ("tls", "x509", "crypto")]
-    if not all(p.is_file() for p in mb_libs):
-        say(f"building mbedTLS 3.6.8 ({cmake_type})...")
-        inc_third = (ROOT_DIR / "public" / "third").as_posix()
-        mb_flags = f'-I{inc_third} -DMBEDTLS_USER_CONFIG_FILE=\\"mbedtls_user_config.h\\" {prefix_map}'
-        if san:
-            mb_flags = f"{mb_flags} {san}"
-        c_args = [
-            cfg.cmake, *gen, "-S", str(MBEDTLS_DIR), "-B", str(mb_dir),
-            f"-DCMAKE_BUILD_TYPE={cmake_type}",
-            "-DENABLE_TESTING=OFF", "-DENABLE_PROGRAMS=OFF",
-            "-DUSE_SHARED_MBEDTLS_LIBRARY=OFF", "-DUSE_STATIC_MBEDTLS_LIBRARY=ON",
-            f"-DCMAKE_C_FLAGS={mb_flags}",
-        ]
-        cmake_configure(cfg, "mbedtls-configure", mb_dir, c_args)
-        run_logged(cfg, "mbedtls-build", [
-            cfg.cmake, "--build", str(mb_dir),
-            "--target", "mbedtls", "mbedx509", "mbedcrypto", "-j", cfg.jobs
-        ])
-
-    # 3. libopus 1.5.2 (static lib for audio codec)
-    opus_dir = cfg.out / "opus"
-    opus_lib = opus_dir / "libopus.a"
-    if not opus_lib.is_file():
-        say(f"building libopus 1.5.2 ({cmake_type})...")
-        opus_flags = f"{prefix_map} {san}".strip()
-        c_args = [
-            cfg.cmake, *gen, "-S", str(OPUS_DIR), "-B", str(opus_dir),
-            f"-DCMAKE_BUILD_TYPE={cmake_type}",
-            "-DBUILD_SHARED_LIBS=OFF",
-            "-DOPUS_BUILD_SHARED_LIBRARY=OFF",
-            "-DOPUS_BUILD_TESTING=OFF",
-            "-DBUILD_TESTING=OFF",
-            "-DOPUS_BUILD_PROGRAMS=OFF",
-            "-DOPUS_DRED=OFF",
-            "-DOPUS_OSCE=OFF",
-            "-DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF",
-            "-DOPUS_INSTALL_CMAKE_CONFIG_MODULE=OFF",
-            f"-DCMAKE_C_FLAGS={opus_flags}",
-        ]
-        cmake_configure(cfg, "opus-configure", opus_dir, c_args)
-        run_logged(cfg, "opus-build", [cfg.cmake, "--build", str(opus_dir), "--target", "opus", "-j", cfg.jobs])
-
-
-
-def win_ensure_configured(cfg: Config, build_tests: bool) -> None:
-    if cfg.win_env is None:
-        cfg.win_env, cfg.ninja = find_msvc_env()
-    cmake_type = "Release" if cfg.mode == "release" else "Debug"
-    args = [
-        cfg.cmake, "-G", "Ninja",
-        "-S", str(ROOT_DIR),
-        "-B", str(cfg.out),
-        f"-DCMAKE_MAKE_PROGRAM={cfg.ninja}",
-        "-DCMAKE_C_COMPILER=cl",
-        f"-DCMAKE_BUILD_TYPE={cmake_type}",
-        f"-DAF_MEM_DEBUG={'ON' if cfg.mem else 'OFF'}",
-        f"-DAF_BUILD_TESTS={'ON' if build_tests else 'OFF'}",
-    ]
-    say(f"configuring Windows CMake ({cmake_type}, mem={'on' if cfg.mem else 'off'}) -> {cfg.out_rel}")
-    run_logged(cfg, "cmake-configure", args, env=cfg.win_env)
-
-
-def linux_ensure_configured(cfg: Config, build_tests: bool) -> None:
-    cmake_type = "Release" if cfg.mode == "release" else "Debug"
-    gen = ["-G", "Ninja"] if shutil.which("ninja") else []
-    san = cfg.san_cflags()
     args = [
         cfg.cmake, *gen,
         "-S", str(ROOT_DIR),
         "-B", str(cfg.out),
         f"-DCMAKE_BUILD_TYPE={cmake_type}",
-        f"-DAF_MEM_DEBUG={'ON' if cfg.mem else 'OFF'}",
         f"-DAF_BUILD_TESTS={'ON' if build_tests else 'OFF'}",
+        f"-DAF_ASAN={'ON' if cfg.asan else 'OFF'}",
+        f"-DAF_TSAN={'ON' if cfg.tsan else 'OFF'}",
+        f"-DAF_AQUA={'ON' if cfg.aqua else 'OFF'}",
+        f"-DAF_STRESS={'ON' if cfg.stress else 'OFF'}",
     ]
-    if san:
-        args.append(f"-DCMAKE_C_FLAGS={san}")
-        args.append(f"-DCMAKE_EXE_LINKER_FLAGS={san}")
-    say(f"configuring Linux CMake ({cmake_type}, mem={'on' if cfg.mem else 'off'}) -> {cfg.out_rel}")
-    run_logged(cfg, "cmake-configure", args)
+    w0 = os.environ.get("AF_WAVE0_ONLY")
+    w0_on = w0 is not None and w0.strip().lower() in ("1", "on", "true", "yes")
+    args.append(f"-DAF_WAVE0_ONLY={'ON' if w0_on else 'OFF'}")
+
+    say(f"configuring {cfg.os_target} CMake ({cmake_type}) -> {cfg.out_rel}")
+    run_logged(cfg, "cmake-configure", args, env=env)
 
 
 def cmd_check() -> None:
@@ -308,133 +199,52 @@ def cmd_check() -> None:
 
 
 def cmd_build(cfg: Config) -> None:
-    if cfg.is_win:
-        win_ensure_configured(cfg, build_tests=False)
-        say(f"building afar-agent.exe -> {cfg.out_rel}")
-        run_logged(
-            cfg,
-            "build",
-            [cfg.cmake, "--build", str(cfg.out), "--target", "afar-agent", "-j", cfg.jobs],
-            env=cfg.win_env,
-        )
-        say("build PASSED")
-        return
-    if cfg.is_linux:
-        linux_ensure_configured(cfg, build_tests=False)
-        say(f"building afar-agent -> {cfg.out_rel}")
-        run_logged(
-            cfg,
-            "build",
-            [cfg.cmake, "--build", str(cfg.out), "--target", "afar-agent", "-j", cfg.jobs],
-        )
-        say("build PASSED")
-        return
-    build_third_party(cfg)
-    say(f"building all -> {cfg.out_rel}")
-    run_logged(cfg, "build", cfg.make_args() + ["all"])
+    cmake_ensure_configured(cfg, build_tests=False)
+    say(f"building afar-agent -> {cfg.out_rel}")
+    run_logged(
+        cfg,
+        "build",
+        [cfg.cmake, "--build", str(cfg.out), "--target", "afar-agent", "-j", cfg.jobs],
+        env=cfg.win_env,
+    )
     say("build PASSED")
 
 
 def cmd_test(cfg: Config, filters: list) -> None:
-    if cfg.is_win:
-        win_ensure_configured(cfg, build_tests=True)
-        say(f"building Windows targets & unit tests -> {cfg.out_rel}")
-        run_logged(
-            cfg,
-            "build-tests",
-            [cfg.cmake, "--build", str(cfg.out), "-j", cfg.jobs],
-            env=cfg.win_env,
-        )
-        ctest = str(Path(cfg.cmake).with_name("ctest.exe"))
-        if not Path(ctest).is_file():
-            ctest = shutil.which("ctest") or "ctest"
-        c_args = [ctest, "--test-dir", str(cfg.out), "--output-on-failure"]
-        if filters:
-            c_args.extend(["-R", "|".join(filters)])
-        say("running CTest suite...")
-        t0 = time.monotonic()
-        r = subprocess.run(c_args, cwd=str(ROOT_DIR), env=cfg.win_env)
-        dt = time.monotonic() - t0
-        if r.returncode != 0:
-            fail(f"Windows CTest suite failed (exit {r.returncode}) in {dt:.2f}s")
-        say(f"Windows CTest suite PASSED in {dt:.2f}s")
-        return
-    if cfg.is_linux:
-        linux_ensure_configured(cfg, build_tests=True)
-        say(f"building Linux targets & unit tests -> {cfg.out_rel}")
-        run_logged(
-            cfg,
-            "build-tests",
-            [cfg.cmake, "--build", str(cfg.out), "-j", cfg.jobs],
-        )
-        ctest = shutil.which("ctest") or str(Path(cfg.cmake).with_name("ctest"))
-        c_args = [ctest, "--test-dir", str(cfg.out), "--output-on-failure"]
-        if filters:
-            c_args.extend(["-R", "|".join(filters)])
-        env = os.environ.copy()
-        if cfg.asan:
-            env.setdefault("ASAN_OPTIONS", "detect_leaks=1:abort_on_error=1")
-            env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1")
-        if cfg.tsan:
-            env.setdefault("TSAN_OPTIONS", "halt_on_error=1")
-        say("running Linux CTest suite...")
-        t0 = time.monotonic()
-        r = subprocess.run(c_args, cwd=str(ROOT_DIR), env=env)
-        dt = time.monotonic() - t0
-        if r.returncode != 0:
-            fail(f"Linux CTest suite failed (exit {r.returncode}) in {dt:.2f}s")
-        say(f"Linux CTest suite PASSED in {dt:.2f}s")
-        return
-    build_third_party(cfg)
-    if cfg.aqua:
-        target, list_target = "aqua-tests", "list-aqua-tests"
+    cmake_ensure_configured(cfg, build_tests=True)
+    say(f"building {cfg.os_target} targets & tests -> {cfg.out_rel}")
+    run_logged(
+        cfg,
+        "build-tests",
+        [cfg.cmake, "--build", str(cfg.out), "-j", cfg.jobs],
+        env=cfg.win_env,
+    )
+    timeout = os.environ.get("TEST_TIMEOUT", "300")
+    c_args = [cfg.ctest, "--test-dir", str(cfg.out), "--output-on-failure", "--timeout", timeout]
+    if filters:
+        c_args.extend(["-R", "|".join(filters)])
+    elif cfg.aqua:
+        c_args.extend(["-R", "^test_aqua_"])
     elif cfg.stress:
-        target, list_target = "stress-tests", "list-stress-tests"
+        c_args.extend(["-R", "^test_stress$"])
     else:
-        target, list_target = "tests", "list-tests"
+        c_args.extend(["-E", "^(test_aqua_|test_stress$)"])
 
-    run_logged(cfg, f"build-{target}", cfg.make_args() + [target])
-    out = subprocess.check_output(cfg.make_args() + ["-s", list_target], text=True)
-    tests = []
-    for line in out.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) == 2:
-            mod, path = parts
-            if not filters or any(f in mod or f in path for f in filters):
-                tests.append((mod, ROOT_DIR / path))
+    env = (cfg.win_env or os.environ).copy()
+    if cfg.asan:
+        leak_flag = "0" if sys.platform == "darwin" else "1"
+        env.setdefault("ASAN_OPTIONS", f"detect_leaks={leak_flag}:abort_on_error=1")
+        env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1")
+    if cfg.tsan:
+        env.setdefault("TSAN_OPTIONS", "halt_on_error=1")
 
-    if not tests:
-        if filters:
-            fail(f"no test binaries matched filters: {filters}")
-        say(f"no test binaries registered for target '{target}'")
-        return
-
-    timeout = int(os.environ.get("TEST_TIMEOUT", "300"))
-    passed, failed = 0, []
+    say(f"running {cfg.os_target} CTest suite...")
     t0 = time.monotonic()
-    for mod, exe in tests:
-        say(f"run [{mod}] {exe.name}")
-        env = os.environ.copy()
-        if cfg.asan:
-            leak_flag = "0" if sys.platform == "darwin" else "1"
-            env.setdefault("ASAN_OPTIONS", f"detect_leaks={leak_flag}:abort_on_error=1")
-            env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1")
-        if cfg.tsan:
-            env.setdefault("TSAN_OPTIONS", "halt_on_error=1")
-        try:
-            r = subprocess.run([str(exe)], cwd=str(ROOT_DIR), env=env, timeout=timeout)
-            if r.returncode == 0:
-                passed += 1
-            else:
-                failed.append((exe.name, f"exit {r.returncode}"))
-        except subprocess.TimeoutExpired:
-            failed.append((exe.name, f"timeout {timeout}s"))
+    r = subprocess.run(c_args, cwd=str(ROOT_DIR), env=env)
     dt = time.monotonic() - t0
-    if failed:
-        for name, why in failed:
-            print(f"  FAIL: {name} ({why})", file=sys.stderr)
-        fail(f"tests failed: {len(failed)}/{len(tests)} in {dt:.2f}s")
-    say(f"all {passed} test binary(s) PASSED in {dt:.2f}s")
+    if r.returncode != 0:
+        fail(f"{cfg.os_target} CTest suite failed (exit {r.returncode}) in {dt:.2f}s")
+    say(f"{cfg.os_target} CTest suite PASSED in {dt:.2f}s")
 
 
 def cmd_clean(cfg: Config, rest: list) -> None:

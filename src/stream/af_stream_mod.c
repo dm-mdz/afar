@@ -15,6 +15,7 @@ extern "C"
 #include "stream/af_stream_int.h"
 #include "plat/af_plat.h"
 
+#include <dm/diag.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -58,7 +59,7 @@ static void af__stream_post_cb(dm_in af__stream_cb_kind_et eKind, dm_in uint64 u
                                dm_in int iReason)
 {
   af__stream_cb_msg_st stMsg = {.eKind = eKind, .u64Gen = u64Gen, .iReason = iReason};
-  (void)dm_queue_post_async(AF_LINK_STREAM_STATE_CB, &stMsg, (uint32)sizeof(stMsg));
+  (void)af_rt_post_async(AF_LINK_STREAM_STATE_CB, &stMsg, (uint32)sizeof(stMsg));
 }
 
 static void af__stream_on_source(uint64 gen, uint64 revision, int status,
@@ -68,7 +69,7 @@ static void af__stream_on_source(uint64 gen, uint64 revision, int status,
   af__stream_cb_msg_st msg = {.eKind = AF_ST_EV_SOURCE, .u64Gen = gen,
                               .u64Revision = revision, .iReason = status};
   if (view) { msg.stView = *view; }
-  (void)dm_queue_post_async(AF_LINK_STREAM_STATE_CB, &msg, sizeof(msg));
+  (void)af_rt_post_async(AF_LINK_STREAM_STATE_CB, &msg, (uint32)sizeof(msg));
 }
 
 static void af__stream_on_cap_stopped(dm_in uint64 u64Gen, dm_in int iReason, dm_io void *pvUser)
@@ -177,7 +178,7 @@ static void af__stream_set_state(dm_in af_stream_state_et eNext)
                 (unsigned)g_stStream.u32DispId);
   }
   af__stream_fill_ev(&stEv);
-  (void)dm_event_publish(AF_EV_STREAM_CHANGED, &stEv, (uint32)sizeof(stEv));
+  (void)af_rt_ev_pub(AF_EV_STREAM_CHANGED, &stEv, (uint32)sizeof(stEv));
 }
 
 static void af__stream_clear_meta(void)
@@ -210,7 +211,7 @@ static void af__stream_finish_stop(void)
   {
     iHold = g_stStream.iDrainHold;
     g_stStream.iDrainHold = 0;
-    dm_drain_release(iHold);
+    af_rt_drain_release(iHold);
   }
 }
 
@@ -240,9 +241,8 @@ static void af__stream_switch_source(uint32 source)
   af__stream_set_state(AF_STREAM_STREAMING);
 }
 
-static int af__stream_on_state_cb(dm_io void *pvArg)
+static int af__stream_on_state_cb(dm_io af_rt_msg_st *pstLink)
 {
-  const dm_link_msg_st *pstLink = (const dm_link_msg_st *)pvArg;
   const af_stream_ops_st *pstOps = af__stream_ops();
   af__stream_cb_msg_st stMsg;
 
@@ -320,9 +320,8 @@ static int af__stream_on_state_cb(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__stream_on_req_idr(dm_io void *pvArg)
+static int af__stream_on_req_idr(dm_io af_rt_msg_st *pstLink)
 {
-  const dm_link_msg_st *pstLink = (const dm_link_msg_st *)pvArg;
   const af_stream_ops_st *pstOps = af__stream_ops();
   uint64 u64MsgGen = 0u;
   uint64 u64NowNs = 0u;
@@ -351,9 +350,8 @@ static int af__stream_on_req_idr(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__stream_on_display_ev(dm_io void *pvArg)
+static int af__stream_on_display_ev(dm_io af_rt_msg_st *pstLink)
 {
-  const dm_link_msg_st *pstLink = (const dm_link_msg_st *)pvArg;
   const af_stream_ops_st *pstOps = af__stream_ops();
   af_ev_display_st stEv;
   af_rect_f_st bounds;
@@ -463,7 +461,7 @@ static int af__stream_start_tx_part(dm_in const af_stream_start_req_st *pstReq,
   stTxCfg.u16EffFps = u16EffFps;
   stTxCfg.bChroma444 = pstReq->bChroma444;
   iErr = af__stream_tx_start(&stTxCfg, pu16Port);
-  dm_secure_zero(&stTxCfg, sizeof(stTxCfg));
+  dm_mem_zeroize(&stTxCfg, sizeof(stTxCfg));
   if (DM_SUCCESS != iErr)
   {
     DM_LOG_WARN("af_stream tx start failed (rc=%d)", iErr);
@@ -609,11 +607,11 @@ void af_stream_get_diag_snap(dm_out af_stream_diag_snap_st *pstOut)
   pstOut->bChroma444 = g_stStream.bChroma444;
   pstOut->bHasPeer = atomic_load(&g_stAfTx.bHasPeerAtomic);
   pstOut->u32CurBitrateBps = g_stAfTx.u32CurBitrateBps;
-  pstOut->u64TxPktCnt = af_diag_load(&g_stAfTx.u64TxPktCnt);
-  pstOut->u64DroppedPCnt = af_diag_load(&g_stAfTx.u64DroppedPCnt);
-  pstOut->u64SendAgainCnt = af_diag_load(&g_stAfTx.u64SendAgainCnt);
-  pstOut->u64AeadFailCnt = af_diag_load(&g_stAfTx.u64AeadFailCnt);
-  pstOut->u64ReplayDropCnt = af_diag_load(&g_stAfTx.u64ReplayDropCnt);
+  pstOut->u64TxPktCnt = dm_diag_load(&g_stAfTx.u64TxPktCnt);
+  pstOut->u64DroppedPCnt = dm_diag_load(&g_stAfTx.u64DroppedPCnt);
+  pstOut->u64SendAgainCnt = dm_diag_load(&g_stAfTx.u64SendAgainCnt);
+  pstOut->u64AeadFailCnt = dm_diag_load(&g_stAfTx.u64AeadFailCnt);
+  pstOut->u64ReplayDropCnt = dm_diag_load(&g_stAfTx.u64ReplayDropCnt);
   pstOut->u64IdrReqCnt = g_stStream.u64IdrReqCnt;
 }
 
@@ -653,17 +651,17 @@ static int af__stream_init(void)
   g_stStream.iDrainHold = 0;
   af__stream_clear_meta();
 
-  iErr = dm_link_register_handler(AF_LINK_STREAM_STATE_CB, af__stream_on_state_cb, NULL, NULL);
+  iErr = af_rt_queue_reg(AF_LINK_STREAM_STATE_CB, af__stream_on_state_cb);
   if (DM_SUCCESS != iErr)
   {
     return iErr;
   }
-  iErr = dm_link_register_handler(AF_LINK_STREAM_REQ_IDR, af__stream_on_req_idr, NULL, NULL);
+  iErr = af_rt_queue_reg(AF_LINK_STREAM_REQ_IDR, af__stream_on_req_idr);
   if (DM_SUCCESS != iErr)
   {
     return iErr;
   }
-  iErr = dm_event_subscribe(AF_EV_DISPLAY_CHANGED, af__stream_on_display_ev, NULL, NULL);
+  iErr = af_rt_ev_sub(AF_EV_DISPLAY_CHANGED, af__stream_on_display_ev);
   if (DM_SUCCESS != iErr)
   {
     return iErr;
@@ -672,7 +670,7 @@ static int af__stream_init(void)
   return DM_SUCCESS;
 }
 
-static void af__stream_drain(dm_io dm_drain_st *pstDrain)
+static void af__stream_drain(dm_io af_rt_drain_st *pstDrain)
 {
   if (AF_STREAM_IDLE == g_stStream.eCur)
   {
@@ -680,7 +678,7 @@ static void af__stream_drain(dm_io dm_drain_st *pstDrain)
   }
   if (g_stStream.iDrainHold <= 0)
   {
-    g_stStream.iDrainHold = dm_drain_hold(pstDrain);
+    g_stStream.iDrainHold = af_rt_drain_hold(pstDrain);
   }
   if (AF_STREAM_STOPPING != g_stStream.eCur)
   {
@@ -709,26 +707,18 @@ static void af__stream_fini(void)
   }
   if (g_stStream.bInited)
   {
-    (void)dm_event_unsubscribe(AF_EV_DISPLAY_CHANGED, af__stream_on_display_ev);
+    (void)af_rt_ev_unsub(AF_EV_DISPLAY_CHANGED, af__stream_on_display_ev);
     g_stStream.bInited = DM_FALSE;
   }
 }
 
-static const dm_err_entry_st g_astAfStreamErrs[] = {
-    {AF_ERR_PERM_SC, "screen capture permission missing"},
-    {AF_ERR_STREAM_BUSY, "stream already active"},
-    {AF_ERR_STREAM_STOPPING, "stream is stopping"},
-    {AF_ERR_STREAM_NOT_ACT, "stream not active"},
-    {0, NULL}};
+const af_rt_module_st g_stAfStreamMod = {.u16ModID = AF_MOD_STREAM,
+                                         .pcName = "af_stream",
+                                         .pfInit = af__stream_init,
+                                         .pfDrain = af__stream_drain,
+                                         .pfFini = af__stream_fini};
 
-const dm_module_st g_stAfStreamMod = {.u16ModID = AF_MOD_STREAM,
-                                      .pcName = "af_stream",
-                                      .pfInit = af__stream_init,
-                                      .pfDrain = af__stream_drain,
-                                      .pfFini = af__stream_fini,
-                                      .pastErrMap = g_astAfStreamErrs};
-
-const dm_module_st *af_stream_module(void)
+const af_rt_module_st *af_stream_module(void)
 {
   return &g_stAfStreamMod;
 }

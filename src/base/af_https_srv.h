@@ -3,13 +3,13 @@
  * @file    af_https_srv.h
  * @author  Afar_C
  * @version 2.0.0
- * @brief   独立线程局域网单连接单请求 TLS HTTPS 服务公开接口（基于 DM v2.1.0 公开原语）。
+ * @brief   独立线程局域网单连接单请求 TLS HTTPS 服务公开接口（基于 DM v3.5.0 公开原语）。
  ******************************************************************************
  */
 #ifndef AF_HTTPS_SRV_H
 #define AF_HTTPS_SRV_H
 
-#include <dm/module.h>
+#include "base/af_rt.h"
 
 #ifdef __cplusplus
 extern "C"
@@ -18,7 +18,7 @@ extern "C"
 
 typedef struct af_https_cfg
 {
-  const char *pcBindAddr;    /* "::" 双栈（DM_TCP_F_NONE，失败回退 "0.0.0.0"） */
+  const char *pcBindAddr;    /* "::" 双栈（flags=0，失败回退 "0.0.0.0"） */
   uint16 u16Port;            /* 固定端口（0 = 系统分配临时口，非 0 被占返 DM_IO） */
   const char *pcCertDerPath; /* ECDSA P-256 X.509 DER 路径 */
   const char *pcKeyDerPath;  /* DER 私钥路径（兼容 PKCS#8 与 SEC1 ECPrivateKey） */
@@ -56,7 +56,7 @@ typedef void (*af_https_on_free_fn)(dm_in const af_https_free_view_st *pstView);
 typedef bool_t (*af_https_auth_probe_fn)(dm_in const char *pcAuthHeader);
 
 void af_https_set_cfg(dm_in const af_https_cfg_st *pstCfg);
-const dm_ext_hooks_st *af_https_hooks(void);
+const af_rt_ext_hooks_st *af_https_hooks(void);
 int af_https_route_exact(dm_in const char *pcMethod, dm_in const char *pcPath,
                          dm_in af_https_handler_fn pfHandler);
 int af_https_reply(dm_in uint64 u64ReplyId, dm_in uint uiStatus, dm_in const void *pvBody,

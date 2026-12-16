@@ -9,9 +9,7 @@
 
 #include <dm.h>
 #include "base/af_https_srv.h"
-#include <dm/link.h>
-#include <dm/module.h>
-#include <dm/pool.h>
+#include "base/af_rt.h"
 
 #include "af_cli.h"
 #include "af_migrate.h"
@@ -135,19 +133,18 @@ static void af__on_wake_existing(void)
 
 static void af__setup_lanes(dm_in const af_https_cfg_st *pstHttps)
 {
-  dm_pool_lane_cfg_st stDb = {1u, 1u, 30000u, 0u};
-  dm_pool_lane_cfg_st stDef = {1u, 4u, 30000u, 0u};
-  dm_pool_lane_cfg_st stHvy = {1u, 3u, 30000u, 0u};
+  af_rt_lane_cfg_st stDb = {1u, 1u, 30000u, 0u};
+  af_rt_lane_cfg_st stDef = {1u, 4u, 30000u, 0u};
+  af_rt_lane_cfg_st stHvy = {1u, 3u, 30000u, 0u};
 
-  (void)dm_ext_register(dm_net_hooks());
   af_https_set_cfg(pstHttps);
-  (void)dm_ext_register(af_https_hooks());
-  (void)dm_pool_set_lane(DM_LANE_DB, &stDb);
-  (void)dm_pool_set_lane(DM_LANE_DEFAULT, &stDef);
-  (void)dm_pool_set_lane(DM_LANE_HEAVY, &stHvy);
+  (void)af_rt_ext_register(af_https_hooks());
+  (void)af_rt_pool_set_lane(AF_LANE_DB, &stDb);
+  (void)af_rt_pool_set_lane(AF_LANE_DEFAULT, &stDef);
+  (void)af_rt_pool_set_lane(AF_LANE_HEAVY, &stHvy);
 }
 
-static void af__fill_modules(dm_out dm_module_st astMods[11])
+static void af__fill_modules(dm_out af_rt_module_st astMods[11])
 {
   /* L2 全部早于 L3 初始化（DD v2.1 §1 / AF-016） */
   astMods[0] = *af_auth_module();
@@ -167,36 +164,25 @@ static int af__run_daemon(dm_in int argc, dm_io char **argv)
 {
   char acCert[600];
   char acKey[600];
-  char acCliTok[65];
   uint8 au8CertFp[32];
-  dm_role_st stCliRole;
   af_https_cfg_st stHttps;
-  dm_cfg_st stCfg;
-  dm_module_st astMods[11];
+  af_rt_cfg_st stCfg;
+  af_rt_module_st astMods[11];
   af_shell_run_cfg_st stShellCfg;
   const char *pcNoBar = getenv("AFAR_NO_MENUBAR");
   bool_t bNoMenubar = ((NULL != pcNoBar) && ('1' == pcNoBar[0])) ? DM_TRUE : DM_FALSE;
-  int iRc = 0;
 
   af__parse_daemon_args(argc, argv, &bNoMenubar);
   af_cli_default_data_dir(g_acMainDataDir, sizeof(g_acMainDataDir));
   (void)af_migrate_run(g_acMainDataDir);
   (void)af_store_load(g_acMainDataDir);
-  if ((DM_SUCCESS != af_auth_ensure_tls_cert(g_acMainDataDir, au8CertFp)) ||
-      (DM_SUCCESS != dm_token_make(acCliTok, sizeof(acCliTok))))
+  if (DM_SUCCESS != af_auth_ensure_tls_cert(g_acMainDataDir, au8CertFp))
   {
-    dm_secure_zero(acCliTok, sizeof(acCliTok));
     return 1;
   }
   af_session_set_menu_cb(af_shell_menu_update);
   af_setup_set_ui_cb(af_shell_win_push, af_shell_win_show);
   af_display_set_layout_ui_cb(af_shell_arrange_push);
-
-  memset(&stCliRole, 0, sizeof(stCliRole));
-  stCliRole.u32Bit = AF_ROLE_CLI;
-  stCliRole.pcName = "cli";
-  stCliRole.pcToken = acCliTok;
-  stCliRole.bInRunFile = DM_TRUE;
 
   snprintf(acCert, sizeof(acCert), "%s/tls-cert.der", g_acMainDataDir);
   snprintf(acKey, sizeof(acKey), "%s/tls-key.der", g_acMainDataDir);
@@ -216,10 +202,7 @@ static int af__run_daemon(dm_in int argc, dm_io char **argv)
   stCfg.pcLogName = "agent";
   stCfg.u16LogMaxMb = 10u;
 #endif
-  stCfg.bDisableLocalHttp = DM_TRUE;
   stCfg.u32DrainMs = 10000u;
-  stCfg.pastRole = &stCliRole;
-  stCfg.uiRoleCount = 1u;
 
   af__fill_modules(astMods);
   memset(&stShellCfg, 0, sizeof(stShellCfg));
@@ -230,9 +213,7 @@ static int af__run_daemon(dm_in int argc, dm_io char **argv)
   stShellCfg.uiModCount = 11u;
   stShellCfg.bNoMenubar = bNoMenubar;
   stShellCfg.pfOnWakeExisting = af__on_wake_existing;
-  iRc = af_shell_run_app(&stShellCfg);
-  dm_secure_zero(acCliTok, sizeof(acCliTok));
-  return iRc;
+  return af_shell_run_app(&stShellCfg);
 }
 
 int main(int argc, char **argv)

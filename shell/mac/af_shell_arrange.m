@@ -7,8 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_ui_ipc.h"
 #include "plat/af_plat.h"
@@ -60,7 +59,7 @@ static void af__post_arrange_cmd(const char *pcJson)
   {
     return;
   }
-  (void)dm_queue_post_async(AF_LINK_DISP_LAYOUT_MSG, pcJson, (uint32)strlen(pcJson));
+  (void)af_rt_post_async(AF_LINK_DISP_LAYOUT_MSG, pcJson, (uint32)strlen(pcJson));
 }
 
 static NSString *af__find_arrange_html(void)

@@ -17,7 +17,35 @@ extern "C"
 
 #include <string.h>
 
-_Atomic uint64 g_u64AfInTraceUntilNs = 0ULL;
+dm_diag_u64_st g_u64AfInTraceUntilNs = DM_DIAG_INIT;
+
+void af__in_copy_addr(dm_out struct sockaddr_storage *pstDst, dm_in const struct sockaddr *pstSrc)
+{
+  memset(pstDst, 0, sizeof(*pstDst));
+  if (NULL == pstSrc) { return; }
+  if (AF_INET == pstSrc->sa_family)
+  {
+    memcpy(pstDst, pstSrc, sizeof(struct sockaddr_in));
+  }
+  else if (AF_INET6 == pstSrc->sa_family)
+  {
+    memcpy(pstDst, pstSrc, sizeof(struct sockaddr_in6));
+  }
+}
+
+static uint16 af__in_addr_port(dm_in const struct sockaddr *pstAddr)
+{
+  if (NULL == pstAddr) { return 0u; }
+  if (AF_INET == pstAddr->sa_family)
+  {
+    return (uint16)ntohs(((const struct sockaddr_in *)pstAddr)->sin_port);
+  }
+  if (AF_INET6 == pstAddr->sa_family)
+  {
+    return (uint16)ntohs(((const struct sockaddr_in6 *)pstAddr)->sin6_port);
+  }
+  return 0u;
+}
 
 void af__in_send_m2i_pkt(dm_io af_input_sess_st *pstS, dm_in const af_dp_in_pkt_t *pstPkt)
 {
@@ -27,7 +55,8 @@ void af__in_send_m2i_pkt(dm_io af_input_sess_st *pstS, dm_in const af_dp_in_pkt_
   size_t uPlainLen = 0u;
   uint64 u64Seq = 0u;
 
-  if ((!pstS->bHasPeer) || (NULL == pstS->pstUdp) || (pstS->u64M2iSeq >= AF_DP_SEQ_MAX_SAFE))
+  if ((!pstS->bHasPeer) || (!pstS->bAeadReady) || (!pstS->bUdpInited) ||
+      (pstS->u64M2iSeq >= AF_DP_SEQ_MAX_SAFE))
   {
     return;
   }
@@ -38,18 +67,20 @@ void af__in_send_m2i_pkt(dm_io af_input_sess_st *pstS, dm_in const af_dp_in_pkt_
   u64Seq = pstS->u64M2iSeq++;
   if (AF_DP_OK != af_dp_udp_outer_encode(au8Wire, pstS->au8SidBe, u64Seq))
   {
-    dm_secure_zero(au8Plain, sizeof(au8Plain));
+    dm_mem_zeroize(au8Plain, sizeof(au8Plain));
     return;
   }
   af_dp_aead_nonce(au8Nonce, AF_DP_DIR_M2I, u64Seq);
-  if (0 == mbedtls_chachapoly_encrypt_and_tag(
-               &pstS->stTxAead, uPlainLen, au8Nonce, au8Wire, AF_DP_UDP_OUTER_LEN, au8Plain,
-               au8Wire + AF_DP_UDP_OUTER_LEN, au8Wire + AF_DP_UDP_OUTER_LEN + uPlainLen))
+  if (DM_OK == dm_crypto_chacha20_poly1305_encrypt(
+                   &(dm_crypto_chachapoly_opt_st){pstS->au8KeyM2I, au8Nonce, au8Wire,
+                                                  AF_DP_UDP_OUTER_LEN, au8Plain, uPlainLen},
+                   au8Wire + AF_DP_UDP_OUTER_LEN, au8Wire + AF_DP_UDP_OUTER_LEN + uPlainLen))
   {
     size_t uWireLen = AF_DP_UDP_OUTER_LEN + uPlainLen + AF_DP_AEAD_TAG_LEN;
-    (void)dm_udp_try_send(pstS->pstUdp, au8Wire, uWireLen, &pstS->stPeerAddr);
+    dm_buf_st stBuf = dm_buf_init((char *)au8Wire, (unsigned int)uWireLen);
+    (void)dm_udp_try_send(&pstS->stUdp, &stBuf, 1u, (const struct sockaddr *)&pstS->stPeerAddr);
   }
-  dm_secure_zero(au8Plain, sizeof(au8Plain));
+  dm_mem_zeroize(au8Plain, sizeof(au8Plain));
 }
 
 void af__in_attach_sec_ev(dm_io af_input_sess_st *pstS, dm_io af_dp_in_pkt_t *pstPkt,
@@ -79,37 +110,37 @@ void af__in_send_sec_ev(dm_io af_input_sess_st *pstS, dm_in bool_t bActive)
 
 int af__in_bind_dual_stack(dm_io af_input_sess_st *pstS, dm_out uint16 *pu16Port)
 {
-  dm_sockaddr_st stBind;
-  dm_sockaddr_st stLocal;
-  int iErr = dm_udp_create(pstS->pstLoop, &pstS->pstUdp);
+  struct sockaddr_in6 stBind6;
+  struct sockaddr_in stBind4;
+  struct sockaddr_storage stLocal;
+  int iNameLen = (int)sizeof(stLocal);
+  int iErr = dm_udp_init(&pstS->stLoop, &pstS->stUdp);
 
-  if (DM_SUCCESS != iErr)
-  {
-    return iErr;
-  }
-  iErr = (DM_SUCCESS == dm_sockaddr_ip6("::", 0u, &stBind))
-             ? dm_udp_bind(pstS->pstUdp, &stBind, DM_UDP_F_NONE)
+  if (DM_SUCCESS != iErr) { return iErr; }
+  pstS->bUdpInited = DM_TRUE;
+  dm_handle_set_data((dm_handle_st *)&pstS->stUdp, pstS);
+  iErr = (DM_SUCCESS == dm_ip6_addr("::", 0, &stBind6))
+             ? dm_udp_bind(&pstS->stUdp, (const struct sockaddr *)&stBind6, 0u)
              : DM_FAILD;
   if (DM_SUCCESS != iErr)
   {
-    (void)dm_udp_close(pstS->pstUdp, NULL, NULL);
-    pstS->pstUdp = NULL;
-    iErr = dm_udp_create(pstS->pstLoop, &pstS->pstUdp);
-    if ((DM_SUCCESS == iErr) && (DM_SUCCESS == dm_sockaddr_ip4("0.0.0.0", 0u, &stBind)))
+    dm_close((dm_handle_st *)&pstS->stUdp, NULL);
+    pstS->bUdpInited = DM_FALSE;
+    (void)dm_run(&pstS->stLoop, DM_RUN_DEFAULT);
+    iErr = dm_udp_init(&pstS->stLoop, &pstS->stUdp);
+    if (DM_SUCCESS == iErr)
     {
-      iErr = dm_udp_bind(pstS->pstUdp, &stBind, DM_UDP_F_NONE);
+      pstS->bUdpInited = DM_TRUE;
+      dm_handle_set_data((dm_handle_st *)&pstS->stUdp, pstS);
+      iErr = (DM_SUCCESS == dm_ip4_addr("0.0.0.0", 0, &stBind4))
+                 ? dm_udp_bind(&pstS->stUdp, (const struct sockaddr *)&stBind4, 0u)
+                 : DM_FAILD;
     }
   }
-  if (DM_SUCCESS != iErr)
-  {
-    return iErr;
-  }
+  if (DM_SUCCESS != iErr) { return iErr; }
   memset(&stLocal, 0, sizeof(stLocal));
-  iErr = dm_udp_getsockname(pstS->pstUdp, &stLocal);
-  if (DM_SUCCESS == iErr)
-  {
-    *pu16Port = stLocal.u16Port;
-  }
+  iErr = dm_udp_getsockname(&pstS->stUdp, (struct sockaddr *)&stLocal, &iNameLen);
+  if (DM_SUCCESS == iErr) { *pu16Port = af__in_addr_port((const struct sockaddr *)&stLocal); }
   return iErr;
 }
 
@@ -117,20 +148,20 @@ static void af__in_diag_fill(dm_in const af_input_sess_st *pstS,
                              dm_out af_input_diag_snap_st *pstOut)
 {
   memset(pstOut, 0, sizeof(*pstOut));
-  pstOut->bTraceActive = af_diag_l3_enabled(&g_u64AfInTraceUntilNs);
+  pstOut->bTraceActive = dm_diag_l3_enabled(&g_u64AfInTraceUntilNs);
   if (NULL == pstS)
   {
     return;
   }
   pstOut->bActive = DM_TRUE;
-  pstOut->u64UdpRxPkts = af_diag_load(&pstS->u64UdpRxPkts);
-  pstOut->u64AeadFail = af_diag_load(&pstS->u64AeadFail);
-  pstOut->u64ReplayDrop = af_diag_load(&pstS->u64ReplayDrop);
-  pstOut->u64SpscFull = af_diag_load(&pstS->stInj.u64SpscFull);
-  pstOut->u64EpochDrop = af_diag_load(&pstS->stInj.u64EpochDrop);
-  pstOut->u64IdrReq = af_diag_load(&pstS->u64IdrReq);
-  pstOut->u64WdTrig = af_diag_load(&pstS->u64WdTrig);
-  pstOut->u64DispatchEv = af_diag_load(&pstS->stInj.u64DispatchEv);
+  pstOut->u64UdpRxPkts = dm_diag_load(&pstS->u64UdpRxPkts);
+  pstOut->u64AeadFail = dm_diag_load(&pstS->u64AeadFail);
+  pstOut->u64ReplayDrop = dm_diag_load(&pstS->u64ReplayDrop);
+  pstOut->u64SpscFull = dm_diag_load(&pstS->stInj.u64SpscFull);
+  pstOut->u64EpochDrop = dm_diag_load(&pstS->stInj.u64EpochDrop);
+  pstOut->u64IdrReq = dm_diag_load(&pstS->u64IdrReq);
+  pstOut->u64WdTrig = dm_diag_load(&pstS->u64WdTrig);
+  pstOut->u64DispatchEv = dm_diag_load(&pstS->stInj.u64DispatchEv);
 }
 
 void af__in_diag_log_stop(dm_in const af_input_sess_st *pstS)
@@ -161,9 +192,9 @@ void af_input_get_diag_snap(dm_out af_input_diag_snap_st *pstOut)
 
 int af_input_trace_set(dm_in uint32 u32Sec)
 {
-  uint32 u32Eff = (u32Sec > AF_DIAG_L3_MAX_SEC) ? AF_DIAG_L3_MAX_SEC : u32Sec;
+  uint32 u32Eff = (u32Sec > DM_DIAG_L3_MAX_SEC) ? DM_DIAG_L3_MAX_SEC : u32Sec;
 
-  af_diag_l3_arm(&g_u64AfInTraceUntilNs, u32Eff);
+  dm_diag_l3_arm(&g_u64AfInTraceUntilNs, u32Eff);
   DM_LOG_INFO("af_input L3 trace %s (sec=%u)", (0u != u32Eff) ? "armed" : "off",
               (unsigned)u32Eff);
   return DM_SUCCESS;

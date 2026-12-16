@@ -13,12 +13,11 @@
 #include "af_migrate.h"
 #include "af_modules.h"
 #include "af_store.h"
+#include "base/af_rt.h"
 #include "plat/af_plat.h"
 #include "power/af_power.h"
 
-#include <dm/fs.h>
-#include <dm/os.h>
-#include <dmc_client.h>
+#include <dm/mem.h>
 
 #include <ctype.h>
 #include <stdio.h>
@@ -108,52 +107,25 @@ static bool_t af__default_tcp_check(dm_in const char *pcIp, dm_in uint16 u16Port
   return (DM_SUCCESS == af_plat_tcp_probe(pcIp, u16Port, u32TimeoutMs, NULL)) ? DM_TRUE : DM_FALSE;
 }
 
-static int af__dmc_call(dm_in const char *pcDataDir, dm_in const char *pcIface, dm_in const char *pcBody,
+static int af__ipc_call(dm_in const char *pcDataDir, dm_in const char *pcIface, dm_in const char *pcBody,
                         dm_out char *pcOut, dm_in size_t uOutCap)
 {
-  dmc_client_opt_st stOpt;
-  dmc_client_st *pstCli = NULL;
-  dmc_resp_st stResp;
-  int iErr = 0;
-  int iRc = 0;
+  af_rt_ipc_req_st stReq;
+  char acDummy[64];
+  char *pcBuf = ((NULL != pcOut) && (uOutCap > 0u)) ? pcOut : acDummy;
+  size_t uCap = ((NULL != pcOut) && (uOutCap > 0u)) ? uOutCap : sizeof(acDummy);
 
-  if ((NULL != pcOut) && (uOutCap > 0u)) { pcOut[0] = '\0'; }
+  pcBuf[0] = '\0';
   if (NULL != g_stCliOps.pfDmcCall)
   {
-    return g_stCliOps.pfDmcCall(pcDataDir, pcIface, pcBody, pcOut, uOutCap);
+    return g_stCliOps.pfDmcCall(pcDataDir, pcIface, pcBody, pcBuf, uCap);
   }
-  memset(&stOpt, 0, sizeof(stOpt));
-  stOpt.pcTarget = "local://";
-  stOpt.pcDataDir = pcDataDir;
-  stOpt.pcRole = "cli";
-  stOpt.u32ConnectTimeoutMs = 3000u;
-  stOpt.u32DefaultTimeoutMs = 5000u;
-  pstCli = dmc_client_open(&stOpt, &iErr);
-  if (NULL == pstCli)
-  {
-    return (0 != iErr) ? iErr : DM_FAILD;
-  }
-  memset(&stResp, 0, sizeof(stResp));
-  iRc = dmc_client_call_name(pstCli, pcIface, (NULL != pcBody) ? pcBody : "{}", 5000u, &stResp);
-  if ((0 == iRc) && (0 == stResp.iStatus))
-  {
-    if ((NULL != pcOut) && (uOutCap > 0u) && (NULL != stResp.pcBody))
-    {
-      snprintf(pcOut, uOutCap, "%s", stResp.pcBody);
-    }
-    iRc = DM_SUCCESS;
-  }
-  else
-  {
-    iRc = (0 != stResp.iStatus) ? stResp.iStatus : ((0 != iRc) ? iRc : DM_FAILD);
-  }
-  if ((NULL != stResp.pcBody) && (stResp.u32Len > 0u))
-  {
-    dm_secure_zero(stResp.pcBody, stResp.u32Len);
-  }
-  dmc_resp_free(&stResp);
-  dmc_client_close(pstCli);
-  return iRc;
+  memset(&stReq, 0, sizeof(stReq));
+  stReq.pcDataDir = pcDataDir;
+  stReq.pcIface = pcIface;
+  stReq.pcJsonBody = (NULL != pcBody) ? pcBody : "{}";
+  stReq.u32TimeoutMs = 5000u;
+  return af_rt_ipc_call(&stReq, pcBuf, uCap);
 }
 
 int af_cli_wake_existing(dm_in const char *pcDataDir)
@@ -167,7 +139,7 @@ int af_cli_wake_existing(dm_in const char *pcDataDir)
     af_cli_default_data_dir(acDir, sizeof(acDir));
     pcDir = acDir;
   }
-  return af__dmc_call(pcDir, "setup.window_open", "{}", acResp, sizeof(acResp));
+  return af__ipc_call(pcDir, "setup.window_open", "{}", acResp, sizeof(acResp));
 }
 
 /* ============================ install / uninstall ============================ */
@@ -201,18 +173,46 @@ static void af__xml_escape(dm_in const char *pcIn, dm_out char *pcOut, dm_in siz
   pcOut[uPos] = '\0';
 }
 
+static bool_t af__is_exec_file(dm_in const char *pcPath)
+{
+  dm_fs_st stReq;
+  bool_t bOk = DM_FALSE;
+
+  if ((NULL == pcPath) || ('\0' == pcPath[0])) { return DM_FALSE; }
+  memset(&stReq, 0, sizeof(stReq));
+  if (0 <= dm_fs_stat(NULL, &stReq, pcPath, NULL))
+  {
+    const dm_stat_st *pstSt = dm_fs_get_statbuf(&stReq);
+    bool_t bReg = ((NULL != pstSt) && (0100000u == (pstSt->st_mode & 0170000u))) ? DM_TRUE : DM_FALSE;
+#ifdef _WIN32
+    bOk = bReg;
+#else
+    bOk = (bReg && (0u != (pstSt->st_mode & 0111u))) ? DM_TRUE : DM_FALSE;
+#endif
+  }
+  dm_fs_req_cleanup(&stReq);
+  return bOk;
+}
+
 bool_t af_cli_is_external_vol(dm_in const char *pcPath)
 {
-  char acReal[AF_PATH_MAX];
-  size_t uSz = sizeof(acReal);
+  dm_fs_st stReq;
+  const char *pcReal = NULL;
+  bool_t bExt = DM_FALSE;
 
   if (NULL == pcPath) { return DM_FALSE; }
   if (0 == strncmp(pcPath, "/Volumes/", 9u)) { return DM_TRUE; }
-  if ((DM_SUCCESS == dm_fs_realpath(pcPath, acReal, &uSz)) && (0 == strncmp(acReal, "/Volumes/", 9u)))
+  memset(&stReq, 0, sizeof(stReq));
+  if (0 <= dm_fs_realpath(NULL, &stReq, pcPath, NULL))
   {
-    return DM_TRUE;
+    pcReal = (const char *)dm_fs_get_ptr(&stReq);
+    if ((NULL != pcReal) && (0 == strncmp(pcReal, "/Volumes/", 9u)))
+    {
+      bExt = DM_TRUE;
+    }
   }
-  return DM_FALSE;
+  dm_fs_req_cleanup(&stReq);
+  return bExt;
 }
 
 static bool_t af__is_external_vol(dm_in const char *pcPath)
@@ -345,7 +345,7 @@ int af_cli_install_agent(dm_in const char *pcExePath)
     return af__cli_linux_service("install", pcExePath);
   }
   af__resolve_exe_path(pcExePath, acExe, sizeof(acExe));
-  if (('\0' == acExe[0]) || (!dm_os_is_exec(acExe)))
+  if (('\0' == acExe[0]) || (!af__is_exec_file(acExe)))
   {
     fprintf(stderr, "install failed: executable not found or not executable: %s\n", acExe);
     return 1;
@@ -391,31 +391,31 @@ static int af__escape_as_sh(dm_in const char *pcPath, dm_out char *pcOut, dm_in 
   {
     if ('\'' == *pcP)
     {
-      if ((uSh + 4u) >= sizeof(acSh)) { return DM_TOO_BIG; }
+      if ((uSh + 4u) >= sizeof(acSh)) { return AF_ERR_TOO_BIG; }
       memcpy(acSh + uSh, "'\\''", 4u);
       uSh += 4u;
     }
     else
     {
-      if ((uSh + 1u) >= sizeof(acSh)) { return DM_TOO_BIG; }
+      if ((uSh + 1u) >= sizeof(acSh)) { return AF_ERR_TOO_BIG; }
       acSh[uSh++] = *pcP;
     }
     pcP++;
   }
-  if ((uSh + 2u) > sizeof(acSh)) { return DM_TOO_BIG; }
+  if ((uSh + 2u) > sizeof(acSh)) { return AF_ERR_TOO_BIG; }
   acSh[uSh++] = '\'';
   acSh[uSh] = '\0';
   for (pcP = acSh; '\0' != *pcP; pcP++)
   {
     if (('\\' == *pcP) || ('"' == *pcP))
     {
-      if ((uOut + 2u) >= uCap) { return DM_TOO_BIG; }
+      if ((uOut + 2u) >= uCap) { return AF_ERR_TOO_BIG; }
       pcOut[uOut++] = '\\';
       pcOut[uOut++] = *pcP;
     }
     else
     {
-      if ((uOut + 1u) >= uCap) { return DM_TOO_BIG; }
+      if ((uOut + 1u) >= uCap) { return AF_ERR_TOO_BIG; }
       pcOut[uOut++] = *pcP;
     }
   }
@@ -443,7 +443,12 @@ static int af__cmd_uninstall(void)
     (void)af__run_cmd(apcOut, acOut, sizeof(acOut), 5000u, &iExit);
   }
   snprintf(acPlist, sizeof(acPlist), "%s/Library/LaunchAgents/com.afar.agent.plist", af__home_dir());
-  (void)dm_fs_unlink(acPlist);
+  {
+    dm_fs_st stUnlink;
+    memset(&stUnlink, 0, sizeof(stUnlink));
+    (void)dm_fs_unlink(NULL, &stUnlink, acPlist, NULL);
+    dm_fs_req_cleanup(&stUnlink);
+  }
 
   af_cli_default_data_dir(acDataDir, sizeof(acDataDir));
   (void)af_store_load(acDataDir);
@@ -609,7 +614,7 @@ static int af__cmd_disconnect(void)
   int iRc = DM_FAILD;
 
   af_cli_default_data_dir(acDataDir, sizeof(acDataDir));
-  if (DM_SUCCESS == af__dmc_call(acDataDir, "session.disconnect", "{}", acResp, sizeof(acResp)))
+  if (DM_SUCCESS == af__ipc_call(acDataDir, "session.disconnect", "{}", acResp, sizeof(acResp)))
   {
     printf("disconnected (via agent)\n");
     return 0;
@@ -654,14 +659,14 @@ static int af__cmd_rpc_body(dm_in const char *pcIface, dm_in const char *pcBody)
   char acResp[4096];
 
   af_cli_default_data_dir(acDataDir, sizeof(acDataDir));
-  if (DM_SUCCESS != af__dmc_call(acDataDir, pcIface, pcBody, acResp, sizeof(acResp)))
+  if (DM_SUCCESS != af__ipc_call(acDataDir, pcIface, pcBody, acResp, sizeof(acResp)))
   {
-    dm_secure_zero(acResp, sizeof(acResp));
+    dm_mem_zeroize(acResp, sizeof(acResp));
     fprintf(stderr, "%s failed: agent not running or rejected\n", pcIface);
     return 1;
   }
   printf("%s\n", acResp);
-  dm_secure_zero(acResp, sizeof(acResp));
+  dm_mem_zeroize(acResp, sizeof(acResp));
   return 0;
 }
 

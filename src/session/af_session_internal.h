@@ -23,26 +23,21 @@
 #include "../stream/af_stream.h"
 
 #include <dm.h>
-#include <dm/event.h>
 #include "base/af_https_srv.h"
-#include <dm/json.h>
-#include <dm/link.h>
+#include "base/af_json.h"
 #include <dm/log.h>
-#include <dm/pool.h>
-#include <dm/rpc.h>
-#include <dm/timer.h>
 
 #ifdef __cplusplus
 extern "C"
 {
 #endif
 
-#define AF_SES_LINK_FRONT_TMR DM_MOD_LINKID(AF_MOD_SESSION, 0x04u)
-#define AF_SES_LINK_PRODRAW_TMR DM_MOD_LINKID(AF_MOD_SESSION, 0x05u)
-#define AF_SES_LINK_SC_WAIT_TMR DM_MOD_LINKID(AF_MOD_SESSION, 0x06u)
-#define AF_SES_TAG_JOB DM_MOD_MEMTAG(AF_MOD_SESSION, 0u)
-#define AF_SES_TAG_MENU DM_MOD_MEMTAG(AF_MOD_SESSION, 1u)
-#define AF_SES_TAG_SAVE DM_MOD_MEMTAG(AF_MOD_SESSION, 2u)
+#define AF_SES_LINK_FRONT_TMR AF_MOD_LINKID(AF_MOD_SESSION, 0x04u)
+#define AF_SES_LINK_PRODRAW_TMR AF_MOD_LINKID(AF_MOD_SESSION, 0x05u)
+#define AF_SES_LINK_SC_WAIT_TMR AF_MOD_LINKID(AF_MOD_SESSION, 0x06u)
+#define AF_SES_TAG_JOB AF_MOD_MEMTAG(AF_MOD_SESSION, 0u)
+#define AF_SES_TAG_MENU AF_MOD_MEMTAG(AF_MOD_SESSION, 1u)
+#define AF_SES_TAG_SAVE AF_MOD_MEMTAG(AF_MOD_SESSION, 2u)
 #define AF_SES_JSON_MAX_DEPTH 64u
 #define AF_SES_RESTART_MS 60000u
 

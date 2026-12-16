@@ -254,7 +254,7 @@ static int af__ccd_apply_unmirror(dm_io af_win_ccd_plan_st *pstPlan, dm_in uint3
   {
     uint32 u32NewIdx = *(pstPlan->pu32ModeCnt);
     int32 i32Right = af__ccd_right_edge(pstPlan, u32Idx);
-    if (u32NewIdx >= pstPlan->u32ModeCap) { return DM_TOO_BIG; }
+    if (u32NewIdx >= pstPlan->u32ModeCap) { return AF_ERR_TOO_BIG; }
     pstPlan->pastModes[u32NewIdx] = *pstM;
     pstP->sourceInfo.id = af__ccd_next_source_id(pstPlan->pastPaths, pstPlan->u32PathCnt,
                                                  pstP->sourceInfo.adapterId, u32Idx);
@@ -619,8 +619,8 @@ static int af__ccd_query_all_paths(dm_out DISPLAYCONFIG_PATH_INFO **ppPaths,
       return DM_FAILD;
     }
     u32MCap = u32M + 2u;
-    pstP = (DISPLAYCONFIG_PATH_INFO *)dm_malloc_tag((size_t)u32P * sizeof(*pstP), DM_MEM_TAG_JSON);
-    pstM = (DISPLAYCONFIG_MODE_INFO *)dm_malloc_tag((size_t)u32MCap * sizeof(*pstM), DM_MEM_TAG_JSON);
+    pstP = (DISPLAYCONFIG_PATH_INFO *)dm_malloc_tag((size_t)u32P * sizeof(*pstP), AF_TAG_JSON);
+    pstM = (DISPLAYCONFIG_MODE_INFO *)dm_malloc_tag((size_t)u32MCap * sizeof(*pstM), AF_TAG_JSON);
     if ((NULL == pstP) || (NULL == pstM))
     {
       if (NULL != pstP) { dm_free_tag(pstP); }

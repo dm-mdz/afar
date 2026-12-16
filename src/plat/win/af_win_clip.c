@@ -22,7 +22,7 @@
 #define AF_WIN_CLIP_OPEN_WAIT_MS 15u
 #define AF_WIN_GDIP_LOCK_READ 1u
 #define AF_WIN_GDIP_FMT_32ARGB 0x0026200A
-#define AF_WIN_CLIP_TAG DM_MEM_TAG_JSON
+#define AF_WIN_CLIP_TAG AF_TAG_JSON
 
 typedef struct af__gdip_startup_in
 {

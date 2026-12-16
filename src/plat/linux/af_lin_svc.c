@@ -63,13 +63,13 @@ static int af__lin_svc_unit_dir(dm_out char *pcDir, dm_in size_t uCap)
   if ((NULL != pcOv) && ('\0' != pcOv[0]))
   {
     iN = snprintf(pcDir, uCap, "%s", pcOv);
-    return ((iN > 0) && ((size_t)iN < uCap)) ? DM_SUCCESS : DM_TOO_BIG;
+    return ((iN > 0) && ((size_t)iN < uCap)) ? DM_SUCCESS : AF_ERR_TOO_BIG;
   }
   pcXdg = getenv("XDG_CONFIG_HOME");
   if ((NULL != pcXdg) && ('\0' != pcXdg[0]))
   {
     iN = snprintf(pcDir, uCap, "%s/systemd/user", pcXdg);
-    return ((iN > 0) && ((size_t)iN < uCap)) ? DM_SUCCESS : DM_TOO_BIG;
+    return ((iN > 0) && ((size_t)iN < uCap)) ? DM_SUCCESS : AF_ERR_TOO_BIG;
   }
   pcHome = getenv("HOME");
   if ((NULL == pcHome) || ('\0' == pcHome[0]))
@@ -84,7 +84,7 @@ static int af__lin_svc_unit_dir(dm_out char *pcDir, dm_in size_t uCap)
     return DM_IO;
   }
   iN = snprintf(pcDir, uCap, "%s/.config/systemd/user", pcHome);
-  return ((iN > 0) && ((size_t)iN < uCap)) ? DM_SUCCESS : DM_TOO_BIG;
+  return ((iN > 0) && ((size_t)iN < uCap)) ? DM_SUCCESS : AF_ERR_TOO_BIG;
 }
 
 static int af__lin_svc_unit_path(dm_out char *pcDir, dm_in size_t uDirCap, dm_out char *pcUnit,
@@ -98,7 +98,7 @@ static int af__lin_svc_unit_path(dm_out char *pcDir, dm_in size_t uDirCap, dm_ou
     return iRc;
   }
   iN = snprintf(pcUnit, uUnitCap, "%s/%s", pcDir, AF_LIN_SVC_UNIT_NAME);
-  return ((iN > 0) && ((size_t)iN < uUnitCap)) ? DM_SUCCESS : DM_TOO_BIG;
+  return ((iN > 0) && ((size_t)iN < uUnitCap)) ? DM_SUCCESS : AF_ERR_TOO_BIG;
 }
 
 static int af__lin_svc_run_ctl(dm_in const char *const *ppcArgv, dm_out char *pcOut,
@@ -174,7 +174,7 @@ static int af__lin_svc_format_unit(dm_in const char *pcExe, dm_in const char *pc
                   "WantedBy=graphical-session.target\n",
                   pcExe);
   }
-  return ((iN > 0) && ((size_t)iN < uCap)) ? DM_SUCCESS : DM_TOO_BIG;
+  return ((iN > 0) && ((size_t)iN < uCap)) ? DM_SUCCESS : AF_ERR_TOO_BIG;
 }
 
 static int af__lin_svc_parse_args(dm_in int argc, dm_in char **argv, dm_out af__lin_svc_req_st *pstReq)

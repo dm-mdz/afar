@@ -10,8 +10,7 @@
 #define AF_AUTH_H
 
 #include "base/af_https_srv.h"
-#include <dm/pool.h>
-#include <dm/rpc.h>
+#include "base/af_rt.h"
 #include "../af_events.h"
 
 #ifdef __cplusplus
@@ -59,8 +58,8 @@ uint32 af_auth_lock_minutes(dm_in uint32 u32Rounds);
 bool_t af_auth_ct_eq(dm_in const uint8 *pu8A, dm_in const uint8 *pu8B, dm_in size_t uLen);
 
 /* ---- 增量扩展接口（向后兼容冻结契约） ---- */
-extern const dm_module_st g_stAfAuthMod;
-const dm_module_st *af_auth_module(void);
+extern const af_rt_module_st g_stAfAuthMod;
+const af_rt_module_st *af_auth_module(void);
 void af_auth_hash_token(dm_in const char *pcTok, dm_in size_t uLen, dm_out char acHexOut[65]);
 uint64 af_auth_ct_eq_last_steps(void);
 int af_auth_set_data_dir(dm_in const char *pcDataDir);

@@ -326,7 +326,7 @@ static bool_t af__lin_clip_snap_for_transfer(dm_in const char *pcSession,
   if (g_stPortalClip.bAttached && (0 == strcmp(g_stPortalClip.acSessionHandle, pcSession)) &&
       (NULL != g_stPortalClip.pu8Png) && (g_stPortalClip.u32PngLen > 0u))
   {
-    uint8 *pu8Copy = (uint8 *)dm_malloc_tag((size_t)g_stPortalClip.u32PngLen, DM_MEM_TAG_OS);
+    uint8 *pu8Copy = (uint8 *)dm_malloc_tag((size_t)g_stPortalClip.u32PngLen, AF_TAG_OS);
     if (NULL != pu8Copy)
     {
       memcpy(pu8Copy, g_stPortalClip.pu8Png, (size_t)g_stPortalClip.u32PngLen);
@@ -591,7 +591,7 @@ static int af__lin_clip_portal_set_png(dm_in const uint8 *pu8Png, dm_in uint32 u
     (void)pthread_mutex_unlock(&g_stClipMtx);
     return DM_UNSUPPORTED;
   }
-  pu8Copy = (uint8 *)dm_malloc_tag((size_t)u32Len, DM_MEM_TAG_OS);
+  pu8Copy = (uint8 *)dm_malloc_tag((size_t)u32Len, AF_TAG_OS);
   if (NULL == pu8Copy)
   {
     (void)pthread_mutex_unlock(&g_stClipMtx);

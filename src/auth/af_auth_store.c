@@ -10,9 +10,10 @@
 #define DM_LOG_MOD "auth"
 
 #include "af_auth_internal.h"
-#include <dm/json.h>
+#include "base/af_json.h"
 #include <dm/log.h>
-#include <mbedtls/sha256.h>
+#include <dm/mem.h>
+#include <dm/sha256.h>
 
 #include <ctype.h>
 #include <stdatomic.h>
@@ -43,7 +44,7 @@ void af_auth_store_sync_snap(void)
   uint32 u32Cnt = (g_stAfAuth.u32DevCnt <= AF_DEV_MAX) ? g_stAfAuth.u32DevCnt : AF_DEV_MAX;
 
   af__tok_snap_lock();
-  dm_secure_zero(g_aacTokSnap, sizeof(g_aacTokSnap));
+  dm_mem_zeroize(g_aacTokSnap, sizeof(g_aacTokSnap));
   for (i = 0u; i < u32Cnt; i++)
   {
     memcpy(g_aacTokSnap[i], g_stAfAuth.astDevs[i].acTokenHash, 65u);
@@ -97,7 +98,7 @@ uint64 af_auth_ct_eq_last_steps(void)
 
 void af_auth_hash_token(dm_in const char *pcTok, dm_in size_t uLen, dm_out char acHexOut[65])
 {
-  uint8 au8Digest[32];
+  uint8 au8Digest[DM_SHA256_DIGEST_SIZE];
 
   if (NULL == acHexOut)
   {
@@ -108,11 +109,11 @@ void af_auth_hash_token(dm_in const char *pcTok, dm_in size_t uLen, dm_out char 
   {
     return;
   }
-  if (0 == mbedtls_sha256((const unsigned char *)pcTok, uLen, au8Digest, 0))
+  if (DM_OK == dm_sha256_buf(pcTok, uLen, au8Digest))
   {
-    af_auth_hex_encode(au8Digest, sizeof(au8Digest), acHexOut);
+    (void)dm_sha256_to_hex(au8Digest, acHexOut, DM_SHA256_HEX_SIZE);
   }
-  dm_secure_zero(au8Digest, sizeof(au8Digest));
+  dm_mem_zeroize(au8Digest, sizeof(au8Digest));
 }
 
 static bool_t af__is_hex64(dm_in const char *pcStr)
@@ -212,7 +213,7 @@ int af_auth_store_load(dm_in const char *pcDataDir)
   {
     return DM_SUCCESS;
   }
-  pstDoc = dm_json_read(pcText, uLen, 0u, NULL);
+  pstDoc = af_json_read(pcText, uLen, 0u, NULL);
   dm_free_tag(pcText);
   if (NULL == pstDoc)
   {
@@ -238,7 +239,7 @@ int af_auth_store_load(dm_in const char *pcDataDir)
 
 static char *af__serialize_devices(dm_out size_t *puLen)
 {
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc());
   yyjson_mut_val *pstRoot = NULL;
   yyjson_mut_val *pstArr = NULL;
   char *pcJson = NULL;
@@ -272,7 +273,7 @@ static char *af__serialize_devices(dm_out size_t *puLen)
     yyjson_mut_arr_add_val(pstArr, pstObj);
   }
   yyjson_mut_obj_add_val(pstDoc, pstRoot, "devices", pstArr);
-  pcJson = dm_json_write_mut(pstDoc, puLen);
+  pcJson = af_json_write_mut(pstDoc, puLen);
   yyjson_mut_doc_free(pstDoc);
   return pcJson;
 }
@@ -300,7 +301,7 @@ static void af__auth_save_after(dm_io void *pvArg, dm_in int iStatus)
   af_store_saved_cb pfCb = pstJob->pfOnDone;
   void *pvCtx = pstJob->pvCtx;
 
-  dm_json_free_str(pstJob->pcJson);
+  af_json_free_str(pstJob->pcJson);
   dm_free_tag(pstJob);
   af_auth_inflight_dec();
   if (NULL != pfCb)
@@ -318,7 +319,7 @@ int af_auth_store_save_async(dm_in af_store_saved_cb pfOnDone, dm_io void *pvCtx
   {
     return DM_INVALID;
   }
-  pstJob = (af__auth_save_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), DM_MEM_TAG_JSON);
+  pstJob = (af__auth_save_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), AF_TAG_JSON);
   if (NULL == pstJob)
   {
     return DM_ALLOC;
@@ -333,11 +334,11 @@ int af_auth_store_save_async(dm_in af_store_saved_cb pfOnDone, dm_io void *pvCtx
   pstJob->pfOnDone = pfOnDone;
   pstJob->pvCtx = pvCtx;
   af_auth_inflight_inc();
-  iErr = dm_pool_submit(DM_LANE_DB, af__auth_save_work, af__auth_save_after, pstJob);
+  iErr = af_rt_pool_submit(AF_LANE_DB, af__auth_save_work, af__auth_save_after, pstJob);
   if (DM_SUCCESS != iErr)
   {
     af_auth_inflight_dec();
-    dm_json_free_str(pstJob->pcJson);
+    af_json_free_str(pstJob->pcJson);
     dm_free_tag(pstJob);
   }
   return iErr;
@@ -379,7 +380,7 @@ bool_t af_auth_store_remove_by_id(dm_in const char *pcDevId, dm_out af_device_st
             (size_t)(g_stAfAuth.u32DevCnt - (uint32)iIdx - 1u) * sizeof(af_device_st));
   }
   g_stAfAuth.u32DevCnt--;
-  dm_secure_zero(&g_stAfAuth.astDevs[g_stAfAuth.u32DevCnt], sizeof(af_device_st));
+  dm_mem_zeroize(&g_stAfAuth.astDevs[g_stAfAuth.u32DevCnt], sizeof(af_device_st));
   af_auth_store_sync_snap();
   return DM_TRUE;
 }
@@ -414,7 +415,7 @@ bool_t af_auth_store_probe_bearer(dm_in const char *pcAuthHeader)
     }
     af__tok_snap_unlock();
   }
-  dm_secure_zero(acHash, sizeof(acHash));
+  dm_mem_zeroize(acHash, sizeof(acHash));
   return bHit;
 }
 
@@ -453,7 +454,7 @@ bool_t af_auth_check_https(dm_in const af_https_msg_st *pstMsg, dm_out af_device
       }
     }
   }
-  dm_secure_zero(acHash, sizeof(acHash));
+  dm_mem_zeroize(acHash, sizeof(acHash));
   if (iFound < 0)
   {
     af_https_send_err(pstMsg->u64ReplyId, 401u, "unauthorized", "未配对或令牌无效");

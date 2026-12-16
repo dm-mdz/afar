@@ -77,7 +77,7 @@ static void af__direct_launch_vd(void);
 
 static void af__direct_cancel_sc_wait(void)
 {
-  if (0u != g_stDirect.u32ScWaitTimer) { (void)dm_timer_cancel(g_stDirect.u32ScWaitTimer); g_stDirect.u32ScWaitTimer = 0u; }
+  if (0u != g_stDirect.u32ScWaitTimer) { (void)af_rt_timer_del(g_stDirect.u32ScWaitTimer); g_stDirect.u32ScWaitTimer = 0u; }
   g_stDirect.bWaitingScStop = DM_FALSE;
 }
 
@@ -93,9 +93,9 @@ static void af__direct_try_resume_sc(void)
   }
 }
 
-static int af__direct_on_sc_wait_tmr(dm_io void *pvArg)
+static int af__direct_on_sc_wait_tmr(dm_io af_rt_msg_st *pstMsg)
 {
-  (void)pvArg;
+  (void)pstMsg;
   g_stDirect.u32ScWaitTimer = 0u;
   if ((!g_stDirect.bPendingStart) || (!g_stDirect.bWaitingScStop) || g_stAfSes.bDraining) { af__direct_cancel_sc_wait(); return DM_SUCCESS; }
   DM_LOG_WARN("sidecar exit barrier timed out (%ums), proceeding with direct launch", AF_DIRECT_SC_WAIT_MS);
@@ -106,16 +106,16 @@ static int af__direct_on_sc_wait_tmr(dm_io void *pvArg)
 
 static void af__direct_cancel_prodraw(void)
 {
-  if (0u != g_stDirect.u32ProdrawTimer) { (void)dm_timer_cancel(g_stDirect.u32ProdrawTimer); g_stDirect.u32ProdrawTimer = 0u; }
+  if (0u != g_stDirect.u32ProdrawTimer) { (void)af_rt_timer_del(g_stDirect.u32ProdrawTimer); g_stDirect.u32ProdrawTimer = 0u; }
   g_stDirect.bPendingProdraw = DM_FALSE; g_stDirect.bProdrawKbd = DM_FALSE; g_stDirect.acProdrawTarget[0] = '\0';
 }
 
-static int af__direct_on_prodraw_tmr(dm_io void *pvArg)
+static int af__direct_on_prodraw_tmr(dm_io af_rt_msg_st *pstMsg)
 {
   char acTarget[65];
   bool_t bKbd = g_stDirect.bProdrawKbd;
 
-  (void)pvArg;
+  (void)pstMsg;
   g_stDirect.u32ProdrawTimer = 0u;
   if ((!g_stDirect.bPendingProdraw) || g_stAfSes.bDraining) { af__direct_cancel_prodraw(); return DM_SUCCESS; }
   snprintf(acTarget, sizeof(acTarget), "%s", g_stDirect.acProdrawTarget);
@@ -132,8 +132,8 @@ static int af__direct_on_prodraw_tmr(dm_io void *pvArg)
 static void af__direct_arm_prodraw(void)
 {
   if ((!g_stDirect.bPendingProdraw) || (0u != g_stDirect.u32ProdrawTimer)) { return; }
-  if (DM_SUCCESS != dm_timer_add(AF_DIRECT_SWITCH_DELAY_MS, 0u, AF_SES_LINK_PRODRAW_TMR, 0u,
-                                 &g_stDirect.u32ProdrawTimer))
+  if (DM_SUCCESS != af_rt_timer_add(AF_DIRECT_SWITCH_DELAY_MS, 0u, AF_SES_LINK_PRODRAW_TMR, 0u,
+                                    &g_stDirect.u32ProdrawTimer))
   {
     (void)af__direct_on_prodraw_tmr(NULL);
   }
@@ -199,7 +199,7 @@ static int af__direct_start_engines(dm_in const af__direct_pending_st *pstPend,
     stInReq.u32DispId = u32SourceId;
     stInReq.bFollowStream = DM_TRUE;
     iRc = af_input_start(&stInReq, &u16InPort);
-    dm_secure_zero(&stInReq, sizeof(stInReq));
+    dm_mem_zeroize(&stInReq, sizeof(stInReq));
   }
   if (DM_SUCCESS == iRc)
   {
@@ -215,7 +215,7 @@ static int af__direct_start_engines(dm_in const af__direct_pending_st *pstPend,
     memcpy(stStrmReq.au8SidBe, stK.au8SidBe, sizeof(stK.au8SidBe));
     memcpy(stStrmReq.au8VidAuthKey, stK.au8VidAuth, sizeof(stK.au8VidAuth));
     iRc = af_stream_start(&stStrmReq, &stStrmRes);
-    dm_secure_zero(&stStrmReq, sizeof(stStrmReq));
+    dm_mem_zeroize(&stStrmReq, sizeof(stStrmReq));
     if (DM_SUCCESS != iRc)
     {
       af_input_force_stop();
@@ -248,7 +248,7 @@ static int af__direct_start_engines(dm_in const af__direct_pending_st *pstPend,
       af__sess_audio_start(&stK, pstPend->bAudioDown, pstResp);
     }
   }
-  dm_secure_zero(&stK, sizeof(stK));
+  dm_mem_zeroize(&stK, sizeof(stK));
   return iRc;
 }
 
@@ -289,14 +289,14 @@ static void af__direct_on_vd_ready(dm_in int iErr, dm_in uint32 u32SourceId, dm_
   if (DM_SUCCESS != iRc)
   {
     DM_LOG_WARN("direct start engines failed (rc=%d disp=%u)", iRc, (unsigned)u32SourceId);
-    dm_secure_zero(&stResp, sizeof(stResp));
+    dm_mem_zeroize(&stResp, sizeof(stResp));
     af_display_direct_stop();
     g_stDirect.acDirectKey[0] = '\0';
     af__direct_reply_stream_err(stPend.u64ReplyId, iRc);
     return;
   }
   af__sess_send_start_ok(stPend.u64ReplyId, &stResp);
-  dm_secure_zero(&stResp, sizeof(stResp));
+  dm_mem_zeroize(&stResp, sizeof(stResp));
   af_store_state_mut()->bUserOff = DM_FALSE;
   (void)af_store_save_async(NULL, NULL);
   af_ses_push_menu();
@@ -553,7 +553,7 @@ static void af__on_direct_start(dm_in const af_https_msg_st *pstMsg)
     af__direct_try_resume_sc();
     if (g_stDirect.bWaitingScStop && (0u == g_stDirect.u32ScWaitTimer))
     {
-      if (DM_SUCCESS != dm_timer_add(AF_DIRECT_SC_WAIT_MS, 0u, AF_SES_LINK_SC_WAIT_TMR, 0u, &g_stDirect.u32ScWaitTimer))
+      if (DM_SUCCESS != af_rt_timer_add(AF_DIRECT_SC_WAIT_MS, 0u, AF_SES_LINK_SC_WAIT_TMR, 0u, &g_stDirect.u32ScWaitTimer))
       {
         (void)af__direct_on_sc_wait_tmr(NULL);
       }
@@ -632,10 +632,8 @@ static void af__on_direct_switch_prodraw(dm_in const af_https_msg_st *pstMsg)
 
 int af_ses_direct_register(void)
 {
-  return ((DM_SUCCESS ==
-           dm_link_register_handler(AF_SES_LINK_PRODRAW_TMR, af__direct_on_prodraw_tmr, NULL, NULL)) &&
-          (DM_SUCCESS ==
-           dm_link_register_handler(AF_SES_LINK_SC_WAIT_TMR, af__direct_on_sc_wait_tmr, NULL, NULL)) &&
+  return ((DM_SUCCESS == af_rt_queue_reg(AF_SES_LINK_PRODRAW_TMR, af__direct_on_prodraw_tmr)) &&
+          (DM_SUCCESS == af_rt_queue_reg(AF_SES_LINK_SC_WAIT_TMR, af__direct_on_sc_wait_tmr)) &&
           (DM_SUCCESS == af_https_route_exact("POST", "/direct/start", af__on_direct_start)) &&
           (DM_SUCCESS == af_https_route_exact("POST", "/direct/stop", af__on_direct_stop)) &&
           (DM_SUCCESS ==

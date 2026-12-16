@@ -1,20 +1,30 @@
-# Afar_C Vendored libdm + dmc + dmcmd Baseline (Zero C/H Local Patches)
+# Afar_C Vendored DM v3.5.1 Baseline (Zero C/H/CMake Local Patches)
 source_repo=DM
-source_tag=v2.1.0
-source_commit=4f1f068c8a80248040ba1de33b48941dcaf21633
-pruned_modules=db,child,secret,httpc
-third_party_libuv=840404ce8ba7cc0204be52389a6cfff9f2c90fb6
-third_party_llhttp=816485216511b86459b2e6478190e14c38c14891
-third_party_yyjson=6447536015f3d600f3d65323b10976103b337ca7
-third_party_mbedtls=82e69999f91126589a28b70dd75b69fbcabe2711
-third_party_monocypher=vendored-from-DM-v2.1.0
+source_tag=v3.5.1
+source_commit=9a5feacd4616ce62e3500094ce3972245ce4e14e
+source_public_commit=97592dbbb69891bc58d02653a8f8f81ea324063c
+pruned_subtrees=ext/db_sqlite,ext/proto_http,ext/json,ext/third_party/sqlite3,plug/cmddm
+third_party_libuv=1.52.2 (vendored under public/dm/core/libuv)
+third_party_mbedtls=3.6.8 (vendored under public/dm/core/mbedtls)
+third_party_llhttp=9.4.4 (vendored under public/dm/ext/third_party/llhttp)
+third_party_yyjson=0.13.0 (vendored under public/dm/ext/third_party/yyjson)
+third_party_monocypher=4.x (vendored under public/dm/ext/third_party/monocypher)
 
 # Zero-intrusion SHA-256 lock (enforced by tool/check_bld.py T-AF-BLD-03)
-sha256 public/dm/libdm/src/transport/conn.c 91c3f828c7e1d4763747a54c2ab88b48f400eabf5e160a7c2c7bf8d65ffa48e7
-sha256 public/dm/libdm/src/transport/http.c 56a81a9d55ef44f762a3d64fd12f8958ac4c9c4da9bb030aa2be044e32c24381
-sha256 public/dm/libdm/src/transport/ws.c 14986f3a073ad4e78ae0840b4513fac8435630da89d3d997f678651721a721d2
-sha256 public/dm/libdm/include/dm/thread.h 42083d68e50b5b472c2bf24673a44898685f756ac1ac022fe86eefc071cae84d
-sha256 public/dm/libdm/include/dm/loop.h 5d975b0474df0892697babf869462aa7cd4014e60fbe90f1d1d748d4c91e4bf4
-sha256 public/dm/libdm/include/dm/sock.h 86679b3b855f8c20fcbbf7e80dfd1ca518feb0085c3fc0eaf05527b832903f9e
-sha256 public/dm/libdm/include/dm/crypto.h a39db6336dfae416335128fe4874120e604901dfabf42f765adee0e1183a26bb
-sha256 public/dm/libdm/include/dm/version.h 5a5ec0dd26945b63530f7d6c4083f1c02fe6df88d9419b31e9b5b1695768828b
+sha256 public/dm/CMakeLists.txt 6b2eb0c24709679906188943cc79d167161fcde4551be5468d80e383b571b4a5
+sha256 public/dm/core/dm/include/dm.h 9e59443cc86b5eea95ce2ecd984b1ffd85d61e5d618e2347562c2e1e6272272b
+sha256 public/dm/core/dm/include/dm/version.h 1dd39b683e9e1b17ad820d5f6945e494b2a6698ea1182e26eb590312507e73ed
+sha256 public/dm/core/dm/include/dm/adapter.h ce652575c30f4658d8c7cfc15c170463fe75166f2b43b2f5f617ac9ce58417d4
+sha256 public/dm/core/dm/include/dm/diag.h 080e2acafd9a7cf47f6e06dd52dc118034c9a2b78bc80aa89abf76f52670ca0c
+sha256 public/dm/core/dm/include/dm/link.h 18633dec0305eaabaa72eb928e5701a460f5f7a4bd01e7d99a455ad7dcdffd8a
+sha256 public/dm/core/dm/include/dm/mem.h a758b2486fa95de0ce223032ec46f5661eb96501c3f20649a37de7dee1f114cb
+sha256 public/dm/core/dm/src/link/link.c 526db7e8b34b435044457712244238478a7e3bba1c75ecb655367702444578db
+sha256 public/dm/core/dm/src/link/proto/ipc.c 17841143e0d4f17777faf5ce35880f5b59976a4b8d571419428db98a62030b32
+sha256 public/dm/core/dm/src/infra/mem.c 9ae07ce214b707ef4084a7eb5669715aae571dfb49e7e6448180eecb97f2b23d
+sha256 public/dm/core/dm/src/infra/diag.c 63642b76f88d1329c1c336c5360b063c088453a9d535f990e2255a05b6d3b136
+sha256 public/dm/core/mbedtls_user_config.h af11612e6cdb0c2fe9e80762a37231f9554e9dbfe102348ddb7660b4aea3bb42
+sha256 public/dm/core/mbedtls_win_lock.c 45614ea2cbf842925fa7a009b262bfe95e46255abb8541d2f4c155d990b908cd
+sha256 public/dm/core/threading_alt.h d1d5cf43e6d0501d42b1bfa60884f90f94693955f7b80eb852d4b81b9c6c727c
+sha256 public/dm/ext/crypto/include/dm/crypto.h cbc7f4dc3fc5d4c6eb9f7c24d222af33b8cc8529fb91db011fc863e9d3d9d3de
+sha256 public/dm/ext/proc_ext/include/dm/proc_ext.h b5b402d54c523a899c94c9665d0bf86c56b46a2a175086c91db68c3dddbbfa23
+sha256 public/dm/plug/dm_plug/include/plug_client.h 96a73b440d16ccce352c779e823b43b8b146ac7e32511ec6caf83ff7f85dd2d1

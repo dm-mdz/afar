@@ -9,8 +9,7 @@
 #ifndef AF_KBD_H
 #define AF_KBD_H
 
-#include <dm/module.h>
-#include <dm/type.h>
+#include "base/af_rt.h"
 #include "../plat/af_plat.h"
 
 #ifdef __cplusplus
@@ -86,8 +85,8 @@ typedef struct af_kbd_ops
 } af_kbd_ops_st;
 
 /* DM 模块描述符获取与测试平台钩子注入 */
-extern const dm_module_st g_stAfKbdMod;
-const dm_module_st *af_kbd_module(void);
+extern const af_rt_module_st g_stAfKbdMod;
+const af_rt_module_st *af_kbd_module(void);
 void af_kbd_set_ops(dm_in const af_kbd_ops_st *pstOps);
 
 /* 纯逻辑 API（供单测直接驱动） */

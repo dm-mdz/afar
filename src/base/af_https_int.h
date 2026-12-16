@@ -11,12 +11,9 @@
 
 #define DM_LOG_MOD "https"
 #include <dm.h>
-#include <dm/link.h>
+#include <dm/adapter.h>
 #include <dm/log.h>
-#include <dm/loop.h>
-#include <dm/module.h>
-#include <dm/sock.h>
-#include <dm/thread.h>
+#include <dm/mem.h>
 
 #include "af_modules.h"
 #include "base/af_https_srv.h"
@@ -93,14 +90,20 @@ typedef struct af__https_reap
   uint32 u32RespLen;
 } af__https_reap_st;
 
+#define AF_HTTPS_RX_SCRATCH_MAX 16384u
+
 typedef struct af__https_conn
 {
-  dm_tcp_st *pstTcp;
-  dm_loop_timer_st *pstTimer;
+  dm_tcp_st stTcp;
+  dm_timer_st stTimer;
+  dm_shutdown_st stShut;
+  bool_t bTcpInit;
+  bool_t bTimerInit;
   uint8 u8ClosePending;
   uint32 u32Slot;
   uint32 u32Gen;
   uint8 au8PeerIp[16];
+  uint8 au8RxBuf[AF_HTTPS_RX_SCRATCH_MAX];
   bool_t bHasSlot;
   bool_t bSslInit;
   bool_t bHandshook;
@@ -147,11 +150,17 @@ typedef struct af__https_srv
   char acCertPath[AF_HTTPS_FS_PATH_MAX];
   char acKeyPath[AF_HTTPS_FS_PATH_MAX];
 
-  dm_mutex_st *pstStateMtx;
-  dm_thread_st *pstThread;
-  dm_loop_st *pstLoop;
-  dm_async_st *pstAsync;
-  dm_tcp_st *pstListen;
+  dm_mutex_t stStateMtx;
+  bool_t bStateMtxInit;
+  dm_thread_t stThread;
+  bool_t bThreadRunning;
+  dm_loop_st stLoop;
+  bool_t bLoopInit;
+  dm_async_st stAsync;
+  bool_t bAsyncInit;
+  bool_t bAsyncArmed;
+  dm_tcp_st stListen;
+  bool_t bListenOpen;
 
   bool_t bAccepting;
   bool_t bCloseListen;
@@ -181,7 +190,7 @@ int af__https_slot_dispatch(dm_in uint32 u32Slot, dm_in uint32 u32Gen);
 /* ---- af_https_conn.c 提供给 af_https_srv.c 的内部原语 ---- */
 int af__https_build_resp(dm_in uint uiStatus, dm_in const void *pvBody, dm_in uint32 u32Len,
                          dm_out uint8 **ppu8Out, dm_out uint32 *pu32OutLen);
-void af__https_on_new_conn(dm_io dm_tcp_st *pstServer, dm_in int iErr, dm_io void *pvUser);
+void af__https_on_new_conn(dm_io dm_stream_st *pstServer, dm_in int iStatus);
 void af__https_conn_send_resp(dm_io af__https_conn_st *pstC, dm_in const uint8 *pu8Resp,
                               dm_in uint32 u32Len);
 void af__https_conn_close(dm_io af__https_conn_st *pstC);

@@ -17,7 +17,7 @@
 
 typedef struct af__cli_disc_ctx
 {
-  dm_reply_st stReply;
+  af_rt_ipc_reply_st stReply;
 } af__cli_disc_ctx_st;
 
 typedef struct af__menu_push
@@ -47,12 +47,6 @@ af_ses_ctx_st g_stAfSes;
 static af_session_ops_st g_stSesOps;
 static bool_t g_bSesOpsInited = DM_FALSE;
 static af_menu_update_cb g_pfMenuCb = NULL;
-
-static const dm_err_entry_st g_astAfSesErrMap[] = {
-    {AF_ERR_CHOOSE_IPAD, "choose_ipad"},
-    {AF_ERR_NO_IPAD, "no_ipad"},
-    {0, NULL}
-};
 
 static uint64 af__ses_default_now_ms(void) { return dm_hrtime() / 1000000ULL; }
 
@@ -128,7 +122,7 @@ void af_ses_drain_check(void)
   {
     int iHold = g_stAfSes.iDrainHold;
     g_stAfSes.iDrainHold = 0;
-    dm_drain_release(iHold);
+    af_rt_drain_release(iHold);
   }
 }
 
@@ -249,7 +243,7 @@ void af_ses_front_stop(void)
   g_stAfSes.stFront.bActive = DM_FALSE;
   if (0u != g_stAfSes.u32FrontTimer)
   {
-    (void)dm_timer_cancel(g_stAfSes.u32FrontTimer);
+    (void)af_rt_timer_del(g_stAfSes.u32FrontTimer);
     g_stAfSes.u32FrontTimer = 0u;
   }
 }
@@ -264,7 +258,7 @@ void af_ses_front_begin(dm_in const char *pcName)
   af_kbd_hold(u64Now + (uint64)AF_FRONT_TIMEOUT_MS);
   af_display_hold(u64Now + (uint64)AF_FRONT_TIMEOUT_MS);
   (void)af_sidecar_disconnect(pcName);
-  (void)dm_timer_add(u32TickMs, u32TickMs, AF_SES_LINK_FRONT_TMR, 0u, &g_stAfSes.u32FrontTimer);
+  (void)af_rt_timer_add(u32TickMs, u32TickMs, AF_SES_LINK_FRONT_TMR, 0u, &g_stAfSes.u32FrontTimer);
   af_ses_push_menu();
 }
 
@@ -279,14 +273,14 @@ static bool_t af__name_in_nearby(dm_in const af_sc_snap_st *pstSc, dm_in const c
   return DM_FALSE;
 }
 
-static int af__ses_on_front_timer(dm_io void *pvArg)
+static int af__ses_on_front_timer(dm_io af_rt_msg_st *pstMsg)
 {
   af_sc_snap_st stSc;
   bool_t bConn = DM_FALSE;
   bool_t bAvail = DM_FALSE;
   af_front_act_et eAct = AF_FRONT_WAIT;
 
-  (void)pvArg;
+  (void)pstMsg;
   if (g_stAfSes.bDraining || (!g_stAfSes.stFront.bActive))
   {
     af_ses_front_stop();
@@ -391,14 +385,14 @@ static void af__restart_work(dm_io void *pvArg)
     char acOut2[256] = {0};
     int iExit = -1;
     int iRc = pstJ->pfRunCmd(apcDef, NULL, &g_bAfQuitting, acOut1, sizeof(acOut1), AF_SES_RESTART_MS, &iExit);
-    if ((DM_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
+    if ((AF_ERR_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
     acOut1[0] = '\0'; iExit = -1;
     iRc = pstJ->pfRunCmd(apcSysEv, NULL, &g_bAfQuitting, acOut1, sizeof(acOut1), AF_SES_RESTART_MS, &iExit);
-    if ((DM_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
+    if ((AF_ERR_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
     if ((DM_SUCCESS == iRc) && (0 == iExit)) { pstJ->bOk = DM_TRUE; return; }
     iExit = -1;
     iRc = pstJ->pfRunCmd(apcLw, NULL, &g_bAfQuitting, acOut2, sizeof(acOut2), AF_SES_RESTART_MS, &iExit);
-    if ((DM_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
+    if ((AF_ERR_SHUTTING_DOWN == iRc) || atomic_load(&g_bAfQuitting)) { return; }
     if ((DM_SUCCESS == iRc) && (0 == iExit)) { pstJ->bOk = DM_TRUE; return; }
     af__trim_err(('\0' != acOut1[0]) ? acOut1 : acOut2, pstJ->acErr, sizeof(pstJ->acErr));
     if ('\0' == pstJ->acErr[0]) { snprintf(pstJ->acErr, sizeof(pstJ->acErr), "重启主机失败"); }
@@ -424,7 +418,7 @@ int af_ses_start_restart_job(dm_in bool_t bReopen)
   af__restart_job_st *pstJ = NULL;
   int iRc = DM_SUCCESS;
 
-  if (g_stAfSes.bDraining) { return DM_SHUTTING_DOWN; }
+  if (g_stAfSes.bDraining) { return AF_ERR_SHUTTING_DOWN; }
   if (g_stAfSes.bRestartRunning) { return DM_SUCCESS; }
   pstJ = (af__restart_job_st *)dm_calloc_tag(1u, sizeof(*pstJ), AF_SES_TAG_JOB);
   if (NULL == pstJ) { return DM_ALLOC; }
@@ -432,7 +426,7 @@ int af_ses_start_restart_job(dm_in bool_t bReopen)
   pstJ->pfRunCmd = af_ses_ops()->pfRunCmd;
   g_stAfSes.bRestartRunning = DM_TRUE;
   g_stAfSes.acRestartError[0] = '\0';
-  iRc = dm_pool_submit(DM_LANE_HEAVY, af__restart_work, af__restart_after, pstJ);
+  iRc = af_rt_pool_submit(AF_LANE_HEAVY, af__restart_work, af__restart_after, pstJ);
   if (DM_SUCCESS != iRc)
   {
     g_stAfSes.bRestartRunning = DM_FALSE;
@@ -451,22 +445,21 @@ static void af__cli_disc_on_saved(dm_in int iStatus, dm_io void *pvCtx)
   af_ses_save_inflight_dec();
   if (DM_SUCCESS == iStatus)
   {
-    (void)dm_reply_send(&pstCtx->stReply, DM_SUCCESS, acOk, (uint32)(sizeof(acOk) - 1u));
+    (void)af_rt_ipc_reply_send(&pstCtx->stReply, DM_SUCCESS, acOk, (uint32)(sizeof(acOk) - 1u));
   }
   else
   {
-    (void)dm_reply_send(&pstCtx->stReply, DM_IO, "{\"ok\":false}", 12u);
+    (void)af_rt_ipc_reply_send(&pstCtx->stReply, DM_IO, "{\"ok\":false}", 12u);
   }
   dm_free_tag(pstCtx);
 }
 
-static int af__on_cli_disconnect(dm_io void *pvArg)
+static int af__on_cli_disconnect(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
   af__cli_disc_ctx_st *pstCtx = NULL;
-  dm_reply_st stReply;
+  af_rt_ipc_reply_st stReply;
 
-  if (DM_SUCCESS != dm_reply_take(pstMsg, &stReply))
+  if (DM_SUCCESS != af_rt_ipc_reply_take(pstMsg, &stReply))
   {
     af_ses_disconnect_core(NULL, NULL);
     return DM_SUCCESS;
@@ -475,7 +468,7 @@ static int af__on_cli_disconnect(dm_io void *pvArg)
   if (NULL == pstCtx)
   {
     af_ses_disconnect_core(NULL, NULL);
-    (void)dm_reply_send(&stReply, DM_SUCCESS, "{\"ok\":true}", 11u);
+    (void)af_rt_ipc_reply_send(&stReply, DM_SUCCESS, "{\"ok\":true}", 11u);
     return DM_SUCCESS;
   }
   pstCtx->stReply = stReply;
@@ -506,9 +499,8 @@ static void af__menu_connect(void)
   (void)af_sidecar_connect(pcTarget, DM_FALSE);
 }
 
-static int af__on_ui_action(dm_io void *pvArg)
+static int af__on_ui_action(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af_ui_action_msg_st stAct;
 
   if ((NULL == pstMsg) || (NULL == pstMsg->pu8Data) || (pstMsg->u32Len < sizeof(stAct)))
@@ -534,15 +526,15 @@ static int af__on_ui_action(dm_io void *pvArg)
       (void)af_store_save_async(NULL, NULL);
       break;
     case AF_MENU_TOGGLE_ANTI_UNPLUG: af_display_set_anti_unplug(stAct.bVal); break;
-    case AF_MENU_PAIR_NEW: (void)dm_queue_post_async(AF_LINK_UI_SETUP_GO, "pair", 5u); break;
-    case AF_MENU_OPEN_SETUP: (void)dm_queue_post_async(AF_LINK_UI_SETUP_GO, "status", 7u); break;
+    case AF_MENU_PAIR_NEW: (void)af_rt_post_async(AF_LINK_UI_SETUP_GO, "pair", 5u); break;
+    case AF_MENU_OPEN_SETUP: (void)af_rt_post_async(AF_LINK_UI_SETUP_GO, "status", 7u); break;
     case AF_MENU_RESET_SETUP:
       af_store_state_mut()->bSetupDone = DM_FALSE;
       (void)af_store_save_async(NULL, NULL);
-      (void)dm_queue_post_async(AF_LINK_UI_SETUP_GO, "w1", 3u);
+      (void)af_rt_post_async(AF_LINK_UI_SETUP_GO, "w1", 3u);
       break;
-    case AF_MENU_REOPEN: (void)dm_queue_post_async(AF_LINK_UI_SETUP_GO, "", 1u); break;
-    case AF_MENU_NOTIFY_DEVICES: (void)dm_queue_post_async(AF_LINK_UI_SETUP_GO, "devices", 8u); break;
+    case AF_MENU_REOPEN: (void)af_rt_post_async(AF_LINK_UI_SETUP_GO, "", 1u); break;
+    case AF_MENU_NOTIFY_DEVICES: (void)af_rt_post_async(AF_LINK_UI_SETUP_GO, "devices", 8u); break;
     case AF_MENU_OPEN_PERM_SC:
       af_env_start_fast_perm_poll(120000u);
       af_ses_ops()->pfRunOnMain(af__ses_open_url_trampoline, (void *)AF_SES_URL_PERM_SC);
@@ -560,24 +552,24 @@ static int af__on_ui_action(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__on_quit(dm_io void *pvArg)
+static int af__on_quit(dm_io af_rt_msg_st *pstMsg)
 {
-  (void)pvArg;
-  dm_quit(0);
+  (void)pstMsg;
+  af_rt_quit(0);
   return DM_SUCCESS;
 }
 
 /* ============================ 事件订阅与模块生命周期 ============================ */
 
-static int af__on_ready(dm_io void *pvArg)
+static int af__on_ready(dm_io af_rt_msg_st *pstMsg)
 {
   char acName[65];
   uint16 u16Port = 0u;
 
-  (void)pvArg;
+  (void)pstMsg;
   if (atomic_load(&g_bAfQuitRequested))
   {
-    dm_quit(0);
+    af_rt_quit(0);
     return DM_SUCCESS;
   }
   g_stAfSes.bReady = DM_TRUE;
@@ -589,9 +581,8 @@ static int af__on_ready(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__on_auth_ev(dm_io void *pvArg)
+static int af__on_auth_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af_ev_auth_st stEv;
 
   if ((NULL == pstMsg) || (NULL == pstMsg->pu8Data) || (pstMsg->u32Len < sizeof(stEv)))
@@ -635,9 +626,8 @@ static int af__on_auth_ev(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__on_setup_todo(dm_io void *pvArg)
+static int af__on_setup_todo(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af_ev_setup_todo_st stEv;
 
   if ((NULL == pstMsg) || (NULL == pstMsg->pu8Data) || (pstMsg->u32Len < sizeof(stEv)))
@@ -650,9 +640,8 @@ static int af__on_setup_todo(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__on_sidecar_ev(dm_io void *pvArg)
+static int af__on_sidecar_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af_ev_sidecar_st stEv;
 
   if ((NULL != pstMsg) && (NULL != pstMsg->pu8Data) && (pstMsg->u32Len >= sizeof(stEv)))
@@ -672,17 +661,16 @@ static int af__on_sidecar_ev(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__on_disp_ev(dm_io void *pvArg)
+static int af__on_disp_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  (void)pvArg;
+  (void)pstMsg;
   af_ses_direct_on_sc_or_disp_ev();
   af_ses_push_menu();
   return DM_SUCCESS;
 }
 
-static int af__on_stream_ev(dm_io void *pvArg)
+static int af__on_stream_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af_ev_stream_st stEv;
   if ((NULL != pstMsg) && (NULL != pstMsg->pu8Data) && (pstMsg->u32Len >= sizeof(stEv)))
   {
@@ -692,13 +680,13 @@ static int af__on_stream_ev(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__on_simple_menu_ev(dm_io void *pvArg) { (void)pvArg; af_ses_push_menu(); return DM_SUCCESS; }
+static int af__on_simple_menu_ev(dm_io af_rt_msg_st *pstMsg) { (void)pstMsg; af_ses_push_menu(); return DM_SUCCESS; }
 
 static int af__ses_init(void)
 {
-  static const dm_iface_st stCliDisc = {
-      .uiLinkID = AF_LINK_CLI_DISCONNECT, .pcName = "session.disconnect", .u32Roles = AF_ROLE_CLI,
-      .u32Flags = DM_IFACE_MUTATE, .pcDesc = "Disconnect Sidecar and Direct stream", .pcArgs = NULL
+  static const af_rt_ipc_iface_st stCliDisc = {
+      .u16OpID = AF_IPC_OP_SES_DISC, .uiLinkID = AF_LINK_CLI_DISCONNECT,
+      .pcName = "session.disconnect", .pcDesc = "Disconnect Sidecar and Direct stream"
   };
 
   memset(&g_stAfSes, 0, sizeof(g_stAfSes));
@@ -708,26 +696,26 @@ static int af__ses_init(void)
   dm_mem_tag_name(AF_SES_TAG_SAVE, "af_ses_save");
 
   if ((DM_SUCCESS != af_ses_http_register())
-      || (DM_SUCCESS != dm_link_register_handler(AF_LINK_UI_ACTION, af__on_ui_action, NULL, NULL))
-      || (DM_SUCCESS != dm_link_register_handler(AF_LINK_QUIT, af__on_quit, NULL, NULL))
-      || (DM_SUCCESS != dm_link_register_handler(AF_LINK_CLI_DISCONNECT, af__on_cli_disconnect, NULL, NULL))
-      || (DM_SUCCESS != dm_iface_register(&stCliDisc))
-      || (DM_SUCCESS != dm_link_register_handler(AF_SES_LINK_FRONT_TMR, af__ses_on_front_timer, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(DM_EV_READY, af__on_ready, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(AF_EV_AUTH_CHANGED, af__on_auth_ev, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(AF_EV_SETUP_TODO, af__on_setup_todo, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(AF_EV_SIDECAR_CHANGED, af__on_sidecar_ev, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(AF_EV_STREAM_CHANGED, af__on_stream_ev, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(AF_EV_DISPLAY_CHANGED, af__on_disp_ev, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(AF_EV_KBD_CHANGED, af__on_simple_menu_ev, NULL, NULL))
-      || (DM_SUCCESS != dm_event_subscribe(AF_EV_ENV_UPDATED, af__on_simple_menu_ev, NULL, NULL)))
+      || (DM_SUCCESS != af_rt_queue_reg(AF_LINK_UI_ACTION, af__on_ui_action))
+      || (DM_SUCCESS != af_rt_queue_reg(AF_LINK_QUIT, af__on_quit))
+      || (DM_SUCCESS != af_rt_queue_reg(AF_LINK_CLI_DISCONNECT, af__on_cli_disconnect))
+      || (DM_SUCCESS != af_rt_ipc_register(&stCliDisc))
+      || (DM_SUCCESS != af_rt_queue_reg(AF_SES_LINK_FRONT_TMR, af__ses_on_front_timer))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_READY, af__on_ready))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_AUTH_CHANGED, af__on_auth_ev))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_SETUP_TODO, af__on_setup_todo))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_SIDECAR_CHANGED, af__on_sidecar_ev))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_STREAM_CHANGED, af__on_stream_ev))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_DISPLAY_CHANGED, af__on_disp_ev))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_KBD_CHANGED, af__on_simple_menu_ev))
+      || (DM_SUCCESS != af_rt_ev_sub(AF_EV_ENV_UPDATED, af__on_simple_menu_ev)))
   {
     return DM_FAILD;
   }
   return DM_SUCCESS;
 }
 
-static void af__ses_drain(dm_io dm_drain_st *pstDrain)
+static void af__ses_drain(dm_io af_rt_drain_st *pstDrain)
 {
   g_stAfSes.bDraining = DM_TRUE;
   af_ses_front_stop();
@@ -738,7 +726,7 @@ static void af__ses_drain(dm_io dm_drain_st *pstDrain)
   if (g_stAfSes.bRestartRunning || (g_stAfSes.u32InflightSave > 0u) ||
       (g_stAfSes.u32InflightClip > 0u))
   {
-    int iHold = dm_drain_hold(pstDrain);
+    int iHold = af_rt_drain_hold(pstDrain);
     if (iHold > 0) { g_stAfSes.iDrainHold = iHold; }
   }
 }
@@ -747,19 +735,19 @@ static void af__ses_fini(void)
 {
   af_ses_front_stop();
   af_ses_direct_fini();
-  (void)dm_event_unsubscribe(AF_EV_ENV_UPDATED, af__on_simple_menu_ev);
-  (void)dm_event_unsubscribe(AF_EV_KBD_CHANGED, af__on_simple_menu_ev);
-  (void)dm_event_unsubscribe(AF_EV_DISPLAY_CHANGED, af__on_disp_ev);
-  (void)dm_event_unsubscribe(AF_EV_STREAM_CHANGED, af__on_stream_ev);
-  (void)dm_event_unsubscribe(AF_EV_SIDECAR_CHANGED, af__on_sidecar_ev);
-  (void)dm_event_unsubscribe(AF_EV_SETUP_TODO, af__on_setup_todo);
-  (void)dm_event_unsubscribe(AF_EV_AUTH_CHANGED, af__on_auth_ev);
-  (void)dm_event_unsubscribe(DM_EV_READY, af__on_ready);
+  (void)af_rt_ev_unsub(AF_EV_ENV_UPDATED, af__on_simple_menu_ev);
+  (void)af_rt_ev_unsub(AF_EV_KBD_CHANGED, af__on_simple_menu_ev);
+  (void)af_rt_ev_unsub(AF_EV_DISPLAY_CHANGED, af__on_disp_ev);
+  (void)af_rt_ev_unsub(AF_EV_STREAM_CHANGED, af__on_stream_ev);
+  (void)af_rt_ev_unsub(AF_EV_SIDECAR_CHANGED, af__on_sidecar_ev);
+  (void)af_rt_ev_unsub(AF_EV_SETUP_TODO, af__on_setup_todo);
+  (void)af_rt_ev_unsub(AF_EV_AUTH_CHANGED, af__on_auth_ev);
+  (void)af_rt_ev_unsub(AF_EV_READY, af__on_ready);
   memset(&g_stAfSes, 0, sizeof(g_stAfSes));
 }
 
-const dm_module_st g_stAfSessionMod = {.u16ModID = AF_MOD_SESSION, .pcName = "af_session",
-                                       .pfInit = af__ses_init,     .pfDrain = af__ses_drain,
-                                       .pfFini = af__ses_fini,     .pastErrMap = g_astAfSesErrMap};
+const af_rt_module_st g_stAfSessionMod = {.u16ModID = AF_MOD_SESSION, .pcName = "af_session",
+                                          .pfInit = af__ses_init,     .pfDrain = af__ses_drain,
+                                          .pfFini = af__ses_fini};
 
-const dm_module_st *af_session_module(void) { return &g_stAfSessionMod; }
+const af_rt_module_st *af_session_module(void) { return &g_stAfSessionMod; }

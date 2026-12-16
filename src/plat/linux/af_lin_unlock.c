@@ -11,7 +11,6 @@
 
 #include "af_lin_int.h"
 
-#include <dm/os.h>
 #include <gio/gio.h>
 
 #include <dlfcn.h>
@@ -144,7 +143,7 @@ static void af__lin_pam_free_partial(dm_in const af__pam_pass_ctx_st *pstCtx,
   {
     if (NULL != pastResp[i].pcResp)
     {
-      dm_secure_zero(pastResp[i].pcResp, pstCtx->uPassLen + 1u);
+      dm_mem_zeroize(pastResp[i].pcResp, pstCtx->uPassLen + 1u);
       pstCtx->pfFree(pastResp[i].pcResp);
       pastResp[i].pcResp = NULL;
     }

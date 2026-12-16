@@ -12,9 +12,6 @@
 #include "af_win_int.h"
 #include "af_vdd_ioctl.h"
 
-#include <dm/link.h>
-#include <dm/thread.h>
-
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -746,7 +743,7 @@ static VOID CALLBACK af__win_disp_debounce_cb(PVOID pvParam, BOOLEAN bTimerFired
   (void)bTimerFired;
   (void)af__win_disp_refresh();
   uiLink = atomic_load(&g_uiDispWatchLink);
-  if (0u != uiLink) { (void)dm_queue_post_async(uiLink, NULL, 0u); }
+  if (0u != uiLink) { (void)af_rt_post_async(uiLink, NULL, 0u); }
 }
 
 void af_plat_disp_watch_start(dm_in uint uiLinkID)

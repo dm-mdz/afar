@@ -11,6 +11,7 @@
 
 #include "af_lin_int.h"
 #include "af_direct_proto.h"
+#include <dm/diag.h>
 #include "plat/af_mac_touch_fsm.h"
 
 #include <libei.h>
@@ -41,11 +42,11 @@ typedef struct af__lin_touch_ctx
 
 typedef struct af__lin_touch_diag
 {
-  _Atomic uint64 u64TouchEv;
-  _Atomic uint64 u64NativeEv;
-  _Atomic uint64 u64FsmEv;
-  _Atomic uint64 u64TouchFail;
-  _Atomic uint64 u64WarnNs;
+  dm_diag_u64_st u64TouchEv;
+  dm_diag_u64_st u64NativeEv;
+  dm_diag_u64_st u64FsmEv;
+  dm_diag_u64_st u64TouchFail;
+  dm_diag_u64_st u64WarnNs;
 } af__lin_touch_diag_st;
 
 static af__lin_touch_ctx_st g_stTouch = {
@@ -72,11 +73,12 @@ static void af__lin_fsm_left_click(dm_in double dX, dm_in double dY, dm_in int32
 }
 
 static void af__lin_fsm_left_down(dm_in double dX, dm_in double dY, dm_in bool_t bResizeEdge,
-                                  dm_io void *pvUser)
+                                  dm_in int32 i32ClickState, dm_io void *pvUser)
 {
   af_inject_mouse_st stM = {dX, dY, 0, 0, 1u, 0u, 0u};
 
   (void)bResizeEdge;
+  (void)i32ClickState;
   (void)pvUser;
   af_plat_inject_mouse(&stM);
 }
@@ -234,12 +236,12 @@ static void af__lin_touch_step_native_locked(dm_in const af_inject_touch_st *pst
       }
       else
       {
-        af_diag_inc(&g_stTouchDiag.u64TouchFail);
-        if (af_diag_warn_allow(&g_stTouchDiag.u64WarnNs, AF_DIAG_WARN_WIN_NS))
+        dm_diag_inc(&g_stTouchDiag.u64TouchFail);
+        if (dm_diag_warn_allow(&g_stTouchDiag.u64WarnNs, DM_DIAG_WARN_WIN_NS))
         {
           DM_LOG_WARN("lin_touch ei_device_touch_new failed id=%u (fail=%llu)",
                       (unsigned)pstEv->u8ContactId,
-                      (unsigned long long)af_diag_load(&g_stTouchDiag.u64TouchFail));
+                      (unsigned long long)dm_diag_load(&g_stTouchDiag.u64TouchFail));
         }
       }
     }
@@ -304,21 +306,21 @@ void af_plat_inject_touch(dm_in const af_inject_touch_st *pstEv)
   if ((pstEv->u8ContactId >= AF_DP_TOUCH_MAX_CONTACTS) || (pstEv->u8Phase > AF_TOUCH_CANCEL) ||
       (!isfinite(pstEv->dX)) || (!isfinite(pstEv->dY)))
   {
-    af_diag_inc(&g_stTouchDiag.u64TouchFail);
+    dm_diag_inc(&g_stTouchDiag.u64TouchFail);
     (void)pthread_mutex_unlock(&g_stTouch.stLock);
     return;
   }
   g_stTouch.bSessionUsed = DM_TRUE;
-  af_diag_inc(&g_stTouchDiag.u64TouchEv);
+  dm_diag_inc(&g_stTouchDiag.u64TouchEv);
   if (NULL != g_stTouch.pstDev)
   {
-    af_diag_inc(&g_stTouchDiag.u64NativeEv);
+    dm_diag_inc(&g_stTouchDiag.u64NativeEv);
     af__lin_touch_step_native_locked(pstEv);
     (void)pthread_mutex_unlock(&g_stTouch.stLock);
     return;
   }
 
-  af_diag_inc(&g_stTouchDiag.u64FsmEv);
+  dm_diag_inc(&g_stTouchDiag.u64FsmEv);
   af__lin_fsm_ensure_locked();
   {
     af_mac_touch_ev_st stFsmEv;
@@ -389,17 +391,17 @@ void af_lin_touch_unbind_device(void)
   if (bLogSummary)
   {
     DM_LOG_INFO("lin_touch unbind summary: native_dev=%d ev=%llu native=%llu fsm=%llu fail=%llu",
-                (int)bHadDev, (unsigned long long)af_diag_load(&g_stTouchDiag.u64TouchEv),
-                (unsigned long long)af_diag_load(&g_stTouchDiag.u64NativeEv),
-                (unsigned long long)af_diag_load(&g_stTouchDiag.u64FsmEv),
-                (unsigned long long)af_diag_load(&g_stTouchDiag.u64TouchFail));
+                (int)bHadDev, (unsigned long long)dm_diag_load(&g_stTouchDiag.u64TouchEv),
+                (unsigned long long)dm_diag_load(&g_stTouchDiag.u64NativeEv),
+                (unsigned long long)dm_diag_load(&g_stTouchDiag.u64FsmEv),
+                (unsigned long long)dm_diag_load(&g_stTouchDiag.u64TouchFail));
   }
 }
 
 void af_lin_touch_diag_get(dm_out uint64 *pu64Ev, dm_out uint64 *pu64Fail)
 {
-  if (NULL != pu64Ev) { *pu64Ev = af_diag_load(&g_stTouchDiag.u64TouchEv); }
-  if (NULL != pu64Fail) { *pu64Fail = af_diag_load(&g_stTouchDiag.u64TouchFail); }
+  if (NULL != pu64Ev) { *pu64Ev = dm_diag_load(&g_stTouchDiag.u64TouchEv); }
+  if (NULL != pu64Fail) { *pu64Fail = dm_diag_load(&g_stTouchDiag.u64TouchFail); }
 }
 
 void af_lin_touch_release_all(void)

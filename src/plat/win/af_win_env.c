@@ -12,8 +12,6 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
-#include <dm/os.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,7 +47,7 @@ int af_plat_env_probe(const char *pcExe, const _Atomic bool_t *pbCancel,
   }
   if ((NULL != pbCancel) && atomic_load(pbCancel))
   {
-    return DM_SHUTTING_DOWN;
+    return AF_ERR_SHUTTING_DOWN;
   }
   memset(pstOut, 0, sizeof(*pstOut));
   af_plat_current_user(pstOut->acUser, sizeof(pstOut->acUser));
@@ -121,7 +119,7 @@ static int af__win_tcp_poll_connect(dm_in SOCKET uSock, dm_in uint32 u32TimeoutM
 
     if ((NULL != pbCancel) && atomic_load(pbCancel))
     {
-      return DM_SHUTTING_DOWN;
+      return AF_ERR_SHUTTING_DOWN;
     }
     memset(&stPfd, 0, sizeof(stPfd));
     stPfd.fd = uSock;
@@ -162,7 +160,7 @@ int af_plat_tcp_probe(const char *pcIp, uint16 u16Port, uint32 u32TimeoutMs,
   }
   if ((NULL != pbCancel) && atomic_load(pbCancel))
   {
-    return DM_SHUTTING_DOWN;
+    return AF_ERR_SHUTTING_DOWN;
   }
   (void)InitOnceExecuteOnce(&g_stWinEnvWsaOnce, af__win_env_wsa_cb, NULL, NULL);
   memset(&stAddr, 0, sizeof(stAddr));
@@ -207,7 +205,7 @@ static int af__win_build_cmdline(const char *const *ppcArgv, wchar_t *pwcCmd, si
                      (NULL != strchr(ppcArgv[i], '\t')));
     int iN = snprintf(acCmd + uPos, sizeof(acCmd) - uPos, bQuote ? "%s\"%s\"" : "%s%s",
                       (i > 0u) ? " " : "", ppcArgv[i]);
-    if ((iN < 0) || ((size_t)iN >= (sizeof(acCmd) - uPos))) { return DM_TOO_BIG; }
+    if ((iN < 0) || ((size_t)iN >= (sizeof(acCmd) - uPos))) { return AF_ERR_TOO_BIG; }
     uPos += (size_t)iN;
   }
   return af_win_utf8_to_wide(acCmd, pwcCmd, uCap);
@@ -313,7 +311,7 @@ int af_plat_run_cmd_cancellable(const char *const *ppcArgv, const char *pcStdin,
     if ((NULL != pbCancel) && atomic_load(pbCancel))
     {
       (void)TerminateProcess(stPi.hProcess, 1u);
-      iRet = DM_SHUTTING_DOWN;
+      iRet = AF_ERR_SHUTTING_DOWN;
       break;
     }
     if (dm_hrtime() >= u64Deadline)
@@ -332,20 +330,19 @@ int af_plat_run_cmd_cancellable(const char *const *ppcArgv, const char *pcStdin,
 
 int af_plat_exe_path(dm_out char *pcBuf, dm_in size_t uCap)
 {
-  wchar_t awcExe[AF_PATH_MAX];
-  DWORD dwLen = 0u;
+  char acTmp[AF_PATH_MAX];
+  size_t uLen = sizeof(acTmp);
 
-  if ((NULL == pcBuf) || (0u == uCap))
-  {
-    return DM_INVALID;
-  }
+  if ((NULL == pcBuf) || (0u == uCap)) { return DM_INVALID; }
   pcBuf[0] = '\0';
-  dwLen = GetModuleFileNameW(NULL, awcExe, (DWORD)(sizeof(awcExe) / sizeof(awcExe[0])));
-  if ((0u == dwLen) || (dwLen >= (DWORD)(sizeof(awcExe) / sizeof(awcExe[0]))))
+  if ((0 != dm_exepath(acTmp, &uLen)) || (0u == uLen) || (uLen >= (sizeof(acTmp) - 1u)))
   {
     return DM_FAILD;
   }
-  return af_win_wide_to_utf8(awcExe, pcBuf, uCap);
+  if ((uLen + 1u) > uCap) { return AF_ERR_TOO_BIG; }
+  memcpy(pcBuf, acTmp, uLen);
+  pcBuf[uLen] = '\0';
+  return DM_SUCCESS;
 }
 
 int af_plat_strcasecmp(dm_in const char *pcA, dm_in const char *pcB)
@@ -407,13 +404,13 @@ void af_plat_current_user(dm_out char *pcBuf, dm_in size_t uCap)
 
 void af_plat_host_name(dm_out char *pcBuf, dm_in size_t uCap)
 {
-  wchar_t awcHost[256];
-  DWORD dwLen = (DWORD)(sizeof(awcHost) / sizeof(awcHost[0]));
+  char acHost[256];
+  size_t uLen = sizeof(acHost);
 
   if ((NULL == pcBuf) || (0u == uCap)) { return; }
-  if (GetComputerNameExW(ComputerNameDnsHostname, awcHost, &dwLen) &&
-      (DM_SUCCESS == af_win_wide_to_utf8(awcHost, pcBuf, uCap)) && ('\0' != pcBuf[0]))
+  if ((0 == dm_os_gethostname(acHost, &uLen)) && ('\0' != acHost[0]))
   {
+    snprintf(pcBuf, uCap, "%s", acHost);
     return;
   }
   snprintf(pcBuf, uCap, "Windows");

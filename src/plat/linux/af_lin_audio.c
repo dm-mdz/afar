@@ -10,6 +10,7 @@
 #define DM_LOG_MOD "lin_audio"
 
 #include "af_lin_int.h"
+#include <dm/diag.h>
 
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
@@ -200,16 +201,16 @@ typedef struct af__lin_aud_cap
   uint32 au32SinkIds[AF_LIN_AUD_SINKS_MAX];
   uint32 u32SinkCnt;
   _Atomic bool_t bStopping;
-  _Atomic uint64 u64FramesOut;
-  _Atomic uint64 u64SilentFrames;
-  _Atomic uint64 u64DiscontCnt;
-  _Atomic uint64 u64ErrCnt;
-  _Atomic uint64 u64WarnNs;
+  dm_diag_u64_st u64FramesOut;
+  dm_diag_u64_st u64SilentFrames;
+  dm_diag_u64_st u64DiscontCnt;
+  dm_diag_u64_st u64ErrCnt;
+  dm_diag_u64_st u64WarnNs;
 } af__lin_aud_cap_st;
 
 static pthread_mutex_t g_stAudMtx = PTHREAD_MUTEX_INITIALIZER;
 static af__lin_aud_cap_st *g_pstCap = NULL;
-static _Atomic uint64 g_u64WatchWarnNs = 0ULL;
+static dm_diag_u64_st g_u64WatchWarnNs = DM_DIAG_INIT;
 
 bool_t af_lin_audio_pcm_is_silent(dm_in const int16 *pi16Pcm, dm_in uint32 u32Samples)
 {
@@ -240,9 +241,9 @@ static void af__cap_emit_accum(dm_io af__lin_aud_cap_st *pstC)
   stFrame.bDiscontinuity = pstC->bPendingDiscont;
   pstC->bPendingDiscont = DM_FALSE;
   pstC->u32AccumFrames = 0u;
-  af_diag_inc(&pstC->u64FramesOut);
-  if (stFrame.bSilent) { af_diag_inc(&pstC->u64SilentFrames); }
-  if (stFrame.bDiscontinuity) { af_diag_inc(&pstC->u64DiscontCnt); }
+  dm_diag_inc(&pstC->u64FramesOut);
+  if (stFrame.bSilent) { dm_diag_inc(&pstC->u64SilentFrames); }
+  if (stFrame.bDiscontinuity) { dm_diag_inc(&pstC->u64DiscontCnt); }
   if ((!atomic_load(&pstC->bStopping)) && (NULL != pstC->stCfg.pfOnPcm))
   {
     pstC->stCfg.pfOnPcm(&stFrame, pstC->stCfg.pvUser);
@@ -327,8 +328,8 @@ static void af__cap_on_state(void *pvData, enum pw_stream_state eOld,
   }
   if (PW_STREAM_STATE_ERROR == eState)
   {
-    af_diag_inc(&pstC->u64ErrCnt);
-    if (af_diag_warn_allow(&pstC->u64WarnNs, AF_DIAG_WARN_WIN_NS))
+    dm_diag_inc(&pstC->u64ErrCnt);
+    if (dm_diag_warn_allow(&pstC->u64WarnNs, DM_DIAG_WARN_WIN_NS))
     {
       DM_LOG_WARN("PipeWire downlink stream error: %s", (NULL != pcErr) ? pcErr : "unknown");
     }
@@ -345,8 +346,8 @@ static void af__cap_on_core_error(void *pvData, uint32_t u32Id, int iSeq, int iR
   af__lin_aud_cap_st *pstC = (af__lin_aud_cap_st *)pvData;
   (void)iSeq;
   if ((NULL == pstC) || atomic_load(&pstC->bStopping)) { return; }
-  af_diag_inc(&pstC->u64ErrCnt);
-  if (af_diag_warn_allow(&pstC->u64WarnNs, AF_DIAG_WARN_WIN_NS))
+  dm_diag_inc(&pstC->u64ErrCnt);
+  if (dm_diag_warn_allow(&pstC->u64WarnNs, DM_DIAG_WARN_WIN_NS))
   {
     DM_LOG_WARN("PipeWire downlink core error id=%u res=%d msg=%s", (unsigned)u32Id, iRes,
                 (NULL != pcMsg) ? pcMsg : "unknown");
@@ -532,10 +533,10 @@ void af_plat_audio_stop(void)
   (void)pthread_mutex_unlock(&g_stAudMtx);
   if (NULL != pstC)
   {
-    uint64 u64Frames = af_diag_load(&pstC->u64FramesOut);
-    uint64 u64Silent = af_diag_load(&pstC->u64SilentFrames);
-    uint64 u64Discont = af_diag_load(&pstC->u64DiscontCnt);
-    uint64 u64Err = af_diag_load(&pstC->u64ErrCnt);
+    uint64 u64Frames = dm_diag_load(&pstC->u64FramesOut);
+    uint64 u64Silent = dm_diag_load(&pstC->u64SilentFrames);
+    uint64 u64Discont = dm_diag_load(&pstC->u64DiscontCnt);
+    uint64 u64Err = dm_diag_load(&pstC->u64ErrCnt);
     af__cap_destroy_obj(pstC);
     DM_LOG_INFO("PipeWire downlink capture stopped: frames=%llu silent=%llu discont=%llu err=%llu",
                 (unsigned long long)u64Frames, (unsigned long long)u64Silent,
@@ -600,7 +601,7 @@ static void af__watch_on_error(void *pvData, uint32_t u32Id, int iSeq, int iRes,
   (void)iSeq;
   if ((NULL != pstW) && (!atomic_load(&pstW->bStopping)) && (PW_ID_CORE == u32Id))
   {
-    if (af_diag_warn_allow(&g_u64WatchWarnNs, AF_DIAG_SLOW_WARN_WIN_NS))
+    if (dm_diag_warn_allow(&g_u64WatchWarnNs, DM_DIAG_SLOW_WARN_WIN_NS))
     {
       DM_LOG_WARN("PipeWire audio watch core error res=%d msg=%s", iRes,
                   (NULL != pcMsg) ? pcMsg : "unknown");

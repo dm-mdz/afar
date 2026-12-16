@@ -7,7 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm.h>
+#include "base/af_rt.h"
 #include "plat/af_plat.h"
 #include "plat/af_objc_undef.h"
 
@@ -199,7 +199,7 @@ static int af__sc_invoke_one(id oMgr, SEL tAct, id oDev, char *pcErr, size_t uEr
     {
       snprintf(pcErr, uErrCap, "%s", atomic_load(&g_bAfQuitting) ? "quitting" : "Sidecar timeout");
     }
-    return atomic_load(&g_bAfQuitting) ? DM_SHUTTING_DOWN : DM_TIMEOUT;
+    return atomic_load(&g_bAfQuitting) ? AF_ERR_SHUTTING_DOWN : DM_TIMEOUT;
   }
   if (nil != oErrTxt)
   {

@@ -39,16 +39,18 @@
 
 int af_plat_exe_path(dm_out char *pcBuf, dm_in size_t uCap)
 {
-  char acRaw[AF_PATH_MAX];
-  ssize_t sN = 0;
+  char acTmp[AF_PATH_MAX];
+  size_t uLen = sizeof(acTmp);
 
   if ((NULL == pcBuf) || (uCap < 2u)) { return DM_INVALID; }
   pcBuf[0] = '\0';
-  sN = readlink("/proc/self/exe", acRaw, sizeof(acRaw) - 1u);
-  if ((sN <= 0) || ((size_t)sN >= sizeof(acRaw))) { return DM_IO; }
-  acRaw[(size_t)sN] = '\0';
-  if ((size_t)sN >= uCap) { return DM_TOO_BIG; }
-  memcpy(pcBuf, acRaw, (size_t)sN + 1u);
+  if ((0 != dm_exepath(acTmp, &uLen)) || (0u == uLen) || (uLen >= (sizeof(acTmp) - 1u)))
+  {
+    return DM_IO;
+  }
+  if ((uLen + 1u) > uCap) { return AF_ERR_TOO_BIG; }
+  memcpy(pcBuf, acTmp, uLen);
+  pcBuf[uLen] = '\0';
   return DM_SUCCESS;
 }
 
@@ -74,13 +76,16 @@ void af_plat_current_user(dm_out char *pcBuf, dm_in size_t uCap)
 
 void af_plat_host_name(dm_out char *pcBuf, dm_in size_t uCap)
 {
+  char acHost[256];
+  size_t uLen = sizeof(acHost);
+
   if ((NULL == pcBuf) || (0u == uCap)) { return; }
-  if (0 != gethostname(pcBuf, uCap))
+  if ((0 == dm_os_gethostname(acHost, &uLen)) && ('\0' != acHost[0]))
   {
-    snprintf(pcBuf, uCap, "linux");
+    snprintf(pcBuf, uCap, "%s", acHost);
     return;
   }
-  pcBuf[uCap - 1u] = '\0';
+  snprintf(pcBuf, uCap, "linux");
 }
 
 int af_plat_strcasecmp(dm_in const char *pcA, dm_in const char *pcB)
@@ -231,7 +236,7 @@ int af_plat_run_cmd_cancellable(dm_in const char *const *ppcArgv, dm_in const ch
   if ((NULL == ppcArgv) || (NULL == ppcArgv[0])) { return DM_INVALID; }
   if ((NULL != pcOut) && (uOutCap > 0u)) { pcOut[0] = '\0'; }
   if (NULL != piExitCode) { *piExitCode = -1; }
-  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return DM_SHUTTING_DOWN; }
+  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return AF_ERR_SHUTTING_DOWN; }
   iRet = af__lin_spawn_cmd(ppcArgv, pcStdin, &iOutRd, &tPid);
   if (DM_SUCCESS != iRet) { return iRet; }
   u64Deadline = dm_hrtime() + ((uint64)((0u != u32TimeoutMs) ? u32TimeoutMs : 30000u) * 1000000ULL);
@@ -251,7 +256,7 @@ int af_plat_run_cmd_cancellable(dm_in const char *const *ppcArgv, dm_in const ch
     if ((NULL != pbCancel) && atomic_load(pbCancel))
     {
       af__lin_kill_pgroup_and_reap(tPid, &iStatus);
-      iRet = DM_SHUTTING_DOWN;
+      iRet = AF_ERR_SHUTTING_DOWN;
       break;
     }
     if (dm_hrtime() >= u64Deadline)
@@ -288,7 +293,7 @@ static int af__lin_tcp_poll_connect(dm_in int iFd, dm_in uint32 u32TimeoutMs,
     struct pollfd stPfd = {.fd = iFd, .events = POLLOUT};
     int iPr = 0;
 
-    if ((NULL != pbCancel) && atomic_load(pbCancel)) { return DM_SHUTTING_DOWN; }
+    if ((NULL != pbCancel) && atomic_load(pbCancel)) { return AF_ERR_SHUTTING_DOWN; }
     iPr = poll(&stPfd, 1u, 20);
     if (iPr > 0)
     {
@@ -316,7 +321,7 @@ int af_plat_tcp_probe(dm_in const char *pcIp, dm_in uint16 u16Port, dm_in uint32
   int iRc = DM_FAILD;
 
   if ((NULL == pcIp) || (0u == u16Port)) { return DM_INVALID; }
-  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return DM_SHUTTING_DOWN; }
+  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return AF_ERR_SHUTTING_DOWN; }
   memset(&stSs, 0, sizeof(stSs));
   {
     struct sockaddr_in *pstV4 = (struct sockaddr_in *)&stSs;
@@ -510,18 +515,18 @@ int af_plat_env_probe(dm_in const char *pcExe, dm_in const _Atomic bool_t *pbCan
 
   (void)pcExe;
   if (NULL == pstOut) { return DM_INVALID; }
-  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return DM_SHUTTING_DOWN; }
+  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return AF_ERR_SHUTTING_DOWN; }
   memset(pstOut, 0, sizeof(*pstOut));
   af_plat_current_user(pstOut->acUser, sizeof(pstOut->acUser));
   pstOut->bAutoRestart = DM_TRUE;
   pstOut->bAutoLogin = DM_TRUE;
   pstOut->bFileVault = DM_FALSE;
   pstOut->bAgent = af__lin_probe_agent(pbCancel);
-  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return DM_SHUTTING_DOWN; }
+  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return AF_ERR_SHUTTING_DOWN; }
   pstOut->bFw = af__lin_probe_firewall(pbCancel);
-  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return DM_SHUTTING_DOWN; }
+  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return AF_ERR_SHUTTING_DOWN; }
   pstOut->bRemoteLogin = af__lin_probe_ssh_svc(pbCancel);
-  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return DM_SHUTTING_DOWN; }
+  if ((NULL != pbCancel) && atomic_load(pbCancel)) { return AF_ERR_SHUTTING_DOWN; }
   af__lin_probe_auth_keys(pstOut);
   bPortal = af__lin_probe_portal_screencast();
   pstOut->bPermSc = (bPortal || af_plat_perm_screen_capture()) ? af_plat_perm_screen_capture() : DM_FALSE;

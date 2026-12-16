@@ -3,12 +3,11 @@
  * @file    af_shell_win.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   macOS 原生 NSWindow + WKWebView 设置向导壳实现（仅通过 dm_queue_post_async 通信）。
+ * @brief   macOS 原生 NSWindow + WKWebView 设置向导壳实现（仅通过 af_rt_post_async 通信）。
  ******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_ui_ipc.h"
 #include "plat/af_plat.h"
@@ -221,7 +220,7 @@ static NSString *af__find_setup_html(void)
   }
   self.visible = NO;
   [self scheduleHiddenRelease];
-  (void)dm_queue_post_async(AF_LINK_UI_SETUP_MSG, acClose, (uint32)(sizeof(acClose) - 1u));
+  (void)af_rt_post_async(AF_LINK_UI_SETUP_MSG, acClose, (uint32)(sizeof(acClose) - 1u));
 }
 
 - (void)evalLang
@@ -302,7 +301,7 @@ static NSString *af__find_setup_html(void)
   const char *pcUtf8 = [oBody UTF8String];
   if (NULL != pcUtf8)
   {
-    (void)dm_queue_post_async(AF_LINK_UI_SETUP_MSG, pcUtf8, (uint32)strlen(pcUtf8));
+    (void)af_rt_post_async(AF_LINK_UI_SETUP_MSG, pcUtf8, (uint32)strlen(pcUtf8));
   }
 }
 

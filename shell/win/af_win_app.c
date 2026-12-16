@@ -7,8 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_ui_ipc.h"
 #include "af_store.h"
@@ -168,7 +167,7 @@ static void af__begin_quit_on_ui(void)
     PostQuitMessage(g_iDmExit);
     return;
   }
-  (void)dm_queue_post_async(AF_LINK_QUIT, NULL, 0u);
+  (void)af_rt_post_async(AF_LINK_QUIT, NULL, 0u);
 }
 
 void af_win_app_request_quit(void)
@@ -185,7 +184,7 @@ void af_win_app_request_quit(void)
   }
   else
   {
-    (void)dm_queue_post_async(AF_LINK_QUIT, NULL, 0u);
+    (void)af_rt_post_async(AF_LINK_QUIT, NULL, 0u);
   }
 }
 
@@ -248,8 +247,8 @@ static unsigned __stdcall af__core_thread_entry(void *pvArg)
 
   if ((NULL != pstC) && (NULL != pstC->pstDmCfg))
   {
-    iRc = dm_main_ex(pstC->argc, pstC->argv, pstC->pstDmCfg, pstC->pastMods, pstC->uiModCount);
-    iLastErr = dm_main_last_err();
+    iRc = af_rt_run(pstC->pstDmCfg, pstC->pastMods, pstC->uiModCount);
+    iLastErr = af_rt_last_err();
   }
   if (NULL != g_hMsgWnd)
   {

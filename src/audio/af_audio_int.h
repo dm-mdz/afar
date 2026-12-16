@@ -15,20 +15,15 @@
 
 #include <dm.h>
 #include <dm/crypto.h>
-#include <dm/event.h>
-#include <dm/link.h>
+#include <dm/diag.h>
 #include <dm/log.h>
-#include <dm/loop.h>
 #include <dm/mem.h>
-#include <dm/module.h>
-#include <dm/sock.h>
-#include <dm/thread.h>
 
 #include "af_direct_proto.h"
 #include "af_modules.h"
 #include "audio/af_audio.h"
+#include "base/af_rt.h"
 
-#include <mbedtls/chachapoly.h>
 #include <opus.h>
 
 #include <stdatomic.h>
@@ -107,8 +102,10 @@ typedef struct af__audio_pcm_slot
 
 typedef struct af__audio_boot
 {
-  dm_mutex_st *pstMtx;
-  dm_cond_st *pstCond;
+  dm_mutex_t stMtx;
+  dm_cond_t stCond;
+  bool_t bMtxInited;
+  bool_t bCondInited;
   bool_t bDone;
   int iErr;
   uint16 u16Port;
@@ -116,13 +113,21 @@ typedef struct af__audio_boot
 
 typedef struct af__audio_ctx
 {
-  dm_mutex_st *pstMtx;
-  dm_thread_st *pstThread;
-  dm_loop_st *pstLoop;
-  dm_async_st *pstAsync;
-  dm_udp_st *pstUdp;
-  dm_loop_timer_st *pstPeerTimer;
-  dm_loop_timer_st *pstDtxTimer;
+  dm_mutex_t stMtx;
+  dm_thread_t stThread;
+  dm_loop_st stLoop;
+  dm_async_st stAsync;
+  dm_udp_st stUdp;
+  dm_timer_st stPeerTimer;
+  dm_timer_st stDtxTimer;
+  bool_t bMtxInited;
+  bool_t bThreadStarted;
+  bool_t bLoopInited;
+  bool_t bAsyncInited;
+  bool_t bAsyncArmed;
+  bool_t bUdpInited;
+  bool_t bPeerTmrInited;
+  bool_t bDtxTmrInited;
 
   af_audio_ops_st stOps;
   uint32 u32PeerTimeoutMs;
@@ -131,12 +136,11 @@ typedef struct af__audio_ctx
   uint8 au8SidBe[8];
   uint8 au8KeyM2I[32];
   uint8 au8KeyI2M[32];
-  mbedtls_chachapoly_context stTxAead;
-  mbedtls_chachapoly_context stRxAead;
   bool_t bAeadReady;
   af_dp_replay_t stRxReplay;
 
-  dm_sockaddr_st stPeerAddr;
+  struct sockaddr_storage stPeerAddr;
+  uint8 au8RxScratch[AF_DP_UDP_MTU_MAX + 64u];
   bool_t bHasPeer;
   bool_t bWantDown;
   bool_t bCapRunning;
@@ -190,6 +194,10 @@ extern af__audio_ctx_st g_stAfAud;
 
 void af__audio_tx_thread_entry(dm_io void *pvArg);
 void af__audio_mod_post_ev(dm_in const af_ev_audio_st *pstEv);
+void af__aud_copy_addr(dm_out struct sockaddr_storage *pstDst, dm_in const struct sockaddr *pstSrc);
+uint16 af__aud_addr_port(dm_in const struct sockaddr *pstAddr);
+bool_t af__aud_peer_eq(dm_in const struct sockaddr *pstA, dm_in const struct sockaddr *pstB);
+int af__aud_bind_udp(dm_out uint16 *pu16Port);
 void af__audio_rx_init_default_ops(dm_out af_audio_mic_ops_st *pstOps);
 uint8 af__audio_rx_apply_up(dm_in bool_t bReqUp);
 void af__audio_rx_stop(void);

@@ -10,9 +10,9 @@
 #define DM_LOG_MOD "mac_inject"
 
 #include <dm.h>
+#include <dm/diag.h>
 #include <dm/log.h>
 #include "af_direct_proto.h"
-#include "base/af_diag.h"
 #include "plat/af_plat.h"
 #include "plat/mac/af_plat_inject_int.h"
 #include "plat/af_objc_undef.h"
@@ -92,13 +92,13 @@ bool_t af_plat_is_secure_input(void)
 
 typedef struct af__mac_inj_diag
 {
-  _Atomic uint64 u64MouseEv;
-  _Atomic uint64 u64DragEv;
-  _Atomic uint64 u64ScrollEv;
-  _Atomic uint64 u64KeyEv;
-  _Atomic uint64 u64InjectFail;
-  _Atomic uint64 u64WarnNs;
-  _Atomic uint64 u64AxChkNs;
+  dm_diag_u64_st u64MouseEv;
+  dm_diag_u64_st u64DragEv;
+  dm_diag_u64_st u64ScrollEv;
+  dm_diag_u64_st u64KeyEv;
+  dm_diag_u64_st u64InjectFail;
+  dm_diag_u64_st u64WarnNs;
+  dm_diag_u64_st u64AxChkNs;
 } af__mac_inj_diag_st;
 
 typedef struct af__mac_click_state
@@ -134,13 +134,13 @@ static uint64 g_u64ScrollTimerGen = 0u;
 
 void af_mac_inj_inc_key(void)
 {
-  af_diag_inc(&g_stAfMacInjDiag.u64KeyEv);
+  dm_diag_inc(&g_stAfMacInjDiag.u64KeyEv);
 }
 
 void af_mac_inj_note_fail(dm_in const char *pcOp)
 {
-  af_diag_inc(&g_stAfMacInjDiag.u64InjectFail);
-  if (af_diag_warn_allow(&g_stAfMacInjDiag.u64WarnNs, AF_DIAG_WARN_WIN_NS))
+  dm_diag_inc(&g_stAfMacInjDiag.u64InjectFail);
+  if (dm_diag_warn_allow(&g_stAfMacInjDiag.u64WarnNs, DM_DIAG_WARN_WIN_NS))
   {
     DM_LOG_WARN("mac_inject %s failed (ax=%d)", pcOp, AXIsProcessTrusted() ? 1 : 0);
   }
@@ -148,31 +148,31 @@ void af_mac_inj_note_fail(dm_in const char *pcOp)
 
 void af_mac_inj_check_ax(void)
 {
-  if ((!af_diag_warn_allow(&g_stAfMacInjDiag.u64AxChkNs, AF_DIAG_WARN_WIN_NS)) ||
+  if ((!dm_diag_warn_allow(&g_stAfMacInjDiag.u64AxChkNs, DM_DIAG_WARN_WIN_NS)) ||
       AXIsProcessTrusted())
   { return; }
-  af_diag_inc(&g_stAfMacInjDiag.u64InjectFail);
+  dm_diag_inc(&g_stAfMacInjDiag.u64InjectFail);
   DM_LOG_WARN("mac_inject accessibility permission denied");
 }
 
 void af_plat_inject_diag_read(dm_out af_plat_input_diag_st *pstOut)
 {
   if (NULL == pstOut) { return; }
-  pstOut->u64MouseEv = af_diag_load(&g_stAfMacInjDiag.u64MouseEv);
-  pstOut->u64DragEv = af_diag_load(&g_stAfMacInjDiag.u64DragEv);
-  pstOut->u64ScrollEv = af_diag_load(&g_stAfMacInjDiag.u64ScrollEv);
-  pstOut->u64KeyEv = af_diag_load(&g_stAfMacInjDiag.u64KeyEv);
-  pstOut->u64InjectFail = af_diag_load(&g_stAfMacInjDiag.u64InjectFail);
+  pstOut->u64MouseEv = dm_diag_load(&g_stAfMacInjDiag.u64MouseEv);
+  pstOut->u64DragEv = dm_diag_load(&g_stAfMacInjDiag.u64DragEv);
+  pstOut->u64ScrollEv = dm_diag_load(&g_stAfMacInjDiag.u64ScrollEv);
+  pstOut->u64KeyEv = dm_diag_load(&g_stAfMacInjDiag.u64KeyEv);
+  pstOut->u64InjectFail = dm_diag_load(&g_stAfMacInjDiag.u64InjectFail);
 }
 
 void af_mac_click_state_reset(void)
 {
   DM_LOG_INFO("mac_inject reset: mouse=%llu drag=%llu scroll=%llu kbd=%llu fail=%llu",
-              (unsigned long long)af_diag_load(&g_stAfMacInjDiag.u64MouseEv),
-              (unsigned long long)af_diag_load(&g_stAfMacInjDiag.u64DragEv),
-              (unsigned long long)af_diag_load(&g_stAfMacInjDiag.u64ScrollEv),
-              (unsigned long long)af_diag_load(&g_stAfMacInjDiag.u64KeyEv),
-              (unsigned long long)af_diag_load(&g_stAfMacInjDiag.u64InjectFail));
+              (unsigned long long)dm_diag_load(&g_stAfMacInjDiag.u64MouseEv),
+              (unsigned long long)dm_diag_load(&g_stAfMacInjDiag.u64DragEv),
+              (unsigned long long)dm_diag_load(&g_stAfMacInjDiag.u64ScrollEv),
+              (unsigned long long)dm_diag_load(&g_stAfMacInjDiag.u64KeyEv),
+              (unsigned long long)dm_diag_load(&g_stAfMacInjDiag.u64InjectFail));
   memset(&g_stAfMacClick, 0, sizeof(g_stAfMacClick));
   pthread_mutex_lock(&g_stAfMacScrollMtx);
   g_stAfMacScroll.bActive = DM_FALSE;
@@ -273,7 +273,7 @@ static int64 af__mac_mouse_update_click(dm_in const af_inject_mouse_st *pstEv)
   }
   if (3u == pstEv->u8Kind)
   {
-    af_diag_inc(&g_stAfMacInjDiag.u64DragEv);
+    dm_diag_inc(&g_stAfMacInjDiag.u64DragEv);
     return (g_stAfMacClick.i64DragClick > 0) ? g_stAfMacClick.i64DragClick : 1;
   }
   if (g_stAfMacClick.bHasLast)
@@ -294,7 +294,7 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
   CGEventRef pEv = NULL;
 
   if (NULL == pstEv) { return; }
-  af_diag_inc(&g_stAfMacInjDiag.u64MouseEv);
+  dm_diag_inc(&g_stAfMacInjDiag.u64MouseEv);
   if (1u == pstEv->u8Kind)
   {
     af_mac_inj_check_ax();
@@ -433,7 +433,7 @@ void af_plat_inject_scroll(dm_in int32 i32Dx, dm_in int32 i32Dy, dm_in uint64 u6
   uint64 u64Gen = 0u;
   int64 i64Phase = af__mac_scroll_step(dm_hrtime() / 1000000ULL, u64Flags, &u64Gen);
 
-  af_diag_inc(&g_stAfMacInjDiag.u64ScrollEv);
+  dm_diag_inc(&g_stAfMacInjDiag.u64ScrollEv);
   af__post_scroll_event(i32Dx, i32Dy, u64Flags, i64Phase);
   af__scroll_arm_end_timer(u64Gen);
 }

@@ -3,13 +3,12 @@
  * @file    af_win_os.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   Windows 基础 OS 原语、mbedTLS 线程锁自动注册、主线程队列与 UTF-8 原子文件（W0 基础版，W2 独占扩展）。
+ * @brief   Windows 基础 OS 原语、主线程队列与 UTF-8 原子文件（W0 基础版，W2 独占扩展）。
  ******************************************************************************
  */
 
 #include "af_win_int.h"
 
-#include <mbedtls/threading.h>
 #include <objbase.h>
 #include <sddl.h>
 #include <shellapi.h>
@@ -20,9 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(sizeof(CRITICAL_SECTION) <= 64u, "CRITICAL_SECTION exceeds threading_alt cs_buf");
-
-#define AF_WIN_MEMTAG DM_MEM_TAG_JSON
+#define AF_WIN_MEMTAG AF_TAG_JSON
 
 _Atomic bool_t g_bAfQuitting = DM_FALSE;
 _Atomic bool_t g_bAfQuitRequested = DM_FALSE;
@@ -34,82 +31,18 @@ typedef struct af__win_main_node
   struct af__win_main_node *pstNext;
 } af__win_main_node_st;
 
-static INIT_ONCE g_stMbedOnce = INIT_ONCE_STATIC_INIT;
 static INIT_ONCE g_stMainQOnce = INIT_ONCE_STATIC_INIT;
 static CRITICAL_SECTION g_stMainQMtx;
 static af__win_main_node_st *g_pstMainQHead = NULL;
 static af__win_main_node_st *g_pstMainQTail = NULL;
 static af_plat_ui_hooks_st g_stUiHooks;
 static bool_t g_bHasUiHooks = DM_FALSE;
-static _Atomic uint32 g_u32WinTmpSeq = 0u;
 static _Atomic bool_t g_bWinPowerHeld = DM_FALSE;
 static _Atomic uint32 g_u32WinPowerTid = 0u;
 static INIT_ONCE g_stLocalSysOnce = INIT_ONCE_STATIC_INIT;
 static bool_t g_bIsLocalSystem = DM_FALSE;
 static SRWLOCK g_stDataDirLock = SRWLOCK_INIT;
 static char g_acDataDirOverride[AF_PATH_MAX];
-
-/* ============================ mbedTLS 线程安全层（NB1 闭环） ============================ */
-
-static void af__win_mbedtls_mtx_init(mbedtls_threading_mutex_t *pstMtx)
-{
-  if (NULL == pstMtx) { return; }
-  InitializeCriticalSection((CRITICAL_SECTION *)(void *)pstMtx->cs_buf);
-  pstMtx->is_valid = 1;
-}
-
-static void af__win_mbedtls_mtx_free(mbedtls_threading_mutex_t *pstMtx)
-{
-  if ((NULL == pstMtx) || (0 == pstMtx->is_valid)) { return; }
-  DeleteCriticalSection((CRITICAL_SECTION *)(void *)pstMtx->cs_buf);
-  pstMtx->is_valid = 0;
-}
-
-static int af__win_mbedtls_mtx_lock(mbedtls_threading_mutex_t *pstMtx)
-{
-  if ((NULL == pstMtx) || (0 == pstMtx->is_valid)) { return MBEDTLS_ERR_THREADING_BAD_INPUT_DATA; }
-  EnterCriticalSection((CRITICAL_SECTION *)(void *)pstMtx->cs_buf);
-  return 0;
-}
-
-static int af__win_mbedtls_mtx_unlock(mbedtls_threading_mutex_t *pstMtx)
-{
-  if ((NULL == pstMtx) || (0 == pstMtx->is_valid)) { return MBEDTLS_ERR_THREADING_BAD_INPUT_DATA; }
-  LeaveCriticalSection((CRITICAL_SECTION *)(void *)pstMtx->cs_buf);
-  return 0;
-}
-
-static BOOL CALLBACK af__win_mbedtls_init_cb(PINIT_ONCE pOnce, PVOID pvParam, PVOID *ppvCtx)
-{
-  mbedtls_threading_mutex_t stProbe;
-  (void)pOnce;
-  (void)pvParam;
-  (void)ppvCtx;
-  memset(&stProbe, 0, sizeof(stProbe));
-  mbedtls_mutex_init(&stProbe);
-  if (0 == mbedtls_mutex_lock(&stProbe))
-  {
-    (void)mbedtls_mutex_unlock(&stProbe);
-    mbedtls_mutex_free(&stProbe);
-    return TRUE;
-  }
-  mbedtls_threading_set_alt(af__win_mbedtls_mtx_init, af__win_mbedtls_mtx_free,
-                            af__win_mbedtls_mtx_lock, af__win_mbedtls_mtx_unlock);
-  (void)atexit(mbedtls_threading_free_alt);
-  return TRUE;
-}
-
-void af_win_mbedtls_threading_init_once(void)
-{
-  (void)InitOnceExecuteOnce(&g_stMbedOnce, af__win_mbedtls_init_cb, NULL, NULL);
-}
-
-#ifdef _MSC_VER
-#pragma section(".CRT$XCU", read)
-static void af__win_mbedtls_crt_init(void) { af_win_mbedtls_threading_init_once(); }
-__declspec(allocate(".CRT$XCU")) static void (*const g_pfAfWinMbedInit)(void) =
-    af__win_mbedtls_crt_init;
-#endif
 
 /* ============================ UTF-8 <-> UTF-16 与早期初始化 ============================ */
 
@@ -121,7 +54,7 @@ int af_win_utf8_to_wide(const char *pcUtf8, wchar_t *pwcOut, size_t uCap)
   if ('\0' == pcUtf8[0]) { pwcOut[0] = L'\0'; return DM_SUCCESS; }
   iNeed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, pcUtf8, -1, NULL, 0);
   if (iNeed <= 0) { return DM_INVALID; }
-  if ((size_t)iNeed > uCap) { return DM_TOO_BIG; }
+  if ((size_t)iNeed > uCap) { return AF_ERR_TOO_BIG; }
   if (0 == MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, pcUtf8, -1, pwcOut, (int)uCap))
   {
     return DM_INVALID;
@@ -137,7 +70,7 @@ int af_win_wide_to_utf8(const wchar_t *pwcIn, char *pcOut, size_t uCap)
   if (L'\0' == pwcIn[0]) { pcOut[0] = '\0'; return DM_SUCCESS; }
   iNeed = WideCharToMultiByte(CP_UTF8, 0u, pwcIn, -1, NULL, 0, NULL, NULL);
   if (iNeed <= 0) { return DM_INVALID; }
-  if ((size_t)iNeed > uCap) { return DM_TOO_BIG; }
+  if ((size_t)iNeed > uCap) { return AF_ERR_TOO_BIG; }
   if (0 == WideCharToMultiByte(CP_UTF8, 0u, pwcIn, -1, pcOut, (int)uCap, NULL, NULL))
   {
     return DM_INVALID;
@@ -181,7 +114,6 @@ void af_plat_early_init(int argc, char **argv)
 {
   (void)SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   (void)CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-  af_win_mbedtls_threading_init_once();
   af__win_parse_early_args(argc, argv);
 }
 
@@ -628,142 +560,95 @@ static bool_t af__win_create_private_sd(dm_in bool_t bDir, dm_out PSECURITY_DESC
              : DM_FALSE;
 }
 
+static void af__win_apply_private_sd(dm_in const wchar_t *pwcPath, dm_in bool_t bDir)
+{
+  PSECURITY_DESCRIPTOR pSd = NULL;
+
+  if (af__win_create_private_sd(bDir, &pSd))
+  {
+    (void)SetFileSecurityW(pwcPath,
+                           DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, pSd);
+    LocalFree(pSd);
+  }
+}
+
+static bool_t af__win_utf8_valid(dm_in const char *pcStr)
+{
+  if ((NULL == pcStr) || ('\0' == pcStr[0])) { return DM_FALSE; }
+  return (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, pcStr, -1, NULL, 0) > 0) ? DM_TRUE
+                                                                                      : DM_FALSE;
+}
+
 int af_plat_mkdir_private(const char *pcDir)
 {
   wchar_t awcDir[AF_PATH_MAX];
-  PSECURITY_DESCRIPTOR pSd = NULL;
   int iRc = DM_SUCCESS;
 
   if ((NULL == pcDir) || ('\0' == pcDir[0])) { return DM_INVALID; }
   iRc = af_win_utf8_to_wide(pcDir, awcDir, AF_PATH_MAX);
   if (DM_SUCCESS != iRc) { return iRc; }
-  iRc = dm_fs_mkdirs(pcDir, 0700u);
-  if ((DM_SUCCESS != iRc) && (DM_EXISTS != iRc)) { return iRc; }
-  if (af__win_create_private_sd(DM_TRUE, &pSd))
-  {
-    (void)SetFileSecurityW(awcDir, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                           pSd);
-    LocalFree(pSd);
-  }
+  iRc = dm_fs_mkdir_p(pcDir, 0700);
+  if (DM_SUCCESS != iRc) { return iRc; }
+  af__win_apply_private_sd(awcDir, DM_TRUE);
   return DM_SUCCESS;
 }
 
 int af_plat_write_atomic(const char *pcPath, const void *pvData, size_t uLen)
 {
-  char acTmp[AF_PATH_MAX];
-  wchar_t awcTmp[AF_PATH_MAX];
   wchar_t awcDst[AF_PATH_MAX];
-  PSECURITY_DESCRIPTOR pSd = NULL;
-  SECURITY_ATTRIBUTES stSa;
-  HANDLE hFile = INVALID_HANDLE_VALUE;
-  const uint8 *pu8 = (const uint8 *)pvData;
-  size_t uOff = 0u;
-  uint32 u32Seq = 0u;
-  int iN = 0;
+  int iRc = DM_SUCCESS;
 
-  if ((NULL == pcPath) || ((uLen > 0u) && (NULL == pvData))) { return DM_INVALID; }
-  u32Seq = atomic_fetch_add(&g_u32WinTmpSeq, 1u) + 1u;
-  iN = snprintf(acTmp, sizeof(acTmp), "%s.tmp.%lu.%u", pcPath, (unsigned long)GetCurrentProcessId(),
-                u32Seq);
-  if ((iN <= 0) || ((size_t)iN >= sizeof(acTmp))) { return DM_TOO_BIG; }
-  if ((DM_SUCCESS != af_win_utf8_to_wide(acTmp, awcTmp, AF_PATH_MAX)) ||
-      (DM_SUCCESS != af_win_utf8_to_wide(pcPath, awcDst, AF_PATH_MAX)))
+  if ((NULL == pcPath) || ('\0' == pcPath[0]) || ((uLen > 0u) && (NULL == pvData)))
   {
     return DM_INVALID;
   }
-  memset(&stSa, 0, sizeof(stSa));
-  stSa.nLength = (DWORD)sizeof(stSa);
-  if (af__win_create_private_sd(DM_FALSE, &pSd)) { stSa.lpSecurityDescriptor = pSd; }
-  hFile = CreateFileW(awcTmp, GENERIC_WRITE, 0u, (NULL != pSd) ? &stSa : NULL, CREATE_ALWAYS,
-                      FILE_ATTRIBUTE_NORMAL, NULL);
-  if (NULL != pSd) { LocalFree(pSd); }
-  if (INVALID_HANDLE_VALUE == hFile) { return DM_IO; }
-  while (uOff < uLen)
-  {
-    DWORD dwChunk = ((uLen - uOff) > 0x40000000u) ? 0x40000000u : (DWORD)(uLen - uOff);
-    DWORD dwWritten = 0u;
-    if ((!WriteFile(hFile, pu8 + uOff, dwChunk, &dwWritten, NULL)) || (0u == dwWritten))
-    {
-      (void)CloseHandle(hFile);
-      (void)DeleteFileW(awcTmp);
-      return DM_IO;
-    }
-    uOff += (size_t)dwWritten;
-  }
-  if (!FlushFileBuffers(hFile)) { (void)CloseHandle(hFile); (void)DeleteFileW(awcTmp); return DM_IO; }
-  (void)CloseHandle(hFile);
-  if (!MoveFileExW(awcTmp, awcDst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-  {
-    (void)DeleteFileW(awcTmp);
-    return DM_IO;
-  }
+  iRc = af_win_utf8_to_wide(pcPath, awcDst, AF_PATH_MAX);
+  if (DM_SUCCESS != iRc) { return iRc; }
+  iRc = dm_fs_write_atomic(pcPath, pvData, uLen, 0600);
+  if (DM_SUCCESS != iRc) { return iRc; }
+  af__win_apply_private_sd(awcDst, DM_FALSE);
   return DM_SUCCESS;
 }
 
 int af_plat_read_file(const char *pcPath, size_t uMaxBytes, uint8 **ppu8Out, size_t *puLen)
 {
-  wchar_t awcPath[AF_PATH_MAX];
-  HANDLE hFile = INVALID_HANDLE_VALUE;
-  LARGE_INTEGER stSz;
-  uint8 *pu8Buf = NULL;
-  size_t uTotal = 0u;
-  size_t uOff = 0u;
+  char *pcData = NULL;
   int iRc = DM_SUCCESS;
 
-  if ((NULL == pcPath) || (NULL == ppu8Out) || (NULL == puLen) || (0u == uMaxBytes)) { return DM_INVALID; }
+  if ((NULL == pcPath) || (NULL == ppu8Out) || (NULL == puLen) || (0u == uMaxBytes))
+  {
+    return DM_INVALID;
+  }
   *ppu8Out = NULL;
   *puLen = 0u;
-  iRc = af_win_utf8_to_wide(pcPath, awcPath, AF_PATH_MAX);
+  if (!af__win_utf8_valid(pcPath)) { return DM_INVALID; }
+  iRc = dm_fs_read_file(pcPath, uMaxBytes, &pcData, puLen);
+  if (DM_RANGE == iRc) { return AF_ERR_TOO_BIG; }
   if (DM_SUCCESS != iRc) { return iRc; }
-  hFile = CreateFileW(awcPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-  if (INVALID_HANDLE_VALUE == hFile)
-  {
-    DWORD dwErr = GetLastError();
-    return ((ERROR_FILE_NOT_FOUND == dwErr) || (ERROR_PATH_NOT_FOUND == dwErr)) ? DM_NOT_FOUND : DM_IO;
-  }
-  if ((!GetFileSizeEx(hFile, &stSz)) || (stSz.QuadPart < 0)) { (void)CloseHandle(hFile); return DM_IO; }
-  if ((uint64)stSz.QuadPart > (uint64)uMaxBytes) { (void)CloseHandle(hFile); return DM_TOO_BIG; }
-  uTotal = (size_t)stSz.QuadPart;
-  pu8Buf = (uint8 *)dm_malloc_tag(uTotal + 1u, AF_WIN_MEMTAG);
-  if (NULL == pu8Buf) { (void)CloseHandle(hFile); return DM_ALLOC; }
-  while (uOff < uTotal)
-  {
-    DWORD dwWant = (DWORD)(uTotal - uOff);
-    DWORD dwRead = 0u;
-    if ((!ReadFile(hFile, pu8Buf + uOff, dwWant, &dwRead, NULL)) || (0u == dwRead))
-    {
-      dm_secure_zero(pu8Buf, uTotal + 1u);
-      dm_free_tag(pu8Buf);
-      (void)CloseHandle(hFile);
-      return DM_IO;
-    }
-    uOff += (size_t)dwRead;
-  }
-  pu8Buf[uTotal] = '\0';
-  (void)CloseHandle(hFile);
-  *ppu8Out = pu8Buf;
-  *puLen = uTotal;
+  *ppu8Out = (uint8 *)pcData;
   return DM_SUCCESS;
 }
 
 bool_t af_plat_file_exists(const char *pcPath)
 {
-  wchar_t awcPath[AF_PATH_MAX];
-  if ((NULL == pcPath) || ('\0' == pcPath[0])) { return DM_FALSE; }
-  if (DM_SUCCESS != af_win_utf8_to_wide(pcPath, awcPath, AF_PATH_MAX)) { return DM_FALSE; }
-  return (INVALID_FILE_ATTRIBUTES != GetFileAttributesW(awcPath)) ? DM_TRUE : DM_FALSE;
+  dm_fs_st stReq;
+  int iRc = 0;
+
+  if (!af__win_utf8_valid(pcPath)) { return DM_FALSE; }
+  memset(&stReq, 0, sizeof(stReq));
+  iRc = dm_fs_stat(NULL, &stReq, pcPath, NULL);
+  dm_fs_req_cleanup(&stReq);
+  return (0 == iRc) ? DM_TRUE : DM_FALSE;
 }
 
 int af_plat_file_rename(const char *pcOld, const char *pcNew)
 {
-  wchar_t awcOld[AF_PATH_MAX];
-  wchar_t awcNew[AF_PATH_MAX];
-  if ((NULL == pcOld) || (NULL == pcNew)) { return DM_INVALID; }
-  if ((DM_SUCCESS != af_win_utf8_to_wide(pcOld, awcOld, AF_PATH_MAX)) ||
-      (DM_SUCCESS != af_win_utf8_to_wide(pcNew, awcNew, AF_PATH_MAX)))
-  {
-    return DM_INVALID;
-  }
-  return MoveFileExW(awcOld, awcNew, MOVEFILE_REPLACE_EXISTING) ? DM_SUCCESS : DM_IO;
+  dm_fs_st stReq;
+  int iRc = 0;
+
+  if ((!af__win_utf8_valid(pcOld)) || (!af__win_utf8_valid(pcNew))) { return DM_INVALID; }
+  memset(&stReq, 0, sizeof(stReq));
+  iRc = dm_fs_rename(NULL, &stReq, pcOld, pcNew, NULL);
+  dm_fs_req_cleanup(&stReq);
+  return (0 == iRc) ? DM_SUCCESS : DM_IO;
 }

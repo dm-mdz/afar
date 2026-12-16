@@ -7,8 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_store.h"
 #include "af_ui_ipc.h"
@@ -245,7 +244,7 @@ static gboolean af__win_on_close_req(GtkWindow *pWin, gpointer pvUser)
   atomic_store(&g_bWinVisible, DM_FALSE);
   gtk_widget_set_visible(GTK_WIDGET(pWin), FALSE);
   af__win_schedule_release();
-  (void)dm_queue_post_async(AF_LINK_UI_SETUP_MSG, acClose, (uint32)(sizeof(acClose) - 1u));
+  (void)af_rt_post_async(AF_LINK_UI_SETUP_MSG, acClose, (uint32)(sizeof(acClose) - 1u));
   return TRUE;
 }
 
@@ -311,7 +310,7 @@ static void af__win_on_script_msg(WebKitUserContentManager *pUcm, JSCValue *pVal
   }
   else
   {
-    (void)dm_queue_post_async(AF_LINK_UI_SETUP_MSG, pcBody, (uint32)strlen(pcBody));
+    (void)af_rt_post_async(AF_LINK_UI_SETUP_MSG, pcBody, (uint32)strlen(pcBody));
   }
   g_free(pcBody);
 }

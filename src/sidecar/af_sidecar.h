@@ -9,8 +9,7 @@
 #ifndef AF_SIDECAR_H
 #define AF_SIDECAR_H
 
-#include <dm/module.h>
-#include <dm/type.h>
+#include "base/af_rt.h"
 #include "../af_events.h"
 #include "../plat/af_plat.h"
 
@@ -85,8 +84,8 @@ typedef struct af_sidecar_ops
   uint64 (*pfNowMs)(void);
 } af_sidecar_ops_st;
 
-extern const dm_module_st g_stAfSidecarMod;
-const dm_module_st *af_sidecar_module(void);
+extern const af_rt_module_st g_stAfSidecarMod;
+const af_rt_module_st *af_sidecar_module(void);
 
 /* 纯 C Keep 与错误节流状态机（可直接单测） */
 void af_sc_keep_want(dm_out af_sc_keep_st *pstK, dm_in const char *pcName, dm_in uint64 u64NowMs);

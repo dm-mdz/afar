@@ -19,8 +19,7 @@
 #include <iphlpapi.h>
 #include <windows.h>
 
-#include <dm.h>
-#include <dm/mem.h>
+#include "base/af_rt.h"
 #include "plat/af_plat_usb.h"
 
 #include <ctype.h>
@@ -308,7 +307,7 @@ uint32 af_plat_wired_addrs(dm_out af_wired_addr_st *pastOut, dm_in uint32 u32Cap
   if ((NULL == pastOut) || (0u == u32Cap)) { return 0u; }
   for (u32Try = 0u; u32Try < 3u; u32Try++)
   {
-    pstBuf = (PIP_ADAPTER_ADDRESSES)dm_malloc_tag((size_t)ulLen, DM_MEM_TAG_SOCK);
+    pstBuf = (PIP_ADAPTER_ADDRESSES)dm_malloc_tag((size_t)ulLen, AF_TAG_SOCK);
     if (NULL == pstBuf) { return 0u; }
     ulRet = GetAdaptersAddresses(AF_UNSPEC, ulFlags, NULL, pstBuf, &ulLen);
     if (ERROR_BUFFER_OVERFLOW != ulRet) { break; }

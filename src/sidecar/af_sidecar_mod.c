@@ -13,15 +13,13 @@
 #include "../af_modules.h"
 
 #include <dm.h>
-#include <dm/event.h>
-#include <dm/link.h>
 #include <dm/log.h>
-#include <dm/timer.h>
+#include <dm/mem.h>
 
 #include <stdio.h>
 #include <string.h>
 
-#define AF_SC_MEMTAG DM_MOD_MEMTAG(AF_MOD_SIDECAR, 0u)
+#define AF_SC_MEMTAG AF_MOD_MEMTAG(AF_MOD_SIDECAR, 0u)
 #define AF_SC_TIMER_TAG 0x51DEC401ULL
 
 typedef enum af__sc_main_op
@@ -335,7 +333,7 @@ static void af__sc_main_job_run(dm_io void *pvCtx)
     stDone.iStatus = pstJob->pfScDisconnect(pcTarget, stDone.acErr, sizeof(stDone.acErr));
   }
   dm_free_tag(pstJob);
-  (void)dm_queue_post_async(AF_LINK_SC_MAIN_DONE, &stDone, (uint32)sizeof(stDone));
+  (void)af_rt_post_async(AF_LINK_SC_MAIN_DONE, &stDone, (uint32)sizeof(stDone));
 }
 
 static int af__sc_dispatch_job(dm_in af__sc_main_op_et eOp, dm_in const char *pcName)
@@ -378,7 +376,7 @@ static void af__sc_publish(dm_in af_sc_state_et ePrev, dm_in bool_t bUserDisconn
   {
     snprintf(stEv.acAppeared, sizeof(stEv.acAppeared), "%s", pcAppeared);
   }
-  (void)dm_event_publish(AF_EV_SIDECAR_CHANGED, &stEv, (uint32)sizeof(stEv));
+  (void)af_rt_ev_pub(AF_EV_SIDECAR_CHANGED, &stEv, (uint32)sizeof(stEv));
 }
 
 static void af__sc_log_err(dm_in const char *pcErr, dm_in uint64 u64Now)
@@ -561,16 +559,15 @@ static void af__sc_on_timer_tick(void)
   }
 }
 
-static int af__sc_on_link(void *pvArg)
+static int af__sc_on_link(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af__sc_main_done_st stDone;
 
   if (NULL == pstMsg)
   {
     return DM_SUCCESS;
   }
-  if (DM_SRC_TIMER == pstMsg->u8Src)
+  if (AF_RT_SRC_TIMER == pstMsg->u8Src)
   {
     af__sc_on_timer_tick();
     return DM_SUCCESS;
@@ -601,11 +598,11 @@ static int af__sc_on_link(void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__sc_on_ready(void *pvArg)
+static int af__sc_on_ready(dm_io af_rt_msg_st *pstMsg)
 {
-  (void)pvArg;
-  (void)dm_timer_add(g_u32ScPollMs, g_u32ScPollMs, AF_LINK_SC_MAIN_DONE, AF_SC_TIMER_TAG,
-                     &g_stSc.u32TimerId);
+  (void)pstMsg;
+  (void)af_rt_timer_add(g_u32ScPollMs, g_u32ScPollMs, AF_LINK_SC_MAIN_DONE, AF_SC_TIMER_TAG,
+                        &g_stSc.u32TimerId);
   af__sc_on_timer_tick();
   return DM_SUCCESS;
 }
@@ -618,29 +615,29 @@ static int af__sc_init(void)
   af_sc_err_throttle_init(&g_stSc.stErrThrottle);
   dm_mem_tag_name(AF_SC_MEMTAG, "af_sidecar");
 
-  iRc = dm_link_register_handler(AF_LINK_SC_MAIN_DONE, af__sc_on_link, NULL, NULL);
+  iRc = af_rt_queue_reg(AF_LINK_SC_MAIN_DONE, af__sc_on_link);
   if (DM_SUCCESS != iRc)
   {
     return iRc;
   }
-  return dm_event_subscribe(DM_EV_READY, af__sc_on_ready, NULL, NULL);
+  return af_rt_ev_sub(AF_EV_READY, af__sc_on_ready);
 }
 
-static void af__sc_drain(dm_io dm_drain_st *pstDrain)
+static void af__sc_drain(dm_io af_rt_drain_st *pstDrain)
 {
   (void)pstDrain;
   g_stSc.bDraining = DM_TRUE;
   af_sc_keep_clear(&g_stSc.stKeep);
   if (0u != g_stSc.u32TimerId)
   {
-    (void)dm_timer_cancel(g_stSc.u32TimerId);
+    (void)af_rt_timer_del(g_stSc.u32TimerId);
     g_stSc.u32TimerId = 0u;
   }
 }
 
 static void af__sc_fini(void)
 {
-  (void)dm_event_unsubscribe(DM_EV_READY, af__sc_on_ready);
+  (void)af_rt_ev_unsub(AF_EV_READY, af__sc_on_ready);
   memset(&g_stSc, 0, sizeof(g_stSc));
 }
 
@@ -736,14 +733,13 @@ void af_sidecar_get_diag(dm_out af_sc_diag_st *pstOut)
   }
 }
 
-const dm_module_st g_stAfSidecarMod = {.u16ModID = AF_MOD_SIDECAR,
-                                       .pcName = "af_sidecar",
-                                       .pfInit = af__sc_init,
-                                       .pfDrain = af__sc_drain,
-                                       .pfFini = af__sc_fini,
-                                       .pastErrMap = NULL};
+const af_rt_module_st g_stAfSidecarMod = {.u16ModID = AF_MOD_SIDECAR,
+                                          .pcName = "af_sidecar",
+                                          .pfInit = af__sc_init,
+                                          .pfDrain = af__sc_drain,
+                                          .pfFini = af__sc_fini};
 
-const dm_module_st *af_sidecar_module(void)
+const af_rt_module_st *af_sidecar_module(void)
 {
   return &g_stAfSidecarMod;
 }

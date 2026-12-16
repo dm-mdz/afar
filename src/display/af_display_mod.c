@@ -15,15 +15,12 @@
 #include "../af_store.h"
 
 #include <dm.h>
-#include <dm/event.h>
-#include <dm/link.h>
 #include <dm/log.h>
-#include <dm/timer.h>
 
 #include <stdio.h>
 #include <string.h>
 
-#define AF_DISP_MEMTAG            DM_MOD_MEMTAG(AF_MOD_DISPLAY, 0u)
+#define AF_DISP_MEMTAG            AF_MOD_MEMTAG(AF_MOD_DISPLAY, 0u)
 #define AF_DISP_TIMER_TAG         0xD1590001ULL
 #define AF_DISP_VD_WAIT_TAG       0xD1590002ULL
 #define AF_FOLLOW_ESC_COOLDOWN_MS 5000ULL
@@ -163,7 +160,7 @@ static void af__disp_release_drain(void)
   {
     int iH = g_stDisp.iDrainHold;
     g_stDisp.iDrainHold = 0;
-    dm_drain_release(iH);
+    af_rt_drain_release(iH);
   }
 }
 
@@ -192,7 +189,7 @@ static void af__disp_publish_source(uint32 source)
   stEv.i32VdX = g_stDisp.i32VdX; stEv.i32VdY = g_stDisp.i32VdY;
   stEv.u32LayoutGen = g_stDisp.u32LayoutGen; stEv.u32DirectSourceId = source;
   stEv.u64EmitNs = dm_hrtime(); g_stDisp.u32PublishedSource = source;
-  (void)dm_event_publish(AF_EV_DISPLAY_CHANGED, &stEv, (uint32)sizeof(stEv));
+  (void)af_rt_ev_pub(AF_EV_DISPLAY_CHANGED, &stEv, (uint32)sizeof(stEv));
   g_stDisp.bEvPublishedOnce = DM_TRUE;
 }
 
@@ -601,9 +598,8 @@ static void af__disp_done_scale(dm_in const af__disp_main_done_st *pstDone)
   af__disp_publish_changed();
 }
 
-static int af__disp_on_main_done(void *pvArg)
+static int af__disp_on_main_done(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af__disp_main_done_st stDone;
 
   if ((NULL == pstMsg) || (pstMsg->u32Len < sizeof(stDone)) || (NULL == pstMsg->pu8Data)) { return DM_SUCCESS; }
@@ -620,9 +616,8 @@ static int af__disp_on_main_done(void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__disp_on_reconf(void *pvArg)
+static int af__disp_on_reconf(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   if (af__disp_direct_is_waiting())
   {
     (void)af__disp_direct_poll_wait();
@@ -634,9 +629,8 @@ static int af__disp_on_reconf(void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__disp_on_sidecar_ev(void *pvArg)
+static int af__disp_on_sidecar_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af_ev_sidecar_st stEv;
   uint64 u64Now = af__disp_ops()->pfNowMs();
 
@@ -658,11 +652,11 @@ static int af__disp_on_sidecar_ev(void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__disp_on_ready(void *pvArg)
+static int af__disp_on_ready(dm_io af_rt_msg_st *pstMsg)
 {
   const af_state_st *pstS = af_store_state();
   const af_display_ops_st *pstOps = af__disp_ops();
-  (void)pvArg;
+  (void)pstMsg;
 
   if (pstS->bHasDeskMode)
   {
@@ -670,7 +664,7 @@ static int af__disp_on_ready(void *pvArg)
                        pstS->au32DeskMode[2], pstS->au32DeskMode[3]);
   }
   pstOps->pfDispWatchStart(AF_LINK_DISP_RECONF);
-  (void)dm_timer_add(g_u32DispTickMs, g_u32DispTickMs, AF_LINK_DISP_RECONF, AF_DISP_TIMER_TAG, &g_stDisp.u32TimerId);
+  (void)af_rt_timer_add(g_u32DispTickMs, g_u32DispTickMs, AF_LINK_DISP_RECONF, AF_DISP_TIMER_TAG, &g_stDisp.u32TimerId);
   af__disp_reconcile();
   return DM_SUCCESS;
 }
@@ -684,34 +678,34 @@ static int af__disp_init(void)
   af_phys_guard_init(&g_stDisp.stGuard);
   af_desk_init(&g_stDisp.stDesk);
   dm_mem_tag_name(AF_DISP_MEMTAG, "af_display");
-  iRc = dm_link_register_handler(AF_LINK_DISP_MAIN_DONE, af__disp_on_main_done, NULL, NULL);
+  iRc = af_rt_queue_reg(AF_LINK_DISP_MAIN_DONE, af__disp_on_main_done);
   if (DM_SUCCESS != iRc) { return iRc; }
-  iRc = dm_link_register_handler(AF_LINK_DISP_RECONF, af__disp_on_reconf, NULL, NULL);
+  iRc = af_rt_queue_reg(AF_LINK_DISP_RECONF, af__disp_on_reconf);
   if (DM_SUCCESS != iRc) { return iRc; }
   iRc = af_phys_ui_register(&g_stDisp.stGuard);
   if (DM_SUCCESS != iRc) { return iRc; }
   iRc = af__disp_layout_init();
   if (DM_SUCCESS != iRc) { return iRc; }
-  iRc = dm_event_subscribe(DM_EV_READY, af__disp_on_ready, NULL, NULL);
+  iRc = af_rt_ev_sub(AF_EV_READY, af__disp_on_ready);
   if (DM_SUCCESS != iRc) { return iRc; }
-  return dm_event_subscribe(AF_EV_SIDECAR_CHANGED, af__disp_on_sidecar_ev, NULL, NULL);
+  return af_rt_ev_sub(AF_EV_SIDECAR_CHANGED, af__disp_on_sidecar_ev);
 }
 
-static void af__disp_drain(dm_io dm_drain_st *pstDrain)
+static void af__disp_drain(dm_io af_rt_drain_st *pstDrain)
 {
   const af_display_ops_st *pstOps = af__disp_ops();
   bool_t bLaySave = DM_FALSE;
 
   g_stDisp.bDraining = DM_TRUE;
   af__disp_cancel_vd_wait();
-  af__disp_fire_direct_cb(DM_SHUTTING_DOWN);
+  af__disp_fire_direct_cb(AF_ERR_SHUTTING_DOWN);
   bLaySave = af__disp_layout_drain();
-  if (0u != g_stDisp.u32TimerId) { (void)dm_timer_cancel(g_stDisp.u32TimerId); g_stDisp.u32TimerId = 0u; }
+  if (0u != g_stDisp.u32TimerId) { (void)af_rt_timer_del(g_stDisp.u32TimerId); g_stDisp.u32TimerId = 0u; }
   pstOps->pfDispWatchStop();
   if ((0u != g_stDisp.u64VdHandle) || g_stDisp.bVdCreateInflight || g_stDisp.bVdDestroyInflight ||
       g_stDisp.bScaleBusy || g_stDisp.bLayoutBusy || bLaySave)
   {
-    g_stDisp.iDrainHold = dm_drain_hold(pstDrain);
+    g_stDisp.iDrainHold = af_rt_drain_hold(pstDrain);
     if ((!g_stDisp.bVdCreateInflight) && (!g_stDisp.bVdDestroyInflight) && (!g_stDisp.bScaleBusy) &&
         (!g_stDisp.bLayoutBusy) && (0u != g_stDisp.u64VdHandle))
     {
@@ -723,8 +717,8 @@ static void af__disp_drain(dm_io dm_drain_st *pstDrain)
 static void af__disp_fini(void)
 {
   af__disp_layout_fini();
-  (void)dm_event_unsubscribe(AF_EV_SIDECAR_CHANGED, af__disp_on_sidecar_ev);
-  (void)dm_event_unsubscribe(DM_EV_READY, af__disp_on_ready);
+  (void)af_rt_ev_unsub(AF_EV_SIDECAR_CHANGED, af__disp_on_sidecar_ev);
+  (void)af_rt_ev_unsub(AF_EV_READY, af__disp_on_ready);
   af__disp_direct_reset();
   memset(&g_stDisp, 0, sizeof(g_stDisp));
   af_display_phys_reset();
@@ -791,8 +785,8 @@ void af_display_set_anti_unplug(dm_in bool_t bEnable) { af_store_state_mut()->bA
 void af_display_hold(dm_in uint64 u64UntilMs) { g_stDisp.bHoldSet = (0u != u64UntilMs) ? DM_TRUE : DM_FALSE; g_stDisp.u64HoldUntilMs = u64UntilMs; }
 void af_display_reconcile_now(void) { af__disp_reconcile(); }
 
-const dm_module_st g_stAfDisplayMod = {.u16ModID = AF_MOD_DISPLAY, .pcName = "af_display",
-                                       .pfInit = af__disp_init,    .pfDrain = af__disp_drain,
-                                       .pfFini = af__disp_fini,    .pastErrMap = NULL};
+const af_rt_module_st g_stAfDisplayMod = {.u16ModID = AF_MOD_DISPLAY, .pcName = "af_display",
+                                          .pfInit = af__disp_init,    .pfDrain = af__disp_drain,
+                                          .pfFini = af__disp_fini};
 
-const dm_module_st *af_display_module(void) { return &g_stAfDisplayMod; }
+const af_rt_module_st *af_display_module(void) { return &g_stAfDisplayMod; }

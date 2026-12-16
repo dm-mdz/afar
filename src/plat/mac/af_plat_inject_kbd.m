@@ -19,8 +19,10 @@
 #import <IOKit/IOKitLib.h>
 #import <IOKit/hidsystem/IOHIDLib.h>
 #import <IOKit/hidsystem/IOHIDParameter.h>
+#import <IOKit/hidsystem/IOLLEvent.h>
 
 #include <pthread.h>
+#include <string.h>
 
 /* ============================ USB HID Page 0x07 -> macOS kVK_* ============================ */
 /* 存储 (kVK_* + 1)，未定义槽位自动零初始化为 0（映射返回 -1），零 GCC 扩展与覆盖警告 */
@@ -101,14 +103,42 @@ int af_plat_hid_to_vk(dm_in uint16 u16HidUsage)
 typedef void (*af_mac_key_ev_hook_fn)(dm_in uint16 u16Vk, dm_in bool_t bDown, dm_in uint64 u64Flags,
                                       dm_in bool_t bFlagsChanged);
 
+#define AF_MAC_PHYS_MOD_LCTRL    0x01u
+#define AF_MAC_PHYS_MOD_LSHIFT   0x02u
+#define AF_MAC_PHYS_MOD_LOPT     0x04u
+#define AF_MAC_PHYS_MOD_LCMD     0x08u
+#define AF_MAC_PHYS_MOD_RCTRL    0x10u
+#define AF_MAC_PHYS_MOD_RSHIFT   0x20u
+#define AF_MAC_PHYS_MOD_ROPT     0x40u
+#define AF_MAC_PHYS_MOD_RCMD     0x80u
+#define AF_MAC_PHYS_MOD_CMD_PAIR (AF_MAC_PHYS_MOD_LCMD | AF_MAC_PHYS_MOD_RCMD)
+
 static pthread_mutex_t g_stAfMacModMtx = PTHREAD_MUTEX_INITIALIZER;
 static uint8 g_u8MacHeldModMask = 0u;
 static af_mac_key_ev_hook_fn g_pfMacKeyHook = NULL;
+static af_mac_synth_ev_hook_fn g_pfMacSynthHook = NULL;
+static bool_t g_bMacPhysModOverride = DM_FALSE;
+static uint8 g_u8MacPhysModOverride = 0u;
 
 void af_mac_inject_set_key_hook(dm_in af_mac_key_ev_hook_fn pfHook)
 {
   pthread_mutex_lock(&g_stAfMacModMtx);
   g_pfMacKeyHook = pfHook;
+  pthread_mutex_unlock(&g_stAfMacModMtx);
+}
+
+void af_mac_inject_set_synth_hook(dm_in af_mac_synth_ev_hook_fn pfHook)
+{
+  pthread_mutex_lock(&g_stAfMacModMtx);
+  g_pfMacSynthHook = pfHook;
+  pthread_mutex_unlock(&g_stAfMacModMtx);
+}
+
+void af_mac_inject_set_phys_mod_override(dm_in bool_t bEnable, dm_in uint8 u8Mask)
+{
+  pthread_mutex_lock(&g_stAfMacModMtx);
+  g_bMacPhysModOverride = bEnable;
+  g_u8MacPhysModOverride = u8Mask;
   pthread_mutex_unlock(&g_stAfMacModMtx);
 }
 
@@ -416,4 +446,199 @@ void af_plat_inject_unicode(dm_in const uint16 *pu16Units, dm_in size_t uCount)
       i += uStep;
     }
   }
+}
+
+/* ============================ 私有源成对修饰快捷键合成（AF-100） ============================ */
+
+static uint8 af__read_hid_phys_mod_mask(void)
+{
+  static const struct
+  {
+    uint16 u16Vk;
+    uint8 u8Bit;
+  } kKeys[8] = {
+      {kVK_Control, AF_MAC_PHYS_MOD_LCTRL},      {kVK_Shift, AF_MAC_PHYS_MOD_LSHIFT},
+      {kVK_Option, AF_MAC_PHYS_MOD_LOPT},        {kVK_Command, AF_MAC_PHYS_MOD_LCMD},
+      {kVK_RightControl, AF_MAC_PHYS_MOD_RCTRL}, {kVK_RightShift, AF_MAC_PHYS_MOD_RSHIFT},
+      {kVK_RightOption, AF_MAC_PHYS_MOD_ROPT},   {kVK_RightCommand, AF_MAC_PHYS_MOD_RCMD},
+  };
+  bool_t bOv = DM_FALSE;
+  uint8 u8Mask = 0u;
+  size_t i = 0u;
+
+  pthread_mutex_lock(&g_stAfMacModMtx);
+  bOv = g_bMacPhysModOverride;
+  u8Mask = g_u8MacPhysModOverride;
+  pthread_mutex_unlock(&g_stAfMacModMtx);
+  if (bOv) { return u8Mask; }
+  u8Mask = 0u;
+  for (i = 0u; i < 8u; i++)
+  {
+    if (CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, (CGKeyCode)kKeys[i].u16Vk))
+    {
+      u8Mask = (uint8)(u8Mask | kKeys[i].u8Bit);
+    }
+  }
+  return u8Mask;
+}
+
+static uint64 af__cg_flags_from_phys_mask(dm_in uint8 u8Mask)
+{
+  uint64 u64Flags = 0u;
+
+  if (0u != (u8Mask & AF_MAC_PHYS_MOD_LCTRL))
+  { u64Flags |= ((uint64)kCGEventFlagMaskControl | (uint64)NX_DEVICELCTLKEYMASK); }
+  if (0u != (u8Mask & AF_MAC_PHYS_MOD_RCTRL))
+  { u64Flags |= ((uint64)kCGEventFlagMaskControl | (uint64)NX_DEVICERCTLKEYMASK); }
+  if (0u != (u8Mask & AF_MAC_PHYS_MOD_LSHIFT))
+  { u64Flags |= ((uint64)kCGEventFlagMaskShift | (uint64)NX_DEVICELSHIFTKEYMASK); }
+  if (0u != (u8Mask & AF_MAC_PHYS_MOD_RSHIFT))
+  { u64Flags |= ((uint64)kCGEventFlagMaskShift | (uint64)NX_DEVICERSHIFTKEYMASK); }
+  if (0u != (u8Mask & AF_MAC_PHYS_MOD_LOPT))
+  { u64Flags |= ((uint64)kCGEventFlagMaskAlternate | (uint64)NX_DEVICELALTKEYMASK); }
+  if (0u != (u8Mask & AF_MAC_PHYS_MOD_ROPT))
+  { u64Flags |= ((uint64)kCGEventFlagMaskAlternate | (uint64)NX_DEVICERALTKEYMASK); }
+  if (0u != (u8Mask & AF_MAC_PHYS_MOD_LCMD))
+  { u64Flags |= ((uint64)kCGEventFlagMaskCommand | (uint64)NX_DEVICELCMDKEYMASK); }
+  if (0u != (u8Mask & AF_MAC_PHYS_MOD_RCMD))
+  { u64Flags |= ((uint64)kCGEventFlagMaskCommand | (uint64)NX_DEVICERCMDKEYMASK); }
+  return u64Flags;
+}
+
+static void af__post_synth_key_ev(dm_in CGEventSourceRef pSrc, dm_in CGKeyCode u16Vk,
+                                  dm_in bool_t bDown, dm_in uint64 u64Flags,
+                                  dm_in bool_t bFlagsChanged)
+{
+  af_mac_synth_ev_hook_fn pfHook = NULL;
+  CGEventRef pEv = NULL;
+
+  pthread_mutex_lock(&g_stAfMacModMtx);
+  pfHook = g_pfMacSynthHook;
+  pthread_mutex_unlock(&g_stAfMacModMtx);
+  if (NULL != pfHook)
+  {
+    af_mac_synth_ev_info_st stInfo;
+    CGEventSourceStateID eSid = (NULL != pSrc) ? CGEventSourceGetSourceStateID(pSrc)
+                                               : kCGEventSourceStateCombinedSessionState;
+    memset(&stInfo, 0, sizeof(stInfo));
+    stInfo.u16Vk = (uint16)u16Vk;
+    stInfo.bDown = bDown;
+    stInfo.bFlagsChanged = bFlagsChanged;
+    stInfo.bPrivateSrc = ((NULL != pSrc) &&
+                          (kCGEventSourceStateHIDSystemState != eSid) &&
+                          (kCGEventSourceStateCombinedSessionState != eSid))
+                             ? DM_TRUE
+                             : DM_FALSE;
+    stInfo.u32Tap = (uint32)kCGSessionEventTap;
+    stInfo.u64Flags = u64Flags;
+    pfHook(&stInfo);
+    return;
+  }
+  pEv = CGEventCreateKeyboardEvent(pSrc, u16Vk, bDown ? true : false);
+  if (NULL == pEv)
+  {
+    af_mac_inj_note_fail("zoom_key");
+    return;
+  }
+  if (bFlagsChanged) { CGEventSetType(pEv, kCGEventFlagsChanged); }
+  CGEventSetFlags(pEv, (CGEventFlags)u64Flags);
+  CGEventPost(kCGSessionEventTap, pEv);
+  CFRelease(pEv);
+}
+
+void af_mac_post_cmd_key_repeat(dm_in uint16 u16Vk, dm_in int32 i32Cnt)
+{
+  bool_t bHasHook = DM_FALSE;
+  CGEventSourceRef pSrc = NULL;
+  uint8 u8PhysBefore = 0u, u8AddedCmd = 0u, u8KeyCmdMask = 0u;
+  bool_t bHadPhysCmd = DM_FALSE;
+  uint64 u64KeyFlags = 0u;
+  int32 i = 0;
+
+  if (i32Cnt <= 0) { return; }
+  if (i32Cnt > 4) { i32Cnt = 4; }
+  pthread_mutex_lock(&g_stAfMacModMtx);
+  bHasHook = (NULL != g_pfMacSynthHook) ? DM_TRUE : DM_FALSE;
+  pthread_mutex_unlock(&g_stAfMacModMtx);
+  af_mac_inj_inc_key();
+  if (!bHasHook) { af_mac_inj_check_ax(); }
+
+  pSrc = CGEventSourceCreate(kCGEventSourceStatePrivate);
+  u8PhysBefore = af__read_hid_phys_mod_mask();
+  bHadPhysCmd = (0u != (u8PhysBefore & AF_MAC_PHYS_MOD_CMD_PAIR)) ? DM_TRUE : DM_FALSE;
+  u8AddedCmd = bHadPhysCmd ? 0u : AF_MAC_PHYS_MOD_LCMD;
+  u8KeyCmdMask = bHadPhysCmd ? (uint8)(u8PhysBefore & AF_MAC_PHYS_MOD_CMD_PAIR)
+                             : AF_MAC_PHYS_MOD_LCMD;
+  u64KeyFlags = af__cg_flags_from_phys_mask(u8KeyCmdMask);
+
+  if (0u != u8AddedCmd)
+  {
+    uint64 u64DownFlags = af__cg_flags_from_phys_mask((uint8)(u8PhysBefore | AF_MAC_PHYS_MOD_LCMD));
+    af__post_synth_key_ev(pSrc, (CGKeyCode)kVK_Command, DM_TRUE, u64DownFlags, DM_TRUE);
+  }
+  for (i = 0; i < i32Cnt; i++)
+  {
+    af__post_synth_key_ev(pSrc, (CGKeyCode)u16Vk, DM_TRUE, u64KeyFlags, DM_FALSE);
+    af__post_synth_key_ev(pSrc, (CGKeyCode)u16Vk, DM_FALSE, u64KeyFlags, DM_FALSE);
+  }
+  /* 有意偏离 Yiwei 的 u8PhysAfter 跳过逻辑：Yiwei 面向 holdMs 级按键窗口，而此处为 0us 连发
+   * 微秒窗（小 3~4 个数量级）；实证重读 HIDSystemState 会被在途状态误导而漏发配对 Up 致真卡键。
+   * 私有源在 SessionTap 补发伪 Up 不会污染 HIDSystemState，用户若真的按着实体键，下一次真实
+   * 键盘事件自带真 flags 自动自愈，故末尾无条件按 u8PhysBefore 成对抬起。 */
+  if (0u != u8AddedCmd)
+  {
+    uint64 u64UpFlags = af__cg_flags_from_phys_mask(u8PhysBefore);
+    af__post_synth_key_ev(pSrc, (CGKeyCode)kVK_Command, DM_FALSE, u64UpFlags, DM_TRUE);
+  }
+  if (NULL != pSrc) { CFRelease(pSrc); }
+}
+
+static void af__post_synth_move_ev(dm_in CGEventSourceRef pSrc, dm_in double dX, dm_in double dY)
+{
+  af_mac_synth_ev_hook_fn pfHook = NULL;
+  CGEventRef pEv = NULL;
+
+  pthread_mutex_lock(&g_stAfMacModMtx);
+  pfHook = g_pfMacSynthHook;
+  pthread_mutex_unlock(&g_stAfMacModMtx);
+  if (NULL != pfHook)
+  {
+    af_mac_synth_ev_info_st stInfo;
+    CGEventSourceStateID eSid = (NULL != pSrc) ? CGEventSourceGetSourceStateID(pSrc)
+                                               : kCGEventSourceStateCombinedSessionState;
+    memset(&stInfo, 0, sizeof(stInfo));
+    stInfo.bMouseMove = DM_TRUE;
+    stInfo.bPrivateSrc = ((NULL != pSrc) &&
+                          (kCGEventSourceStateHIDSystemState != eSid) &&
+                          (kCGEventSourceStateCombinedSessionState != eSid))
+                             ? DM_TRUE
+                             : DM_FALSE;
+    stInfo.u32Tap = (uint32)kCGSessionEventTap;
+    stInfo.u64Flags = 0u;
+    stInfo.dX = dX;
+    stInfo.dY = dY;
+    pfHook(&stInfo);
+    return;
+  }
+  pEv = CGEventCreateMouseEvent(pSrc, kCGEventMouseMoved, CGPointMake(dX, dY), kCGMouseButtonLeft);
+  if (NULL == pEv)
+  {
+    af_mac_inj_note_fail("zoom_move");
+    return;
+  }
+  CGEventSetFlags(pEv, (CGEventFlags)0);
+  CGEventPost(kCGSessionEventTap, pEv);
+  CFRelease(pEv);
+}
+
+void af_mac_post_zoom(dm_in double dX, dm_in double dY, dm_in int32 i32Steps)
+{
+  CGEventSourceRef pSrc = NULL;
+
+  if (0 == i32Steps) { return; }
+  pSrc = CGEventSourceCreate(kCGEventSourceStatePrivate);
+  af__post_synth_move_ev(pSrc, dX, dY);
+  if (NULL != pSrc) { CFRelease(pSrc); }
+  af_mac_post_cmd_key_repeat((i32Steps > 0) ? (uint16)kVK_ANSI_Equal : (uint16)kVK_ANSI_Minus,
+                             (i32Steps > 0) ? i32Steps : -i32Steps);
 }

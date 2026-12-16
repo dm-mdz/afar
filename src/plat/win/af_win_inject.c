@@ -11,7 +11,7 @@
 
 #include "af_win_int.h"
 #include "af_direct_proto.h"
-#include "base/af_diag.h"
+#include <dm/diag.h>
 
 #include <math.h>
 #include <string.h>
@@ -99,13 +99,13 @@ static const uint16 g_au16WinHidMap[256] = {
 
 typedef struct af__win_inj_diag
 {
-  _Atomic uint64 u64MouseEv;
-  _Atomic uint64 u64DragEv;
-  _Atomic uint64 u64ScrollEv;
-  _Atomic uint64 u64KeyEv;
-  _Atomic uint64 u64InjectFail;
-  _Atomic uint64 u64FailWarnNs;
-  _Atomic uint64 u64L3UntilNs;
+  dm_diag_u64_st u64MouseEv;
+  dm_diag_u64_st u64DragEv;
+  dm_diag_u64_st u64ScrollEv;
+  dm_diag_u64_st u64KeyEv;
+  dm_diag_u64_st u64InjectFail;
+  dm_diag_u64_st u64FailWarnNs;
+  dm_diag_u64_st u64L3UntilNs;
 } af__win_inj_diag_st;
 
 static af__win_inj_diag_st g_stWinInjDiag;
@@ -145,11 +145,11 @@ void af_win_inject_set_vdesk_override(dm_in bool_t bEnable, dm_in const int32 ai
 
 static void af__win_inj_log_summary(dm_in const char *pcTag)
 {
-  uint64 u64Mouse = af_diag_load(&g_stWinInjDiag.u64MouseEv);
-  uint64 u64Drag = af_diag_load(&g_stWinInjDiag.u64DragEv);
-  uint64 u64Scroll = af_diag_load(&g_stWinInjDiag.u64ScrollEv);
-  uint64 u64Kbd = af_diag_load(&g_stWinInjDiag.u64KeyEv);
-  uint64 u64Fail = af_diag_load(&g_stWinInjDiag.u64InjectFail);
+  uint64 u64Mouse = dm_diag_load(&g_stWinInjDiag.u64MouseEv);
+  uint64 u64Drag = dm_diag_load(&g_stWinInjDiag.u64DragEv);
+  uint64 u64Scroll = dm_diag_load(&g_stWinInjDiag.u64ScrollEv);
+  uint64 u64Kbd = dm_diag_load(&g_stWinInjDiag.u64KeyEv);
+  uint64 u64Fail = dm_diag_load(&g_stWinInjDiag.u64InjectFail);
 
   if ((u64Mouse > 0ULL) || (u64Drag > 0ULL) || (u64Scroll > 0ULL) || (u64Kbd > 0ULL) ||
       (u64Fail > 0ULL))
@@ -163,13 +163,13 @@ static void af__win_inj_log_summary(dm_in const char *pcTag)
 
 static void af__win_inj_diag_clear(void)
 {
-  atomic_store_explicit(&g_stWinInjDiag.u64MouseEv, 0ULL, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinInjDiag.u64DragEv, 0ULL, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinInjDiag.u64ScrollEv, 0ULL, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinInjDiag.u64KeyEv, 0ULL, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinInjDiag.u64InjectFail, 0ULL, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinInjDiag.u64FailWarnNs, 0ULL, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinInjDiag.u64L3UntilNs, 0ULL, memory_order_relaxed);
+  dm_diag_store(&g_stWinInjDiag.u64MouseEv, 0ULL);
+  dm_diag_store(&g_stWinInjDiag.u64DragEv, 0ULL);
+  dm_diag_store(&g_stWinInjDiag.u64ScrollEv, 0ULL);
+  dm_diag_store(&g_stWinInjDiag.u64KeyEv, 0ULL);
+  dm_diag_store(&g_stWinInjDiag.u64InjectFail, 0ULL);
+  dm_diag_store(&g_stWinInjDiag.u64FailWarnNs, 0ULL);
+  dm_diag_store(&g_stWinInjDiag.u64L3UntilNs, 0ULL);
 }
 
 void af_win_inject_reset_state(void)
@@ -256,8 +256,8 @@ static UINT af__win_send_input(dm_in UINT uCount, dm_io INPUT *pstInputs)
   }
   if (uSent < uCount)
   {
-    af_diag_inc(&g_stWinInjDiag.u64InjectFail);
-    if (af_diag_warn_allow(&g_stWinInjDiag.u64FailWarnNs, AF_DIAG_WARN_WIN_NS))
+    dm_diag_inc(&g_stWinInjDiag.u64InjectFail);
+    if (dm_diag_warn_allow(&g_stWinInjDiag.u64FailWarnNs, DM_DIAG_WARN_WIN_NS))
     {
       DM_LOG_WARN("SendInput failed sent=%u/%u err=%lu", (unsigned)uSent, (unsigned)uCount,
                   (unsigned long)GetLastError());
@@ -343,9 +343,9 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
   UINT uCnt = 0u;
 
   if (NULL == pstEv) { return; }
-  af_diag_inc(&g_stWinInjDiag.u64MouseEv);
-  if (3u == pstEv->u8Kind) { af_diag_inc(&g_stWinInjDiag.u64DragEv); }
-  if (af_diag_l3_enabled(&g_stWinInjDiag.u64L3UntilNs) &&
+  dm_diag_inc(&g_stWinInjDiag.u64MouseEv);
+  if (3u == pstEv->u8Kind) { dm_diag_inc(&g_stWinInjDiag.u64DragEv); }
+  if (dm_diag_l3_enabled(&g_stWinInjDiag.u64L3UntilNs) &&
       ((1u == pstEv->u8Kind) || (2u == pstEv->u8Kind)))
   {
     DM_LOG_INFO("win_inject trace mouse kind=%u btn=%u pos=(%.1f,%.1f)", (unsigned)pstEv->u8Kind,
@@ -455,7 +455,7 @@ void af_plat_inject_scroll(dm_in int32 i32Dx, dm_in int32 i32Dy, dm_in uint64 u6
   }
   if (uCnt > 0u)
   {
-    af_diag_inc(&g_stWinInjDiag.u64ScrollEv);
+    dm_diag_inc(&g_stWinInjDiag.u64ScrollEv);
     (void)af__win_send_input(uCnt, astIn);
   }
 }
@@ -506,7 +506,7 @@ void af_plat_inject_key(dm_in uint16 u16HidUsage, dm_in bool_t bDown, dm_io uint
   UINT uCnt = 0u;
 
   if (af_plat_hid_to_vk(u16HidUsage) < 0) { return; }
-  af_diag_inc(&g_stWinInjDiag.u64KeyEv);
+  dm_diag_inc(&g_stWinInjDiag.u64KeyEv);
   if ((u16HidUsage >= AF_HID_KEY_LCTRL) && (u16HidUsage <= AF_HID_KEY_RGUI))
   {
     uint8 u8Idx = (uint8)(u16HidUsage - AF_HID_KEY_LCTRL);
@@ -578,7 +578,7 @@ void af_plat_inject_unicode(dm_in const uint16 *pu16Units, dm_in size_t uCount)
   size_t uOff = 0u;
 
   if ((NULL == pu16Units) || (0u == uCount)) { return; }
-  af_diag_inc(&g_stWinInjDiag.u64KeyEv);
+  dm_diag_inc(&g_stWinInjDiag.u64KeyEv);
   while (uOff < uCount)
   {
     INPUT astIn[AF_WIN_UNI_CHUNK_MAX * 2u];
@@ -733,12 +733,12 @@ void af_plat_input_diag_get(dm_out af_plat_input_diag_st *pstOut)
     return;
   }
   memset(pstOut, 0, sizeof(*pstOut));
-  pstOut->u64MouseEv = af_diag_load(&g_stWinInjDiag.u64MouseEv);
-  pstOut->u64DragEv = af_diag_load(&g_stWinInjDiag.u64DragEv);
-  pstOut->u64ScrollEv = af_diag_load(&g_stWinInjDiag.u64ScrollEv);
-  pstOut->u64KeyEv = af_diag_load(&g_stWinInjDiag.u64KeyEv);
-  pstOut->u64InjectFail = af_diag_load(&g_stWinInjDiag.u64InjectFail);
-  pstOut->bTraceActive = af_diag_l3_enabled(&g_stWinInjDiag.u64L3UntilNs);
+  pstOut->u64MouseEv = dm_diag_load(&g_stWinInjDiag.u64MouseEv);
+  pstOut->u64DragEv = dm_diag_load(&g_stWinInjDiag.u64DragEv);
+  pstOut->u64ScrollEv = dm_diag_load(&g_stWinInjDiag.u64ScrollEv);
+  pstOut->u64KeyEv = dm_diag_load(&g_stWinInjDiag.u64KeyEv);
+  pstOut->u64InjectFail = dm_diag_load(&g_stWinInjDiag.u64InjectFail);
+  pstOut->bTraceActive = dm_diag_l3_enabled(&g_stWinInjDiag.u64L3UntilNs);
   af_win_touch_diag_get(&stTouch);
   pstOut->u64TouchEv += stTouch.u64TouchEv;
   pstOut->u64InjectFail += stTouch.u64InjectFail;
@@ -748,14 +748,14 @@ int af_plat_trace_set(dm_in const char *pcTarget, dm_in uint32 u32Sec)
 {
   if ((NULL == pcTarget) || (0 == strcmp(pcTarget, "off")))
   {
-    af_diag_l3_arm(&g_stWinInjDiag.u64L3UntilNs, 0u);
+    dm_diag_l3_arm(&g_stWinInjDiag.u64L3UntilNs, 0u);
     DM_LOG_INFO("win_inject trace disabled");
     return DM_SUCCESS;
   }
   if ((0 == strcmp(pcTarget, "win_inject")) || (0 == strcmp(pcTarget, "all")))
   {
-    uint32 u32Eff = (u32Sec > AF_DIAG_L3_MAX_SEC) ? AF_DIAG_L3_MAX_SEC : u32Sec;
-    af_diag_l3_arm(&g_stWinInjDiag.u64L3UntilNs, u32Eff);
+    uint32 u32Eff = (u32Sec > DM_DIAG_L3_MAX_SEC) ? DM_DIAG_L3_MAX_SEC : u32Sec;
+    dm_diag_l3_arm(&g_stWinInjDiag.u64L3UntilNs, u32Eff);
     DM_LOG_INFO("win_inject trace %s (%us)", (0u == u32Eff) ? "disabled" : "armed",
                 (unsigned)u32Eff);
     return DM_SUCCESS;

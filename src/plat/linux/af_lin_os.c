@@ -22,7 +22,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -56,7 +55,6 @@ static af_plat_ui_hooks_st g_stUiHooks;
 
 static pthread_mutex_t g_stDataDirMtx = PTHREAD_MUTEX_INITIALIZER;
 static char g_acDataDirOverride[AF_PATH_MAX];
-static _Atomic uint32 g_u32LinTmpSeq = 0u;
 
 static pthread_mutex_t g_stPwrMtx = PTHREAD_MUTEX_INITIALIZER;
 static af__lin_pwr_state_st g_stPwr;
@@ -116,7 +114,7 @@ void af_plat_run_on_main(dm_in af_main_fn pfFn, dm_io void *pvCtx)
     pfFn(pvCtx);
     return;
   }
-  pstNode = (af__lin_main_node_st *)dm_calloc_tag(1u, sizeof(*pstNode), DM_MEM_TAG_OS);
+  pstNode = (af__lin_main_node_st *)dm_calloc_tag(1u, sizeof(*pstNode), AF_TAG_OS);
   if (NULL != pstNode)
   {
     pstNode->pfFn = pfFn;
@@ -498,27 +496,14 @@ int af_plat_default_data_dir(dm_out char *pcBuf, dm_in size_t uCap)
 
 int af_plat_mkdir_private(dm_in const char *pcDir)
 {
-  char acBuf[AF_PATH_MAX];
-  size_t uLen = 0u;
-  size_t i = 0u;
-  int iN = 0;
+  dm_fs_st stReq;
+  int iRc = dm_fs_mkdir_p(pcDir, 0700);
 
-  if ((NULL == pcDir) || ('\0' == pcDir[0])) { return DM_INVALID; }
-  iN = snprintf(acBuf, sizeof(acBuf), "%s", pcDir);
-  if ((iN <= 0) || ((size_t)iN >= sizeof(acBuf))) { return DM_TOO_BIG; }
-  uLen = (size_t)iN;
-  while ((uLen > 1u) && ('/' == acBuf[uLen - 1u])) { acBuf[--uLen] = '\0'; }
-  for (i = 1u; i < uLen; i++)
-  {
-    if ('/' == acBuf[i])
-    {
-      acBuf[i] = '\0';
-      if ((0 != mkdir(acBuf, 0700)) && (EEXIST != errno)) { return DM_IO; }
-      acBuf[i] = '/';
-    }
-  }
-  if ((0 != mkdir(acBuf, 0700)) && (EEXIST != errno)) { return DM_IO; }
-  return (0 == chmod(acBuf, 0700)) ? DM_SUCCESS : DM_IO;
+  if (DM_SUCCESS != iRc) { return iRc; }
+  memset(&stReq, 0, sizeof(stReq));
+  iRc = dm_fs_chmod(NULL, &stReq, pcDir, 0700, NULL);
+  dm_fs_req_cleanup(&stReq);
+  return (0 == iRc) ? DM_SUCCESS : DM_IO;
 }
 
 static void af__lin_fsync_parent_dir(dm_in const char *pcPath)
@@ -540,97 +525,49 @@ static void af__lin_fsync_parent_dir(dm_in const char *pcPath)
 
 int af_plat_write_atomic(dm_in const char *pcPath, dm_in const void *pvData, dm_in size_t uLen)
 {
-  char acTmp[AF_PATH_MAX];
-  const uint8 *pu8P = (const uint8 *)pvData;
-  size_t uOff = 0u;
-  uint32 u32Seq = 0u;
-  int iN = 0;
-  int iFd = -1;
-
-  if ((NULL == pcPath) || ('\0' == pcPath[0]) || ((NULL == pvData) && (uLen > 0u))) { return DM_INVALID; }
-  u32Seq = atomic_fetch_add(&g_u32LinTmpSeq, 1u) + 1u;
-  iN = snprintf(acTmp, sizeof(acTmp), "%s.tmp.%ld.%u", pcPath, (long)getpid(), (unsigned)u32Seq);
-  if ((iN <= 0) || ((size_t)iN >= sizeof(acTmp))) { return DM_TOO_BIG; }
-  iFd = open(acTmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-  if (iFd < 0) { return DM_IO; }
-  (void)fchmod(iFd, 0600);
-  while (uOff < uLen)
-  {
-    ssize_t sN = write(iFd, pu8P + uOff, uLen - uOff);
-    if (sN <= 0)
-    {
-      if ((sN < 0) && (EINTR == errno)) { continue; }
-      (void)close(iFd);
-      (void)unlink(acTmp);
-      return DM_IO;
-    }
-    uOff += (size_t)sN;
-  }
-  if ((0 != fsync(iFd)) || (0 != close(iFd)))
-  {
-    (void)unlink(acTmp);
-    return DM_IO;
-  }
-  if (0 != rename(acTmp, pcPath))
-  {
-    (void)unlink(acTmp);
-    return DM_IO;
-  }
-  af__lin_fsync_parent_dir(pcPath);
-  return DM_SUCCESS;
+  int iRc = dm_fs_write_atomic(pcPath, pvData, uLen, 0600);
+  if (DM_SUCCESS == iRc) { af__lin_fsync_parent_dir(pcPath); }
+  return iRc;
 }
 
 int af_plat_read_file(dm_in const char *pcPath, dm_in size_t uMaxBytes, dm_out uint8 **ppu8Out,
                       dm_out size_t *puLen)
 {
-  struct stat stSb;
-  uint8 *pu8Buf = NULL;
-  int iFd = -1;
-  size_t uWant = 0u;
-  size_t uOff = 0u;
+  char *pcData = NULL;
+  int iRc = DM_SUCCESS;
 
   if ((NULL == pcPath) || (NULL == ppu8Out) || (NULL == puLen) || (0u == uMaxBytes)) { return DM_INVALID; }
   *ppu8Out = NULL;
   *puLen = 0u;
-  iFd = open(pcPath, O_RDONLY | O_CLOEXEC);
-  if (iFd < 0) { return (ENOENT == errno) ? DM_NOT_FOUND : DM_IO; }
-  if ((0 != fstat(iFd, &stSb)) || (stSb.st_size < 0)) { (void)close(iFd); return DM_IO; }
-  if ((size_t)stSb.st_size > uMaxBytes) { (void)close(iFd); return DM_TOO_BIG; }
-  uWant = (size_t)stSb.st_size;
-  pu8Buf = (uint8 *)dm_malloc_tag(uWant + 1u, DM_MEM_TAG_FS);
-  if (NULL == pu8Buf) { (void)close(iFd); return DM_ALLOC; }
-  while (uOff < uWant)
-  {
-    ssize_t sN = read(iFd, pu8Buf + uOff, uWant - uOff);
-    if (sN < 0)
-    {
-      if (EINTR == errno) { continue; }
-      dm_secure_zero(pu8Buf, uWant + 1u);
-      dm_free_tag(pu8Buf);
-      (void)close(iFd);
-      return DM_IO;
-    }
-    if (0 == sN) { break; }
-    uOff += (size_t)sN;
-  }
-  (void)close(iFd);
-  pu8Buf[uOff] = '\0';
-  *ppu8Out = pu8Buf;
-  *puLen = uOff;
+  iRc = dm_fs_read_file(pcPath, uMaxBytes, &pcData, puLen);
+  if (DM_RANGE == iRc) { return AF_ERR_TOO_BIG; }
+  if (DM_SUCCESS != iRc) { return iRc; }
+  *ppu8Out = (uint8 *)pcData;
   return DM_SUCCESS;
 }
 
 bool_t af_plat_file_exists(dm_in const char *pcPath)
 {
-  struct stat stSb;
+  dm_fs_st stReq;
+  int iRc = 0;
+
   if ((NULL == pcPath) || ('\0' == pcPath[0])) { return DM_FALSE; }
-  return (0 == stat(pcPath, &stSb)) ? DM_TRUE : DM_FALSE;
+  memset(&stReq, 0, sizeof(stReq));
+  iRc = dm_fs_stat(NULL, &stReq, pcPath, NULL);
+  dm_fs_req_cleanup(&stReq);
+  return (0 == iRc) ? DM_TRUE : DM_FALSE;
 }
 
 int af_plat_file_rename(dm_in const char *pcOld, dm_in const char *pcNew)
 {
+  dm_fs_st stReq;
+  int iRc = 0;
+
   if ((NULL == pcOld) || (NULL == pcNew)) { return DM_INVALID; }
-  return (0 == rename(pcOld, pcNew)) ? DM_SUCCESS : DM_IO;
+  memset(&stReq, 0, sizeof(stReq));
+  iRc = dm_fs_rename(NULL, &stReq, pcOld, pcNew, NULL);
+  dm_fs_req_cleanup(&stReq);
+  return (0 == iRc) ? DM_SUCCESS : DM_IO;
 }
 
 bool_t af_plat_is_elevated(void) { return (0 == geteuid()) ? DM_TRUE : DM_FALSE; }

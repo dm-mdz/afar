@@ -77,7 +77,7 @@ int af_ses_read_json_obj(dm_in const af_https_msg_st *pstMsg, dm_in bool_t bAllo
     af_https_send_err(pstMsg->u64ReplyId, 400u, "bad_request", "JSON 嵌套层数超限");
     return DM_INVALID;
   }
-  pstDoc = dm_json_read(pcBody, pstMsg->u32BodyLen, 65536u, &iErr);
+  pstDoc = af_json_read(pcBody, pstMsg->u32BodyLen, 65536u, &iErr);
   if ((NULL == pstDoc) || (!yyjson_is_obj(yyjson_doc_get_root(pstDoc))))
   {
     if (NULL != pstDoc) { yyjson_doc_free(pstDoc); }
@@ -413,7 +413,7 @@ static void af__on_status(dm_in const af_https_msg_st *pstMsg)
   af__status_eval_owner(&stDev, &stSc, &stMode, &bMe, &bOther);
   pcScale = ('\0' != stDisp.acActualScale[0]) ? stDisp.acActualScale : af_disp_store_target_scale(pcScaleTarget);
 
-  pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  pstDoc = yyjson_mut_doc_new(af_json_alc());
   if (NULL == pstDoc) { af_https_send_err(pstMsg->u64ReplyId, 500u, "internal", "内存不足"); return; }
   pstRoot = yyjson_mut_obj(pstDoc);
   yyjson_mut_doc_set_root(pstDoc, pstRoot);
@@ -434,9 +434,9 @@ static void af__on_status(dm_in const af_https_msg_st *pstMsg)
   af__status_add_v6(pstDoc, pstRoot, &stEnv, stMode.pcActiveMode, stMode.pcActiveDevId);
   af_session_disp_append_status(pstDoc, pstRoot);
   af__sess_status_add_wired(pstDoc, pstRoot);
-  pcJson = dm_json_write_mut(pstDoc, &uLen);
+  pcJson = af_json_write_mut(pstDoc, &uLen);
   yyjson_mut_doc_free(pstDoc);
-  if (NULL != pcJson) { (void)af_https_reply(pstMsg->u64ReplyId, 200u, pcJson, (uint32)uLen); dm_json_free_str(pcJson); }
+  if (NULL != pcJson) { (void)af_https_reply(pstMsg->u64ReplyId, 200u, pcJson, (uint32)uLen); af_json_free_str(pcJson); }
   else { af_https_send_err(pstMsg->u64ReplyId, 500u, "internal", "序列化状态失败"); }
 }
 

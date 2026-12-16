@@ -14,8 +14,6 @@
 #include "../plat/af_plat.h"
 
 #include <dm.h>
-#include <dm/event.h>
-#include <dm/link.h>
 #include <dm/log.h>
 
 #include <stdint.h>
@@ -150,7 +148,7 @@ static void af__pwr_on_drain_saved(dm_in int iStatus, dm_io void *pvCtx)
   (void)iStatus;
   if (iHold > 0)
   {
-    dm_drain_release(iHold);
+    af_rt_drain_release(iHold);
   }
 }
 
@@ -233,9 +231,8 @@ static void af__pwr_eval(void)
   }
 }
 
-static int af__pwr_on_display_ev(void *pvArg)
+static int af__pwr_on_display_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af_ev_display_st stEv;
 
   if ((NULL == pstMsg) || (pstMsg->u32Len < sizeof(stEv)) || (NULL == pstMsg->pu8Data))
@@ -249,9 +246,8 @@ static int af__pwr_on_display_ev(void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__pwr_on_sidecar_ev(void *pvArg)
+static int af__pwr_on_sidecar_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af_ev_sidecar_st stEv;
 
   if ((NULL == pstMsg) || (pstMsg->u32Len < sizeof(stEv)) || (NULL == pstMsg->pu8Data))
@@ -264,9 +260,8 @@ static int af__pwr_on_sidecar_ev(void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__pwr_on_stream_ev(void *pvArg)
+static int af__pwr_on_stream_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af_ev_stream_st stEv;
 
   if ((NULL == pstMsg) || (pstMsg->u32Len < sizeof(stEv)) || (NULL == pstMsg->pu8Data))
@@ -289,20 +284,20 @@ static int af__pwr_init(void)
   g_stPwr.u32PhysCount = 1u; /* 默认假设有实体屏，等待 AF_EV_DISPLAY_CHANGED 刷新 */
   g_stPwr.eScState = AF_SC_IDLE;
 
-  iRc = dm_event_subscribe(AF_EV_DISPLAY_CHANGED, af__pwr_on_display_ev, NULL, NULL);
+  iRc = af_rt_ev_sub(AF_EV_DISPLAY_CHANGED, af__pwr_on_display_ev);
   if (DM_SUCCESS != iRc)
   {
     return iRc;
   }
-  iRc = dm_event_subscribe(AF_EV_SIDECAR_CHANGED, af__pwr_on_sidecar_ev, NULL, NULL);
+  iRc = af_rt_ev_sub(AF_EV_SIDECAR_CHANGED, af__pwr_on_sidecar_ev);
   if (DM_SUCCESS != iRc)
   {
     return iRc;
   }
-  return dm_event_subscribe(AF_EV_STREAM_CHANGED, af__pwr_on_stream_ev, NULL, NULL);
+  return af_rt_ev_sub(AF_EV_STREAM_CHANGED, af__pwr_on_stream_ev);
 }
 
-static void af__pwr_drain(dm_io dm_drain_st *pstDrain)
+static void af__pwr_drain(dm_io af_rt_drain_st *pstDrain)
 {
   const af_power_ops_st *pstOps = af__pwr_ops();
   af_orig_ss_st *pstOrig = &af_store_state_mut()->stOrigSs;
@@ -315,7 +310,7 @@ static void af__pwr_drain(dm_io dm_drain_st *pstDrain)
   }
   if (pstOrig->bSaved)
   {
-    int iHold = dm_drain_hold(pstDrain);
+    int iHold = af_rt_drain_hold(pstDrain);
     af__pwr_apply_restore_hw(pstOrig);
     pstOrig->bSaved = DM_FALSE;
     pstOrig->bKnown = DM_FALSE;
@@ -325,7 +320,7 @@ static void af__pwr_drain(dm_io dm_drain_st *pstDrain)
       int iRc = af_store_save_async(af__pwr_on_drain_saved, (void *)(uintptr_t)iHold);
       if (DM_SUCCESS != iRc)
       {
-        dm_drain_release(iHold);
+        af_rt_drain_release(iHold);
       }
     }
     else
@@ -337,20 +332,19 @@ static void af__pwr_drain(dm_io dm_drain_st *pstDrain)
 
 static void af__pwr_fini(void)
 {
-  (void)dm_event_unsubscribe(AF_EV_STREAM_CHANGED, af__pwr_on_stream_ev);
-  (void)dm_event_unsubscribe(AF_EV_SIDECAR_CHANGED, af__pwr_on_sidecar_ev);
-  (void)dm_event_unsubscribe(AF_EV_DISPLAY_CHANGED, af__pwr_on_display_ev);
+  (void)af_rt_ev_unsub(AF_EV_STREAM_CHANGED, af__pwr_on_stream_ev);
+  (void)af_rt_ev_unsub(AF_EV_SIDECAR_CHANGED, af__pwr_on_sidecar_ev);
+  (void)af_rt_ev_unsub(AF_EV_DISPLAY_CHANGED, af__pwr_on_display_ev);
   memset(&g_stPwr, 0, sizeof(g_stPwr));
 }
 
-const dm_module_st g_stAfPowerMod = {.u16ModID = AF_MOD_POWER,
-                                     .pcName = "af_power",
-                                     .pfInit = af__pwr_init,
-                                     .pfDrain = af__pwr_drain,
-                                     .pfFini = af__pwr_fini,
-                                     .pastErrMap = NULL};
+const af_rt_module_st g_stAfPowerMod = {.u16ModID = AF_MOD_POWER,
+                                        .pcName = "af_power",
+                                        .pfInit = af__pwr_init,
+                                        .pfDrain = af__pwr_drain,
+                                        .pfFini = af__pwr_fini};
 
-const dm_module_st *af_power_module(void)
+const af_rt_module_st *af_power_module(void)
 {
   return &g_stAfPowerMod;
 }

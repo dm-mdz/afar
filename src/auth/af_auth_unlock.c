@@ -10,8 +10,9 @@
 #define DM_LOG_MOD "auth"
 
 #include "af_auth_internal.h"
-#include <dm/json.h>
+#include "base/af_json.h"
 #include <dm/log.h>
+#include <dm/mem.h>
 
 #include <string.h>
 
@@ -30,7 +31,7 @@ static void af__unlock_work(dm_io void *pvArg)
       (NULL != g_stAfAuth.pfUnlock) ? g_stAfAuth.pfUnlock : af_plat_unlock_session;
 
   pstJob->iRc = pfUnlock(pstJob->acPass);
-  dm_secure_zero(pstJob->acPass, sizeof(pstJob->acPass));
+  dm_mem_zeroize(pstJob->acPass, sizeof(pstJob->acPass));
 }
 
 static void af__unlock_after(dm_io void *pvArg, dm_in int iStatus)
@@ -41,7 +42,7 @@ static void af__unlock_after(dm_io void *pvArg, dm_in int iStatus)
   uint64 u64Cost = (u64Now >= pstJob->u64StartMs) ? (u64Now - pstJob->u64StartMs) : 0ULL;
   int iRc = pstJob->iRc;
 
-  dm_secure_zero(pstJob->acPass, sizeof(pstJob->acPass));
+  dm_mem_zeroize(pstJob->acPass, sizeof(pstJob->acPass));
   dm_free_tag(pstJob);
 
   if (0 != iStatus)
@@ -132,7 +133,7 @@ void af_auth_on_unlock(dm_in const af_https_msg_st *pstMsg)
   {
     return;
   }
-  pstDoc = dm_json_read_sensitive((const char *)pstMsg->pu8Body, pstMsg->u32BodyLen, 65536u, &iErr);
+  pstDoc = af_json_read_sensitive((const char *)pstMsg->pu8Body, pstMsg->u32BodyLen, 65536u, &iErr);
   pstPw = (NULL != pstDoc) ? yyjson_obj_get(yyjson_doc_get_root(pstDoc), "password") : NULL;
   pcPw = yyjson_get_str(pstPw);
   uPwLen = (NULL != pcPw) ? yyjson_get_len(pstPw) : 0u;
@@ -145,7 +146,7 @@ void af_auth_on_unlock(dm_in const af_https_msg_st *pstMsg)
     af_https_send_err(pstMsg->u64ReplyId, 400u, "bad_request", "密码长度无效");
     return;
   }
-  pstJob = (af__unlock_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), DM_MEM_TAG_SECRET);
+  pstJob = (af__unlock_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), AF_TAG_SECRET);
   if (NULL == pstJob)
   {
     yyjson_doc_free(pstDoc);
@@ -160,14 +161,14 @@ void af_auth_on_unlock(dm_in const af_https_msg_st *pstMsg)
 
   g_stAfAuth.u32PwFails++;
   af_auth_inflight_inc();
-  if (DM_SUCCESS != dm_pool_submit(DM_LANE_DEFAULT, af__unlock_work, af__unlock_after, pstJob))
+  if (DM_SUCCESS != af_rt_pool_submit(AF_LANE_DEFAULT, af__unlock_work, af__unlock_after, pstJob))
   {
     if (g_stAfAuth.u32PwFails > 0u)
     {
       g_stAfAuth.u32PwFails--;
     }
     af_auth_inflight_dec();
-    dm_secure_zero(pstJob->acPass, sizeof(pstJob->acPass));
+    dm_mem_zeroize(pstJob->acPass, sizeof(pstJob->acPass));
     dm_free_tag(pstJob);
     af_https_send_err(pstMsg->u64ReplyId, 500u, "unlock_failed", "系统繁忙");
   }

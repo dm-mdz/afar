@@ -9,7 +9,7 @@
 #ifndef AF_SESSION_H
 #define AF_SESSION_H
 
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "../af_ui_ipc.h"
 #include "../plat/af_plat.h"
 
@@ -59,8 +59,8 @@ typedef struct af_session_ops
   bool_t (*pfIsScreenLocked)(void);
 } af_session_ops_st;
 
-extern const dm_module_st g_stAfSessionMod;
-const dm_module_st *af_session_module(void);
+extern const af_rt_module_st g_stAfSessionMod;
+const af_rt_module_st *af_session_module(void);
 
 /* 壳回调与测试钩子装配 */
 void af_session_set_menu_cb(dm_in af_menu_update_cb pfCb);

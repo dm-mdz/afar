@@ -140,7 +140,7 @@ typedef struct af_mac_touch_emit
   void (*pfLeftClick)(dm_in double dX, dm_in double dY, dm_in int32 i32ClickState,
                       dm_io void *pvUser);
   void (*pfLeftDown)(dm_in double dX, dm_in double dY, dm_in bool_t bResizeEdge,
-                     dm_io void *pvUser);
+                     dm_in int32 i32ClickState, dm_io void *pvUser);
   void (*pfLeftDrag)(dm_in double dX, dm_in double dY, dm_io void *pvUser);
   void (*pfLeftUp)(dm_in double dX, dm_in double dY, dm_io void *pvUser);
   void (*pfRightClick)(dm_in double dX, dm_in double dY, dm_io void *pvUser);
@@ -192,8 +192,9 @@ typedef struct af_mac_touch_fsm
   double dLastY;
   uint64 u64StartMs;
 
-  /* 单击/双击/Tap-and-a-Half 历史 */
-  bool_t bHasLastTap;
+  /* 单击/双击/三击/Tap-and-a-Half 历史 */
+  uint8 u8LastTapCnt;    /* 0=无连击；1=刚单击；2=刚双击（三击后归 0，第 4 击回 1） */
+  uint8 u8PendingTapCnt; /* 本次按下若轻点或拖移将使用的 clickState (1..3) */
   uint64 u64LastTapUpMs;
   double dLastTapX;
   double dLastTapY;

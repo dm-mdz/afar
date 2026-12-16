@@ -9,8 +9,7 @@
 #ifndef AF_AUDIO_H
 #define AF_AUDIO_H
 
-#include <dm/module.h>
-#include <dm/type.h>
+#include "base/af_rt.h"
 #include "../af_events.h"
 #include "../plat/af_plat.h"
 #include "../plat/af_plat_mic.h"
@@ -86,8 +85,8 @@ typedef struct af_audio_stats
   uint32 u32RxJitterDrops;
 } af_audio_stats_st;
 
-extern const dm_module_st g_stAfAudioMod;
-const dm_module_st *af_audio_module(void);
+extern const af_rt_module_st g_stAfAudioMod;
+const af_rt_module_st *af_audio_module(void);
 
 void af_audio_set_ops(dm_in const af_audio_ops_st *pstOps);
 void af_audio_set_mic_ops(dm_in const af_audio_mic_ops_st *pstOps);

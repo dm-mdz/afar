@@ -11,7 +11,7 @@
 
 #include "af_win_int.h"
 #include "af_direct_proto.h"
-#include "base/af_diag.h"
+#include <dm/diag.h>
 
 #include <mferror.h>
 
@@ -27,21 +27,21 @@ typedef struct af__win_stream_live
   _Atomic bool_t bChroma444;
   _Atomic uint32 u32EncW;
   _Atomic uint32 u32EncH;
-  _Atomic uint64 u64FramesCap;
-  _Atomic uint64 u64FramesEnc;
-  _Atomic uint64 u64FramesDrop;
-  _Atomic uint64 u64IdrReq;
-  _Atomic uint64 u64IdrOut;
-  _Atomic uint64 u64IdleSharp;
-  _Atomic uint64 u64SwitchCnt;
-  _Atomic uint64 u64ErrCnt;
+  dm_diag_u64_st u64FramesCap;
+  dm_diag_u64_st u64FramesEnc;
+  dm_diag_u64_st u64FramesDrop;
+  dm_diag_u64_st u64IdrReq;
+  dm_diag_u64_st u64IdrOut;
+  dm_diag_u64_st u64IdleSharp;
+  dm_diag_u64_st u64SwitchCnt;
+  dm_diag_u64_st u64ErrCnt;
 } af__win_stream_live_st;
 
 static af__win_stream_live_st g_stWinStreamLive;
 
 static void af__win_stream_sync_live_hot(dm_in const af_win_pipe_st *pstP)
 {
-  uint64 u64Enc = af_diag_load(&pstP->stDiag.u64FramesEnc);
+  uint64 u64Enc = atomic_load_explicit(&pstP->stDiag.u64FramesEnc, memory_order_relaxed);
 
   atomic_store_explicit(&g_stWinStreamLive.bActive, DM_TRUE, memory_order_relaxed);
   atomic_store_explicit(&g_stWinStreamLive.bChroma444, pstP->stEnc.bEff444, memory_order_relaxed);
@@ -49,19 +49,19 @@ static void af__win_stream_sync_live_hot(dm_in const af_win_pipe_st *pstP)
                         memory_order_relaxed);
   atomic_store_explicit(&g_stWinStreamLive.u32EncH, (uint32)pstP->stEnc.u16EncH,
                         memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64FramesCap, u64Enc, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64FramesEnc, u64Enc, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64IdrReq, af_diag_load(&pstP->stDiag.u64IdrReq),
-                        memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64IdleSharp, af_diag_load(&pstP->stDiag.u64IdleSharp),
-                        memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64SwitchCnt,
-                        af_diag_load(&pstP->stDiag.u64DeskSwitches), memory_order_relaxed);
+  dm_diag_store(&g_stWinStreamLive.u64FramesCap, u64Enc);
+  dm_diag_store(&g_stWinStreamLive.u64FramesEnc, u64Enc);
+  dm_diag_store(&g_stWinStreamLive.u64IdrReq,
+                atomic_load_explicit(&pstP->stDiag.u64IdrReq, memory_order_relaxed));
+  dm_diag_store(&g_stWinStreamLive.u64IdleSharp,
+                atomic_load_explicit(&pstP->stDiag.u64IdleSharp, memory_order_relaxed));
+  dm_diag_store(&g_stWinStreamLive.u64SwitchCnt,
+                atomic_load_explicit(&pstP->stDiag.u64DeskSwitches, memory_order_relaxed));
   if (1ULL == u64Enc)
   {
-    atomic_store_explicit(&g_stWinStreamLive.u64FramesDrop, 0ULL, memory_order_relaxed);
-    atomic_store_explicit(&g_stWinStreamLive.u64IdrOut, 0ULL, memory_order_relaxed);
-    atomic_store_explicit(&g_stWinStreamLive.u64ErrCnt, 0ULL, memory_order_relaxed);
+    dm_diag_store(&g_stWinStreamLive.u64FramesDrop, 0ULL);
+    dm_diag_store(&g_stWinStreamLive.u64IdrOut, 0ULL);
+    dm_diag_store(&g_stWinStreamLive.u64ErrCnt, 0ULL);
   }
 }
 
@@ -244,12 +244,12 @@ void af_win_stream_diag_on_desk_recovery(dm_io af_win_pipe_st *pstP, dm_in uint3
   }
   atomic_fetch_add(&pstP->stDiag.u64DeskSwitches, 1ULL);
   atomic_fetch_add(&pstP->stDiag.u64MfFlushes, 1ULL);
-  atomic_store_explicit(&g_stWinStreamLive.u64SwitchCnt,
-                        af_diag_load(&pstP->stDiag.u64DeskSwitches), memory_order_relaxed);
+  dm_diag_store(&g_stWinStreamLive.u64SwitchCnt,
+                atomic_load_explicit(&pstP->stDiag.u64DeskSwitches, memory_order_relaxed));
   if (DM_SUCCESS != iFlushRc)
   {
     atomic_fetch_add(&pstP->stDiag.u64MfFlushFails, 1ULL);
-    af_diag_inc(&g_stWinStreamLive.u64ErrCnt);
+    dm_diag_inc(&g_stWinStreamLive.u64ErrCnt);
   }
   DM_LOG_INFO("desk switch recovery: retries=%u flush_rc=%d flush_ms=%llu", u32Retries, iFlushRc,
               (unsigned long long)u64FlushMs);
@@ -311,14 +311,13 @@ void af_win_stream_diag_log_stop(dm_in const af_win_pipe_st *pstP)
   }
   af_win_stream_diag_snapshot(pstP, &stS);
   atomic_store_explicit(&g_stWinStreamLive.bActive, DM_FALSE, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64FramesCap, stS.u64FramesEnc, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64FramesEnc, stS.u64FramesEnc, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64IdrReq, stS.u64IdrReq, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64IdrOut, stS.u64IdrOut, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64IdleSharp, stS.u64IdleSharp, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64SwitchCnt, stS.u64DeskSwitches, memory_order_relaxed);
-  atomic_store_explicit(&g_stWinStreamLive.u64ErrCnt, stS.u64MfFlushFails + stS.u64IdrMiss,
-                        memory_order_relaxed);
+  dm_diag_store(&g_stWinStreamLive.u64FramesCap, stS.u64FramesEnc);
+  dm_diag_store(&g_stWinStreamLive.u64FramesEnc, stS.u64FramesEnc);
+  dm_diag_store(&g_stWinStreamLive.u64IdrReq, stS.u64IdrReq);
+  dm_diag_store(&g_stWinStreamLive.u64IdrOut, stS.u64IdrOut);
+  dm_diag_store(&g_stWinStreamLive.u64IdleSharp, stS.u64IdleSharp);
+  dm_diag_store(&g_stWinStreamLive.u64SwitchCnt, stS.u64DeskSwitches);
+  dm_diag_store(&g_stWinStreamLive.u64ErrCnt, stS.u64MfFlushFails + stS.u64IdrMiss);
   DM_LOG_INFO("win_stream stop summary: frames=%llu idr_req=%llu idr_out=%llu idr_miss=%llu "
               "sharp=%llu bounded=%llu keep_tiny=%llu desk_sw=%llu mf_flush=%llu/%llu",
               (unsigned long long)stS.u64FramesEnc, (unsigned long long)stS.u64IdrReq,
@@ -339,7 +338,7 @@ void af_win_mf_record_idr_outcome(dm_in bool_t bWantIdr, dm_in uint32 u32FrameFl
 
   if (bIsKey)
   {
-    af_diag_inc(&g_stWinStreamLive.u64IdrOut);
+    dm_diag_inc(&g_stWinStreamLive.u64IdrOut);
     if (NULL != pu64IdrOut)
     {
       atomic_fetch_add(pu64IdrOut, 1ULL);
@@ -349,7 +348,7 @@ void af_win_mf_record_idr_outcome(dm_in bool_t bWantIdr, dm_in uint32 u32FrameFl
   if (bWantIdr)
   {
     uint64 u64Miss = (NULL != pu64IdrMiss) ? (atomic_fetch_add(pu64IdrMiss, 1ULL) + 1ULL) : 1ULL;
-    af_diag_inc(&g_stWinStreamLive.u64ErrCnt);
+    dm_diag_inc(&g_stWinStreamLive.u64ErrCnt);
     if (af_win_warn_allow(pu64WarnMs))
     {
       DM_LOG_WARN("mf encoder missed forced IDR (flags=0x%08x total_miss=%llu)", u32FrameFlags,
@@ -456,12 +455,12 @@ void af_plat_stream_diag_get(dm_out af_plat_stream_diag_st *pstOut)
   pstOut->bChroma444 = atomic_load_explicit(&g_stWinStreamLive.bChroma444, memory_order_relaxed);
   pstOut->u32EncW = atomic_load_explicit(&g_stWinStreamLive.u32EncW, memory_order_relaxed);
   pstOut->u32EncH = atomic_load_explicit(&g_stWinStreamLive.u32EncH, memory_order_relaxed);
-  pstOut->u64FramesCap = af_diag_load(&g_stWinStreamLive.u64FramesCap);
-  pstOut->u64FramesEnc = af_diag_load(&g_stWinStreamLive.u64FramesEnc);
-  pstOut->u64FramesDrop = af_diag_load(&g_stWinStreamLive.u64FramesDrop);
-  pstOut->u64IdrReq = af_diag_load(&g_stWinStreamLive.u64IdrReq);
-  pstOut->u64IdrOut = af_diag_load(&g_stWinStreamLive.u64IdrOut);
-  pstOut->u64IdleSharp = af_diag_load(&g_stWinStreamLive.u64IdleSharp);
-  pstOut->u64SwitchCnt = af_diag_load(&g_stWinStreamLive.u64SwitchCnt);
-  pstOut->u64ErrCnt = af_diag_load(&g_stWinStreamLive.u64ErrCnt);
+  pstOut->u64FramesCap = dm_diag_load(&g_stWinStreamLive.u64FramesCap);
+  pstOut->u64FramesEnc = dm_diag_load(&g_stWinStreamLive.u64FramesEnc);
+  pstOut->u64FramesDrop = dm_diag_load(&g_stWinStreamLive.u64FramesDrop);
+  pstOut->u64IdrReq = dm_diag_load(&g_stWinStreamLive.u64IdrReq);
+  pstOut->u64IdrOut = dm_diag_load(&g_stWinStreamLive.u64IdrOut);
+  pstOut->u64IdleSharp = dm_diag_load(&g_stWinStreamLive.u64IdleSharp);
+  pstOut->u64SwitchCnt = dm_diag_load(&g_stWinStreamLive.u64SwitchCnt);
+  pstOut->u64ErrCnt = dm_diag_load(&g_stWinStreamLive.u64ErrCnt);
 }

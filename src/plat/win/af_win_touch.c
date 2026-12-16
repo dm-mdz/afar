@@ -11,7 +11,7 @@
 
 #include "af_win_int.h"
 #include "af_direct_proto.h"
-#include "base/af_diag.h"
+#include <dm/diag.h>
 
 #include <math.h>
 #include <process.h>
@@ -74,13 +74,13 @@ static af__win_touch_state_st g_stTouch = {
     .stLock = SRWLOCK_INIT,
     .u8SecId = AF_WIN_TOUCH_RELEASE_ALL_ID,
 };
-static _Atomic uint64 g_u64WinTouchEv = 0ULL;
-static _Atomic uint64 g_u64WinTouchFail = 0ULL;
+static dm_diag_u64_st g_u64WinTouchEv = DM_DIAG_INIT;
+static dm_diag_u64_st g_u64WinTouchFail = DM_DIAG_INIT;
 
 static void af__win_touch_log_summary(dm_in const char *pcTag)
 {
-  uint64 u64Ev = af_diag_load(&g_u64WinTouchEv);
-  uint64 u64Fail = af_diag_load(&g_u64WinTouchFail);
+  uint64 u64Ev = dm_diag_load(&g_u64WinTouchEv);
+  uint64 u64Fail = dm_diag_load(&g_u64WinTouchFail);
 
   if ((u64Ev > 0ULL) || (u64Fail > 0ULL))
   {
@@ -190,7 +190,7 @@ static DWORD af__win_touch_hb_step_locked(dm_in bool_t bForceTick)
   if ((NULL == g_stTouch.hDev) || (NULL == g_stTouch.pfInjectSynPtr) ||
       (!g_stTouch.pfInjectSynPtr(g_stTouch.hDev, astFrame, (UINT32)u32Cnt)))
   {
-    af_diag_inc(&g_u64WinTouchFail);
+    dm_diag_inc(&g_u64WinTouchFail);
     DM_LOG_WARN("touch heartbeat inject failed contacts=%u err=%lu, resetting dev", u32Cnt,
                 (unsigned long)GetLastError());
     af__win_touch_destroy_dev_locked();
@@ -382,8 +382,8 @@ void af_win_touch_reset_state(void)
   ReleaseSRWLockExclusive(&g_stTouch.stLock);
   af__win_touch_join_close_hb(hTh, hStop, hWake);
   af__win_touch_log_summary("reset");
-  atomic_store_explicit(&g_u64WinTouchEv, 0ULL, memory_order_relaxed);
-  atomic_store_explicit(&g_u64WinTouchFail, 0ULL, memory_order_relaxed);
+  dm_diag_store(&g_u64WinTouchEv, 0ULL);
+  dm_diag_store(&g_u64WinTouchFail, 0ULL);
 }
 
 void af_win_touch_diag_get(dm_out af_plat_input_diag_st *pstOut)
@@ -393,8 +393,8 @@ void af_win_touch_diag_get(dm_out af_plat_input_diag_st *pstOut)
     return;
   }
   memset(pstOut, 0, sizeof(*pstOut));
-  pstOut->u64TouchEv = af_diag_load(&g_u64WinTouchEv);
-  pstOut->u64InjectFail = af_diag_load(&g_u64WinTouchFail);
+  pstOut->u64TouchEv = dm_diag_load(&g_u64WinTouchEv);
+  pstOut->u64InjectFail = dm_diag_load(&g_u64WinTouchFail);
 }
 
 uint32 af_win_touch_active_count(void)
@@ -479,18 +479,18 @@ static bool_t af__win_touch_submit_locked(dm_in const POINTER_TYPE_INFO *pastFra
     (void)g_stTouch.pfInjectHook(pastFrame, (UINT32)u32Cnt);
     return DM_TRUE;
   }
-  if (!af__win_touch_ensure_dev_locked()) { af_diag_inc(&g_u64WinTouchFail); return DM_FALSE; }
+  if (!af__win_touch_ensure_dev_locked()) { dm_diag_inc(&g_u64WinTouchFail); return DM_FALSE; }
   if (g_stTouch.pfInjectSynPtr(g_stTouch.hDev, pastFrame, (UINT32)u32Cnt)) { return DM_TRUE; }
   /* Desktop switched (UAC/Lockscreen) or handle went stale: check desktop without tainting thread */
   bIsDef = af__win_touch_is_default_desktop();
   af__win_touch_destroy_dev_locked();
-  if (!bIsDef) { af_diag_inc(&g_u64WinTouchFail); return DM_FALSE; }
+  if (!bIsDef) { dm_diag_inc(&g_u64WinTouchFail); return DM_FALSE; }
   if (af__win_touch_ensure_dev_locked() &&
       g_stTouch.pfInjectSynPtr(g_stTouch.hDev, pastFrame, (UINT32)u32Cnt))
   {
     return DM_TRUE;
   }
-  af_diag_inc(&g_u64WinTouchFail);
+  dm_diag_inc(&g_u64WinTouchFail);
   DM_LOG_WARN("InjectSyntheticPointerInput failed after recreate cnt=%u err=%lu", u32Cnt,
               (unsigned long)GetLastError());
   return DM_FALSE;
@@ -728,7 +728,7 @@ void af_plat_inject_touch(dm_in const af_inject_touch_st *pstEv)
     ReleaseSRWLockExclusive(&g_stTouch.stLock);
     return;
   }
-  af_diag_inc(&g_u64WinTouchEv);
+  dm_diag_inc(&g_u64WinTouchEv);
   if (af__win_touch_try_sec_desk_locked(pstEv, &bMouseFallback, &bNeedSecUp))
   {
     ReleaseSRWLockExclusive(&g_stTouch.stLock);

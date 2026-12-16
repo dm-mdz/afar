@@ -19,7 +19,7 @@
 #include <windows.h>
 
 #include <dm.h>
-#include <dm/fs.h>
+#include <dm/fs_util.h>
 #include <dm/log.h>
 #include <dm/mem.h>
 #include "af_modules.h"
@@ -290,7 +290,6 @@ typedef struct af_win_pipe_init
 } af_win_pipe_init_st;
 
 /* Windows 平台层共享辅助函数声明（W0/W1/W2 内部协作，<= 5 参） */
-void af_win_mbedtls_threading_init_once(void);
 int af_win_utf8_to_wide(dm_in const char *pcUtf8, dm_out wchar_t *pwcOut, dm_in size_t uCap);
 int af_win_wide_to_utf8(dm_in const wchar_t *pwcIn, dm_out char *pcOut, dm_in size_t uCap);
 void af_win_calc_enc_size(dm_in uint32 u32SrcW, dm_in uint32 u32SrcH,

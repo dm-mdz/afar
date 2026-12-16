@@ -10,24 +10,17 @@
 #define DM_LOG_MOD "auth"
 
 #include "af_auth_internal.h"
-#include "base/af_diag.h"
-#include <dm/event.h>
-#include <dm/json.h>
+#include "base/af_json.h"
+#include <dm/diag.h>
 #include <dm/log.h>
+#include <dm/mem.h>
 #include <psa/crypto.h>
 
 #include <stdio.h>
 #include <string.h>
 
 af_auth_ctx_st g_stAfAuth = {.iDrainHold = -1};
-static _Atomic uint64 g_u64Auth401WarnNs = 0ULL;
-
-static const dm_err_entry_st g_astAfAuthErrMap[] = {
-    {AF_ERR_BAD_REQ, "bad_request"},        {AF_ERR_UNAUTH, "unauthorized"},
-    {AF_ERR_WRONG_CODE, "wrong_code"},      {AF_ERR_LOCKED, "locked"},
-    {AF_ERR_PAIR_CLOSED, "pairing_closed"}, {AF_ERR_UPGRADE_REQ, "upgrade_required"},
-    {AF_ERR_WRONG_PW, "wrong_password"},    {AF_ERR_NOT_FOUND, "not_found"},
-    {AF_ERR_INTERNAL, "internal"},          {0, NULL}};
+static dm_diag_u64_st g_stAuth401WarnNs = DM_DIAG_INIT;
 
 uint64 af_auth_now_ms(void)
 {
@@ -174,7 +167,7 @@ void af_auth_publish_ev(dm_in af_auth_ev_kind_et eKind, dm_in const char *pcDevI
   {
     snprintf(stEv.acSidecarName, sizeof(stEv.acSidecarName), "%s", pcSidecarName);
   }
-  (void)dm_event_publish(AF_EV_AUTH_CHANGED, &stEv, (uint32)sizeof(stEv));
+  (void)af_rt_ev_pub(AF_EV_AUTH_CHANGED, &stEv, (uint32)sizeof(stEv));
 }
 
 void af_auth_inflight_inc(void)
@@ -190,7 +183,7 @@ void af_auth_inflight_dec(void)
   }
   if ((0u == g_stAfAuth.u32InFlight) && (g_stAfAuth.iDrainHold >= 0))
   {
-    dm_drain_release(g_stAfAuth.iDrainHold);
+    af_rt_drain_release(g_stAfAuth.iDrainHold);
     g_stAfAuth.iDrainHold = -1;
   }
 }
@@ -206,12 +199,12 @@ void af_https_send_ok(dm_in uint64 u64ReplyId, dm_in const char *pcJson)
 void af_https_send_err(dm_in uint64 u64ReplyId, dm_in uint uiStatus, dm_in const char *pcCode,
                        dm_in const char *pcMsg)
 {
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc());
   yyjson_mut_val *pstRoot = NULL;
   char *pcJson = NULL;
   size_t uLen = 0u;
 
-  if ((401u == uiStatus) && af_diag_warn_allow(&g_u64Auth401WarnNs, AF_DIAG_WARN_WIN_NS))
+  if ((401u == uiStatus) && dm_diag_warn_allow(&g_stAuth401WarnNs, DM_DIAG_WARN_WIN_NS))
   {
     DM_LOG_WARN("https 401 unauthorized rejected (code=%s)", (NULL != pcCode) ? pcCode : "unauth");
   }
@@ -225,12 +218,12 @@ void af_https_send_err(dm_in uint64 u64ReplyId, dm_in uint uiStatus, dm_in const
   yyjson_mut_doc_set_root(pstDoc, pstRoot);
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "code", (NULL != pcCode) ? pcCode : "internal");
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "error", (NULL != pcMsg) ? pcMsg : "");
-  pcJson = dm_json_write_mut(pstDoc, &uLen);
+  pcJson = af_json_write_mut(pstDoc, &uLen);
   yyjson_mut_doc_free(pstDoc);
   if (NULL != pcJson)
   {
     (void)af_https_reply(u64ReplyId, uiStatus, pcJson, (uint32)uLen);
-    dm_json_free_str(pcJson);
+    af_json_free_str(pcJson);
   }
 }
 
@@ -331,7 +324,7 @@ static void af__on_info(dm_in const af_https_msg_st *pstMsg)
 {
   const af_state_st *pstSt = af_store_state();
   char acName[65];
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc());
   yyjson_mut_val *pstRoot = NULL;
   char *pcJson = NULL;
   size_t uLen = 0u;
@@ -354,12 +347,12 @@ static void af__on_info(dm_in const af_https_msg_st *pstMsg)
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "name", acName);
   yyjson_mut_obj_add_str(pstDoc, pstRoot, "version", AF_VERSION);
   yyjson_mut_obj_add_uint(pstDoc, pstRoot, "proto", 2u);
-  pcJson = dm_json_write_mut(pstDoc, &uLen);
+  pcJson = af_json_write_mut(pstDoc, &uLen);
   yyjson_mut_doc_free(pstDoc);
   if (NULL != pcJson)
   {
     (void)af_https_reply(pstMsg->u64ReplyId, 200u, pcJson, (uint32)uLen);
-    dm_json_free_str(pcJson);
+    af_json_free_str(pcJson);
   }
 }
 
@@ -394,7 +387,7 @@ static void af__pw_work(dm_io void *pvArg)
       (NULL != g_stAfAuth.pfOdVerify) ? g_stAfAuth.pfOdVerify : af_plat_od_verify;
 
   pstJob->iOdRc = pfVerify(pstJob->acUser, pstJob->acPass);
-  dm_secure_zero(pstJob->acPass, sizeof(pstJob->acPass));
+  dm_mem_zeroize(pstJob->acPass, sizeof(pstJob->acPass));
 }
 
 static void af__pw_after(dm_io void *pvArg, dm_in int iStatus)
@@ -405,7 +398,7 @@ static void af__pw_after(dm_io void *pvArg, dm_in int iStatus)
   char acDevId[37];
 
   snprintf(acDevId, sizeof(acDevId), "%s", pstJob->acDevId);
-  dm_secure_zero(pstJob->acPass, sizeof(pstJob->acPass));
+  dm_mem_zeroize(pstJob->acPass, sizeof(pstJob->acPass));
   dm_free_tag(pstJob);
 
   if (0 != iStatus)
@@ -428,7 +421,7 @@ static void af__pw_after(dm_io void *pvArg, dm_in int iStatus)
     g_stAfAuth.astDevs[iIdx].bPasswordSaved = DM_TRUE;
     af_auth_publish_ev(AF_AUTH_EV_BINDING, g_stAfAuth.astDevs[iIdx].acId,
                        g_stAfAuth.astDevs[iIdx].acName, g_stAfAuth.astDevs[iIdx].acSidecarName);
-    uint64 *pu64Ctx = (uint64 *)dm_malloc_tag(sizeof(uint64), DM_MEM_TAG_JSON);
+    uint64 *pu64Ctx = (uint64 *)dm_malloc_tag(sizeof(uint64), AF_TAG_JSON);
     if ((NULL != pu64Ctx) &&
         (*pu64Ctx = u64Rid, DM_SUCCESS == af_auth_store_save_async(af__pw_on_saved, pu64Ctx)))
     {
@@ -491,7 +484,7 @@ static void af__on_password(dm_in const af_https_msg_st *pstMsg)
     af_https_send_err(pstMsg->u64ReplyId, 429u, "locked", "密码试错次数太多，请 1 分钟后再试");
     return;
   }
-  pstDoc = dm_json_read_sensitive((const char *)pstMsg->pu8Body, pstMsg->u32BodyLen, 65536u, &iErr);
+  pstDoc = af_json_read_sensitive((const char *)pstMsg->pu8Body, pstMsg->u32BodyLen, 65536u, &iErr);
   pstPw = (NULL != pstDoc) ? yyjson_obj_get(yyjson_doc_get_root(pstDoc), "password") : NULL;
   pcPw = yyjson_get_str(pstPw);
   uPwLen = (NULL != pcPw) ? yyjson_get_len(pstPw) : 0u;
@@ -504,7 +497,7 @@ static void af__on_password(dm_in const af_https_msg_st *pstMsg)
     af_https_send_err(pstMsg->u64ReplyId, 400u, "bad_request", "密码长度无效");
     return;
   }
-  pstJob = (af__pw_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), DM_MEM_TAG_SECRET);
+  pstJob = (af__pw_job_st *)dm_calloc_tag(1u, sizeof(*pstJob), AF_TAG_SECRET);
   if (NULL == pstJob)
   {
     yyjson_doc_free(pstDoc);
@@ -518,13 +511,13 @@ static void af__on_password(dm_in const af_https_msg_st *pstMsg)
   pstJob->acPass[uPwLen] = '\0';
   yyjson_doc_free(pstDoc);
 
-  /* 校验前立刻计次，保证 16+ 并发最多只有 5 个进入 DM_LANE_DEFAULT */
+  /* 校验前立刻计次，保证 16+ 并发最多只有 5 个进入 AF_LANE_DEFAULT */
   g_stAfAuth.u32PwFails++;
   af_auth_inflight_inc();
-  if (DM_SUCCESS != dm_pool_submit(DM_LANE_DEFAULT, af__pw_work, af__pw_after, pstJob))
+  if (DM_SUCCESS != af_rt_pool_submit(AF_LANE_DEFAULT, af__pw_work, af__pw_after, pstJob))
   {
     af_auth_inflight_dec();
-    dm_secure_zero(pstJob->acPass, sizeof(pstJob->acPass));
+    dm_mem_zeroize(pstJob->acPass, sizeof(pstJob->acPass));
     dm_free_tag(pstJob);
     af_https_send_err(pstMsg->u64ReplyId, 500u, "internal", "系统繁忙");
   }
@@ -562,7 +555,7 @@ static void af__on_unpair(dm_in const af_https_msg_st *pstMsg)
   }
   DM_LOG_INFO("auth device unpaired via https (dev_cnt=%u)", (unsigned)g_stAfAuth.u32DevCnt);
   af_auth_publish_ev(AF_AUTH_EV_REVOKED, stRemoved.acId, stRemoved.acName, stRemoved.acSidecarName);
-  pu64Rid = (uint64 *)dm_malloc_tag(sizeof(uint64), DM_MEM_TAG_JSON);
+  pu64Rid = (uint64 *)dm_malloc_tag(sizeof(uint64), AF_TAG_JSON);
   if ((NULL != pu64Rid) && (*pu64Rid = pstMsg->u64ReplyId,
                             DM_SUCCESS == af_auth_store_save_async(af__unpair_on_saved, pu64Rid)))
   {
@@ -577,15 +570,14 @@ static void af__on_unpair(dm_in const af_https_msg_st *pstMsg)
 
 /* ============================ CLI RPC 与 UI LinkID ============================ */
 
-static int af__on_cli_pair_code(dm_io void *pvArg)
+static int af__on_cli_pair_code(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
-  dm_reply_st stReply;
+  af_rt_ipc_reply_st stReply;
   af_pair_view_st stView;
   char acResp[128];
   int iN = 0;
 
-  if (DM_SUCCESS != dm_reply_take(pstMsg, &stReply))
+  if (DM_SUCCESS != af_rt_ipc_reply_take(pstMsg, &stReply))
   {
     return DM_SUCCESS;
   }
@@ -606,32 +598,31 @@ static int af__on_cli_pair_code(dm_io void *pvArg)
   }
   if (iN > 0)
   {
-    (void)dm_reply_send(&stReply, DM_SUCCESS, acResp, (uint32)iN);
+    (void)af_rt_ipc_reply_send(&stReply, DM_SUCCESS, acResp, (uint32)iN);
   }
-  dm_secure_zero(acResp, sizeof(acResp));
-  dm_secure_zero(&stView, sizeof(stView));
+  dm_mem_zeroize(acResp, sizeof(acResp));
+  dm_mem_zeroize(&stView, sizeof(stView));
   return DM_SUCCESS;
 }
 
-static int af__on_ui_pair_open(dm_io void *pvArg)
+static int af__on_ui_pair_open(dm_io af_rt_msg_st *pstMsg)
 {
-  (void)pvArg;
+  (void)pstMsg;
   af_auth_pair_open();
   af_auth_publish_ev(AF_AUTH_EV_PAIR_WIN, NULL, NULL, NULL);
   return DM_SUCCESS;
 }
 
-static int af__on_ui_pair_close(dm_io void *pvArg)
+static int af__on_ui_pair_close(dm_io af_rt_msg_st *pstMsg)
 {
-  (void)pvArg;
+  (void)pstMsg;
   af_auth_pair_close(DM_FALSE);
   af_auth_publish_ev(AF_AUTH_EV_PAIR_WIN, NULL, NULL, NULL);
   return DM_SUCCESS;
 }
 
-static int af__on_ui_unpair(dm_io void *pvArg)
+static int af__on_ui_unpair(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
   int iErr = 0;
   yyjson_doc *pstDoc = NULL;
   const char *pcId = NULL;
@@ -641,7 +632,7 @@ static int af__on_ui_unpair(dm_io void *pvArg)
   {
     return DM_SUCCESS;
   }
-  pstDoc = dm_json_read((const char *)pstMsg->pu8Data, pstMsg->u32Len, 4096u, &iErr);
+  pstDoc = af_json_read((const char *)pstMsg->pu8Data, pstMsg->u32Len, 4096u, &iErr);
   if (NULL == pstDoc)
   {
     return DM_SUCCESS;
@@ -662,13 +653,11 @@ static int af__on_ui_unpair(dm_io void *pvArg)
 
 static int af__auth_init(void)
 {
-  static const dm_iface_st stCliPairCode = {
+  static const af_rt_ipc_iface_st stCliPairCode = {
+      .u16OpID = AF_IPC_OP_PAIR_CODE,
       .uiLinkID = AF_LINK_CLI_PAIR_CODE,
       .pcName = "auth.pair_code",
-      .u32Roles = AF_ROLE_CLI,
-      .u32Flags = DM_IFACE_MUTATE,
-      .pcDesc = "Open/extend pairing window and return 6-digit code",
-      .pcArgs = NULL};
+      .pcDesc = "Open/extend pairing window and return 6-digit code"};
   int iRc = DM_SUCCESS;
 
   g_stAfAuth.bDraining = DM_FALSE;
@@ -697,14 +686,11 @@ static int af__auth_init(void)
       (DM_SUCCESS != af_https_route_exact("POST", "/password", af__on_password)) ||
       (DM_SUCCESS != af_https_route_exact("POST", "/unlock", af_auth_on_unlock)) ||
       (DM_SUCCESS != af_https_route_exact("POST", "/unpair", af__on_unpair)) ||
-      (DM_SUCCESS !=
-       dm_link_register_handler(AF_LINK_CLI_PAIR_CODE, af__on_cli_pair_code, NULL, NULL)) ||
-      (DM_SUCCESS != dm_iface_register(&stCliPairCode)) ||
-      (DM_SUCCESS !=
-       dm_link_register_handler(AF_LINK_UI_PAIR_OPEN, af__on_ui_pair_open, NULL, NULL)) ||
-      (DM_SUCCESS !=
-       dm_link_register_handler(AF_LINK_UI_PAIR_CLOSE, af__on_ui_pair_close, NULL, NULL)) ||
-      (DM_SUCCESS != dm_link_register_handler(AF_LINK_UI_UNPAIR, af__on_ui_unpair, NULL, NULL)))
+      (DM_SUCCESS != af_rt_queue_reg(AF_LINK_CLI_PAIR_CODE, af__on_cli_pair_code)) ||
+      (DM_SUCCESS != af_rt_ipc_register(&stCliPairCode)) ||
+      (DM_SUCCESS != af_rt_queue_reg(AF_LINK_UI_PAIR_OPEN, af__on_ui_pair_open)) ||
+      (DM_SUCCESS != af_rt_queue_reg(AF_LINK_UI_PAIR_CLOSE, af__on_ui_pair_close)) ||
+      (DM_SUCCESS != af_rt_queue_reg(AF_LINK_UI_UNPAIR, af__on_ui_unpair)))
   {
     return DM_FAILD;
   }
@@ -712,13 +698,13 @@ static int af__auth_init(void)
   return DM_SUCCESS;
 }
 
-static void af__auth_drain(dm_io dm_drain_st *pstDrain)
+static void af__auth_drain(dm_io af_rt_drain_st *pstDrain)
 {
   af_https_set_large_auth_probe(NULL);
   g_stAfAuth.bDraining = DM_TRUE;
   if (g_stAfAuth.u32InFlight > 0u)
   {
-    g_stAfAuth.iDrainHold = dm_drain_hold(pstDrain);
+    g_stAfAuth.iDrainHold = af_rt_drain_hold(pstDrain);
   }
 }
 
@@ -727,7 +713,7 @@ static void af__auth_fini(void)
   af_https_set_large_auth_probe(NULL);
   af_auth_pair_close(DM_FALSE);
   af_auth_rng_fini();
-  dm_secure_zero(g_stAfAuth.astDevs, sizeof(g_stAfAuth.astDevs));
+  dm_mem_zeroize(g_stAfAuth.astDevs, sizeof(g_stAfAuth.astDevs));
   g_stAfAuth.u32DevCnt = 0u;
   af_auth_store_sync_snap();
   g_stAfAuth.u32PwFails = 0u;
@@ -737,14 +723,13 @@ static void af__auth_fini(void)
   g_stAfAuth.bDraining = DM_FALSE;
 }
 
-const dm_module_st g_stAfAuthMod = {.u16ModID = AF_MOD_AUTH,
-                                    .pcName = "af_auth",
-                                    .pfInit = af__auth_init,
-                                    .pfDrain = af__auth_drain,
-                                    .pfFini = af__auth_fini,
-                                    .pastErrMap = g_astAfAuthErrMap};
+const af_rt_module_st g_stAfAuthMod = {.u16ModID = AF_MOD_AUTH,
+                                       .pcName = "af_auth",
+                                       .pfInit = af__auth_init,
+                                       .pfDrain = af__auth_drain,
+                                       .pfFini = af__auth_fini};
 
-const dm_module_st *af_auth_module(void)
+const af_rt_module_st *af_auth_module(void)
 {
   return &g_stAfAuthMod;
 }

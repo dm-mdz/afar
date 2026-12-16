@@ -19,8 +19,10 @@ extern "C"
 
 typedef struct af__in_boot
 {
-  dm_mutex_st *pstMtx;
-  dm_cond_st *pstCond;
+  dm_mutex_t stMtx;
+  dm_cond_t stCond;
+  bool_t bMtxInited;
+  bool_t bCondInited;
   bool_t bDone;
   int iErr;
   uint16 u16Port;
@@ -38,11 +40,6 @@ typedef struct af__in_mod
 } af__in_mod_st;
 
 static af__in_mod_st g_stAfInMod;
-
-static const dm_err_entry_st g_astAfInputErrs[] = {
-    {AF_ERR_PERM_AX, "accessibility permission required"},
-    {0, NULL},
-};
 
 /* ============================ Ops 解析与工具 ============================ */
 
@@ -85,22 +82,21 @@ static bool_t af__in_flush_disp_upd(dm_io af_input_sess_st *pstS)
 
 /* ============================ T_input 看门狗与 UDP 接收 ============================ */
 
-static void af__in_on_wd_timeout(dm_io dm_loop_timer_st *pstTimer, dm_io void *pvUser)
+static void af__in_on_wd_timeout(dm_io dm_timer_st *pstTimer)
 {
-  af_input_sess_st *pstS = (af_input_sess_st *)pvUser;
+  af_input_sess_st *pstS = (af_input_sess_st *)dm_handle_get_data((const dm_handle_st *)pstTimer);
   af_inj_item_st stRel;
 
-  (void)pstTimer;
   if (NULL == pstS)
   {
     return;
   }
   memset(&stRel, 0, sizeof(stRel));
   stRel.eKind = AF_INJ_RELEASE_ALL;
-  af_diag_inc(&pstS->u64WdTrig);
+  dm_diag_inc(&pstS->u64WdTrig);
   (void)af__inj_push(&pstS->stInj, &stRel);
   af__inj_wake(&pstS->stInj);
-  (void)dm_queue_post_async(AF_LINK_INPUT_WD_EV, NULL, 0u);
+  (void)af_rt_post_async(AF_LINK_INPUT_WD_EV, NULL, 0u);
 }
 
 static bool_t af__in_enqueue_pkt(dm_io af_input_sess_st *pstS, dm_in const af_dp_in_pkt_t *pstPkt,
@@ -171,8 +167,8 @@ static void af__in_maybe_req_idr(dm_io af_input_sess_st *pstS, dm_in uint8 u8Fla
   if ((0u == pstS->u64LastIdrNs) || ((u64Now - pstS->u64LastIdrNs) >= AF_INPUT_IDR_THROTTLE_NS))
   {
     pstS->u64LastIdrNs = u64Now;
-    af_diag_inc(&pstS->u64IdrReq);
-    (void)dm_queue_post_async(AF_LINK_STREAM_REQ_IDR, NULL, 0u);
+    dm_diag_inc(&pstS->u64IdrReq);
+    (void)af_rt_post_async(AF_LINK_STREAM_REQ_IDR, NULL, 0u);
   }
 }
 
@@ -201,40 +197,65 @@ static void af__in_maybe_reply(dm_io af_input_sess_st *pstS, dm_in const af_dp_i
   af__in_send_m2i_pkt(pstS, &stReply);
 }
 
-static void af__in_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in int iErr,
-                               dm_in const dm_udp_rx_st *pstRx, dm_io void *pvUser)
+static void af__in_on_udp_alloc(dm_io dm_handle_st *pstH, dm_in size_t uSug,
+                                dm_out dm_buf_st *pstBuf)
 {
-  af_input_sess_st *pstS = (af_input_sess_st *)pvUser;
+  af_input_sess_st *pstS = (af_input_sess_st *)dm_handle_get_data(pstH);
+
+  (void)uSug;
+  if (NULL != pstS)
+  {
+    *pstBuf = dm_buf_init((char *)pstS->au8RxScratch, (unsigned int)sizeof(pstS->au8RxScratch));
+  }
+  else
+  {
+    *pstBuf = dm_buf_init(NULL, 0u);
+  }
+}
+
+static void af__in_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in ssize_t nRead,
+                               dm_in const dm_buf_st *pstBuf, dm_in const struct sockaddr *pstAddr,
+                               dm_in unsigned uFlags)
+{
+  af_input_sess_st *pstS = (af_input_sess_st *)dm_handle_get_data((const dm_handle_st *)pstUdp);
+  const uint8 *pu8Data = NULL;
   uint8 au8Sid[8];
   uint8 au8Nonce[AF_DP_AEAD_NONCE_LEN];
   uint8 au8Plain[AF_DP_IN_PLAIN_MAX];
   af_dp_in_pkt_t stPkt;
   uint64 u64PktSeq = 0u;
+  size_t uLen = 0u;
   size_t uPlainLen = 0u;
   int iIsNewest = 0;
   bool_t bPushed = DM_FALSE;
   bool_t bHasNewEv = DM_FALSE;
 
-  (void)pstUdp;
-  if ((DM_SUCCESS != iErr) || (NULL == pstRx) || (NULL == pstS) ||
-      (pstRx->uLen < AF_INPUT_UDP_MIN_LEN) || (pstRx->uLen > AF_DP_UDP_MTU_MAX) ||
-      (AF_DP_OK != af_dp_udp_outer_decode(au8Sid, &u64PktSeq, pstRx->pu8Data)) ||
+  if ((nRead <= 0) || (NULL == pstAddr) || (NULL == pstBuf) || (NULL == pstBuf->base) ||
+      (0u != (uFlags & DM_UDP_PARTIAL)) || (NULL == pstS) || (!pstS->bAeadReady))
+  {
+    return;
+  }
+  uLen = (size_t)nRead;
+  pu8Data = (const uint8 *)pstBuf->base;
+  if ((uLen < AF_INPUT_UDP_MIN_LEN) || (uLen > AF_DP_UDP_MTU_MAX) ||
+      (AF_DP_OK != af_dp_udp_outer_decode(au8Sid, &u64PktSeq, pu8Data)) ||
       (!dm_crypto_const_eq(au8Sid, pstS->au8SidBe, 8u)) || (0u == u64PktSeq) ||
       (u64PktSeq >= AF_DP_SEQ_MAX_SAFE))
   {
     return;
   }
-  uPlainLen = pstRx->uLen - AF_DP_UDP_OUTER_LEN - AF_DP_AEAD_TAG_LEN;
-  af_diag_inc(&pstS->u64UdpRxPkts);
+  uPlainLen = uLen - AF_DP_UDP_OUTER_LEN - AF_DP_AEAD_TAG_LEN;
+  dm_diag_inc(&pstS->u64UdpRxPkts);
   af_dp_aead_nonce(au8Nonce, AF_DP_DIR_I2M, u64PktSeq);
-  if (0 != mbedtls_chachapoly_auth_decrypt(&pstS->stRxAead, uPlainLen, au8Nonce, pstRx->pu8Data,
-                                           AF_DP_UDP_OUTER_LEN,
-                                           pstRx->pu8Data + AF_DP_UDP_OUTER_LEN + uPlainLen,
-                                           pstRx->pu8Data + AF_DP_UDP_OUTER_LEN, au8Plain))
+  if (DM_OK != dm_crypto_chacha20_poly1305_decrypt(
+                   &(dm_crypto_chachapoly_opt_st){pstS->au8KeyI2M, au8Nonce, pu8Data,
+                                                  AF_DP_UDP_OUTER_LEN,
+                                                  pu8Data + AF_DP_UDP_OUTER_LEN, uPlainLen},
+                   pu8Data + AF_DP_UDP_OUTER_LEN + uPlainLen, au8Plain))
   {
-    af_diag_inc(&pstS->u64AeadFail);
-    if (af_diag_l3_enabled(&g_u64AfInTraceUntilNs) &&
-        af_diag_warn_allow(&pstS->u64WarnNs, AF_DIAG_WARN_WIN_NS))
+    dm_diag_inc(&pstS->u64AeadFail);
+    if (dm_diag_l3_enabled(&g_u64AfInTraceUntilNs) &&
+        dm_diag_warn_allow(&pstS->u64WarnNs, DM_DIAG_WARN_WIN_NS))
     {
       DM_LOG_WARN("af_input aead drop (seq=%llu len=%zu)", (unsigned long long)u64PktSeq,
                   uPlainLen);
@@ -244,98 +265,89 @@ static void af__in_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in int iErr,
   if ((AF_DP_OK != af_dp_replay_check(&pstS->stReplay, u64PktSeq, &iIsNewest)) ||
       (AF_DP_OK != af_dp_in_decode(&stPkt, au8Plain, uPlainLen)))
   {
-    af_diag_inc(&pstS->u64ReplayDrop);
-    if (af_diag_l3_enabled(&g_u64AfInTraceUntilNs) &&
-        af_diag_warn_allow(&pstS->u64WarnNs, AF_DIAG_WARN_WIN_NS))
+    dm_diag_inc(&pstS->u64ReplayDrop);
+    if (dm_diag_l3_enabled(&g_u64AfInTraceUntilNs) &&
+        dm_diag_warn_allow(&pstS->u64WarnNs, DM_DIAG_WARN_WIN_NS))
     {
       DM_LOG_WARN("af_input replay/decode drop (seq=%llu)", (unsigned long long)u64PktSeq);
     }
-    dm_secure_zero(au8Plain, uPlainLen);
+    dm_mem_zeroize(au8Plain, uPlainLen);
     return;
   }
 
-  pstS->stPeerAddr = pstRx->stPeer;
+  af__in_copy_addr(&pstS->stPeerAddr, pstAddr);
   pstS->bHasPeer = DM_TRUE;
-  if (NULL != pstS->pstWdTmr)
+  if (pstS->bWdTmrInited)
   {
-    (void)dm_loop_timer_start(pstS->pstWdTmr, pstS->stOps.u32WatchdogMs, 0u, af__in_on_wd_timeout,
-                              pstS);
+    (void)dm_timer_start(&pstS->stWdTmr, af__in_on_wd_timeout, pstS->stOps.u32WatchdogMs, 0u);
   }
   bPushed = af__in_flush_disp_upd(pstS);
   bPushed = af__in_enqueue_pkt(pstS, &stPkt, iIsNewest, &bHasNewEv) ? DM_TRUE : bPushed;
-  if (bPushed)
-  {
-    af__inj_wake(&pstS->stInj);
-  }
+  if (bPushed) { af__inj_wake(&pstS->stInj); }
   af__in_maybe_req_idr(pstS, stPkt.hdr.flags);
   af__in_maybe_reply(pstS, &stPkt, bHasNewEv);
-  dm_secure_zero(au8Plain, uPlainLen);
+  dm_mem_zeroize(au8Plain, uPlainLen);
 }
 
 /* ============================ T_input 异步控制与线程主入口 ============================ */
 
 static void af__in_close_loop_handles(dm_io af_input_sess_st *pstS)
 {
-  dm_async_st *pstLocalAsync = NULL;
+  bool_t bCloseAsync = DM_FALSE;
 
-  if (NULL != pstS->pstUdp)
+  if (pstS->bUdpInited)
   {
-    (void)dm_udp_recv_stop(pstS->pstUdp);
-    (void)dm_udp_close(pstS->pstUdp, NULL, NULL);
-    pstS->pstUdp = NULL;
+    (void)dm_udp_recv_stop(&pstS->stUdp);
+    dm_close((dm_handle_st *)&pstS->stUdp, NULL);
+    pstS->bUdpInited = DM_FALSE;
   }
-  if (NULL != pstS->pstWdTmr)
+  if (pstS->bWdTmrInited)
   {
-    (void)dm_loop_timer_stop(pstS->pstWdTmr);
-    (void)dm_loop_timer_close(pstS->pstWdTmr, NULL, NULL);
-    pstS->pstWdTmr = NULL;
+    (void)dm_timer_stop(&pstS->stWdTmr);
+    dm_close((dm_handle_st *)&pstS->stWdTmr, NULL);
+    pstS->bWdTmrInited = DM_FALSE;
   }
-  dm_mutex_lock(pstS->pstCtlMtx);
-  pstLocalAsync = pstS->pstAsync;
-  pstS->pstAsync = NULL;
-  dm_mutex_unlock(pstS->pstCtlMtx);
-  if (NULL != pstLocalAsync)
+  if (pstS->bCtlMtxInited)
   {
-    (void)dm_async_close(pstLocalAsync, NULL, NULL);
+    dm_mutex_lock(&pstS->stCtlMtx);
+    bCloseAsync = pstS->bAsyncInited;
+    pstS->bAsyncArmed = DM_FALSE;
+    pstS->bAsyncInited = DM_FALSE;
+    dm_mutex_unlock(&pstS->stCtlMtx);
+  }
+  if (bCloseAsync)
+  {
+    dm_close((dm_handle_st *)&pstS->stAsync, NULL);
   }
 }
 
 static void af__in_wake_input(dm_io af_input_sess_st *pstS, dm_in bool_t bSetStop)
 {
-  dm_mutex_lock(pstS->pstCtlMtx);
-  if (bSetStop)
+  if (!pstS->bCtlMtxInited) { return; }
+  dm_mutex_lock(&pstS->stCtlMtx);
+  if (bSetStop) { pstS->bStopInput = DM_TRUE; }
+  if (pstS->bAsyncArmed && (bSetStop || (!pstS->bStopInput)))
   {
-    pstS->bStopInput = DM_TRUE;
+    (void)dm_async_send(&pstS->stAsync);
   }
-  if ((NULL != pstS->pstAsync) && (bSetStop || (!pstS->bStopInput)))
-  {
-    (void)dm_async_send(pstS->pstAsync);
-  }
-  dm_mutex_unlock(pstS->pstCtlMtx);
+  dm_mutex_unlock(&pstS->stCtlMtx);
 }
 
-static void af__in_on_async(dm_io dm_async_st *pstAsync, dm_io void *pvUser)
+static void af__in_on_async(dm_io dm_async_st *pstAsync)
 {
-  af_input_sess_st *pstS = (af_input_sess_st *)pvUser;
+  af_input_sess_st *pstS = (af_input_sess_st *)dm_handle_get_data((const dm_handle_st *)pstAsync);
   bool_t bStop = DM_FALSE;
 
-  (void)pstAsync;
-  if (NULL == pstS)
-  {
-    return;
-  }
-  dm_mutex_lock(pstS->pstCtlMtx);
+  if (NULL == pstS) { return; }
+  dm_mutex_lock(&pstS->stCtlMtx);
   bStop = pstS->bStopInput;
-  dm_mutex_unlock(pstS->pstCtlMtx);
+  dm_mutex_unlock(&pstS->stCtlMtx);
   if (bStop)
   {
     af__in_close_loop_handles(pstS);
     return;
   }
-  if (af__in_flush_disp_upd(pstS))
-  {
-    af__inj_wake(&pstS->stInj);
-  }
+  if (af__in_flush_disp_upd(pstS)) { af__inj_wake(&pstS->stInj); }
   if (pstS->bHasPeer &&
       atomic_exchange_explicit(&pstS->bSecSendPending, DM_FALSE, memory_order_acq_rel))
   {
@@ -345,12 +357,41 @@ static void af__in_on_async(dm_io dm_async_st *pstAsync, dm_io void *pvUser)
 
 static void af__in_signal_boot(dm_io af__in_boot_st *pstB, dm_in int iErr, dm_in uint16 u16Port)
 {
-  dm_mutex_lock(pstB->pstMtx);
+  dm_mutex_lock(&pstB->stMtx);
   pstB->iErr = iErr;
   pstB->u16Port = u16Port;
   pstB->bDone = DM_TRUE;
-  dm_cond_signal(pstB->pstCond);
-  dm_mutex_unlock(pstB->pstMtx);
+  dm_cond_signal(&pstB->stCond);
+  dm_mutex_unlock(&pstB->stMtx);
+}
+
+static int af__in_init_loop_handles(dm_io af_input_sess_st *pstS, dm_out uint16 *pu16Port)
+{
+  int iErr = dm_loop_init(&pstS->stLoop);
+
+  if (DM_SUCCESS != iErr) { return iErr; }
+  pstS->bLoopInited = DM_TRUE;
+  /* 先绑定 UDP（此时 loop 上尚无 async/timer，IPv6 回退可安全排空 close 回调） */
+  iErr = af__in_bind_dual_stack(pstS, pu16Port);
+  if ((DM_SUCCESS == iErr) &&
+      (DM_SUCCESS == (iErr = dm_async_init(&pstS->stLoop, &pstS->stAsync, af__in_on_async))))
+  {
+    dm_handle_set_data((dm_handle_st *)&pstS->stAsync, pstS);
+    dm_mutex_lock(&pstS->stCtlMtx);
+    pstS->bAsyncInited = DM_TRUE;
+    pstS->bAsyncArmed = DM_TRUE;
+    dm_mutex_unlock(&pstS->stCtlMtx);
+  }
+  if ((DM_SUCCESS == iErr) && (DM_SUCCESS == (iErr = dm_timer_init(&pstS->stLoop, &pstS->stWdTmr))))
+  {
+    dm_handle_set_data((dm_handle_st *)&pstS->stWdTmr, pstS);
+    pstS->bWdTmrInited = DM_TRUE;
+  }
+  if (DM_SUCCESS == iErr)
+  {
+    iErr = dm_udp_recv_start(&pstS->stUdp, af__in_on_udp_alloc, af__in_on_udp_recv);
+  }
+  return iErr;
 }
 
 static void af__in_thread_entry(dm_io void *pvArg)
@@ -358,38 +399,36 @@ static void af__in_thread_entry(dm_io void *pvArg)
   af_input_sess_st *pstS = (af_input_sess_st *)pvArg;
   af__in_boot_st *pstBoot = pstS->pstBoot;
   uint16 u16Port = 0u;
-  int iErr = dm_loop_create(&pstS->pstLoop);
+  int iErr = DM_SUCCESS;
 
-  iErr = (DM_SUCCESS == iErr)
-             ? dm_async_create(pstS->pstLoop, af__in_on_async, pstS, &pstS->pstAsync)
-             : iErr;
-  iErr = (DM_SUCCESS == iErr) ? dm_loop_timer_create(pstS->pstLoop, &pstS->pstWdTmr) : iErr;
-  iErr = (DM_SUCCESS == iErr) ? af__in_bind_dual_stack(pstS, &u16Port) : iErr;
-  iErr = (DM_SUCCESS == iErr) ? dm_udp_recv_start(pstS->pstUdp, af__in_on_udp_recv, pstS) : iErr;
+  (void)dm_thread_setname("af_input");
+  (void)dm_thread_setpriority(dm_thread_self(), DM_THREAD_PRIORITY_HIGHEST);
+  iErr = af__in_init_loop_handles(pstS, &u16Port);
   if (DM_SUCCESS != iErr)
   {
     af__in_close_loop_handles(pstS);
-    if (NULL != pstS->pstLoop)
+    if (pstS->bLoopInited)
     {
-      (void)dm_loop_run(pstS->pstLoop, DM_LOOP_RUN_DEFAULT);
-      (void)dm_loop_destroy(pstS->pstLoop);
-      pstS->pstLoop = NULL;
+      (void)dm_run(&pstS->stLoop, DM_RUN_DEFAULT);
+      (void)dm_loop_close(&pstS->stLoop);
+      pstS->bLoopInited = DM_FALSE;
     }
     af__in_signal_boot(pstBoot, iErr, 0u);
     return;
   }
 
   af__in_signal_boot(pstBoot, DM_SUCCESS, u16Port);
-  (void)dm_loop_run(pstS->pstLoop, DM_LOOP_RUN_DEFAULT);
-  (void)dm_loop_destroy(pstS->pstLoop);
-  pstS->pstLoop = NULL;
+  (void)dm_run(&pstS->stLoop, DM_RUN_DEFAULT);
+  af__in_close_loop_handles(pstS);
+  (void)dm_run(&pstS->stLoop, DM_RUN_DEFAULT);
+  (void)dm_loop_close(&pstS->stLoop);
+  pstS->bLoopInited = DM_FALSE;
 }
 
 /* ============================ T_core 回调与模块生命周期 ============================ */
 
-static int af__input_on_sec_tmr(dm_io void *pvArg)
+static int af__input_on_sec_tmr(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
   af_input_sess_st *pstS = g_stAfInMod.pstSess;
   bool_t bCur = DM_FALSE;
 
@@ -404,7 +443,7 @@ static int af__input_on_sec_tmr(dm_io void *pvArg)
     pstS->bLastSecInput = bCur;
     memset(&stEv, 0, sizeof(stEv));
     stEv.bSecureInput = bCur;
-    (void)dm_event_publish(AF_EV_INPUT_SEC_CHANGED, &stEv, (uint32)sizeof(stEv));
+    (void)af_rt_ev_pub(AF_EV_INPUT_SEC_CHANGED, &stEv, (uint32)sizeof(stEv));
     atomic_store_explicit(&pstS->bSecState, bCur, memory_order_release);
     atomic_store_explicit(&pstS->bSecSendPending, DM_TRUE, memory_order_release);
     af__in_wake_input(pstS, DM_FALSE);
@@ -412,23 +451,22 @@ static int af__input_on_sec_tmr(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__input_on_wd_ev(dm_io void *pvArg)
+static int af__input_on_wd_ev(dm_io af_rt_msg_st *pstMsg)
 {
   uint32 u32Cnt = 0u;
 
-  (void)pvArg;
+  (void)pstMsg;
   u32Cnt = atomic_fetch_add_explicit(&g_stAfInMod.u32WdEvCnt, 1u, memory_order_relaxed) + 1u;
   if ((NULL != g_stAfInMod.pstSess) &&
-      af_diag_warn_allow(&g_stAfInMod.pstSess->u64WarnNs, AF_DIAG_WARN_WIN_NS))
+      dm_diag_warn_allow(&g_stAfInMod.pstSess->u64WarnNs, DM_DIAG_WARN_WIN_NS))
   {
     DM_LOG_WARN("af_input watchdog triggered RELEASE_ALL (cnt=%u)", (unsigned)u32Cnt);
   }
   return DM_SUCCESS;
 }
 
-static int af__input_on_disp_changed(dm_io void *pvArg)
+static int af__input_on_disp_changed(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
   af_input_sess_st *pstS = g_stAfInMod.pstSess;
   af_ev_display_st stEv;
 
@@ -461,83 +499,60 @@ static void af__in_destroy_sess(dm_io af_input_sess_st *pstS)
   {
     return;
   }
-  if (NULL != pstS->pstInputThread)
+  if (pstS->bInputThreadStarted)
   {
     af__in_wake_input(pstS, DM_TRUE);
-    (void)dm_thread_join(pstS->pstInputThread);
-    pstS->pstInputThread = NULL;
+    (void)dm_thread_join(&pstS->stInputThread);
+    pstS->bInputThreadStarted = DM_FALSE;
   }
   af__inj_stop_and_fini(&pstS->stInj);
   af__in_diag_log_stop(pstS);
-  if (NULL != pstS->pstCtlMtx)
+  if (pstS->bCtlMtxInited)
   {
-    dm_mutex_destroy(pstS->pstCtlMtx);
-    pstS->pstCtlMtx = NULL;
+    dm_mutex_destroy(&pstS->stCtlMtx);
+    pstS->bCtlMtxInited = DM_FALSE;
   }
-  if (pstS->bAeadReady)
-  {
-    mbedtls_chachapoly_free(&pstS->stRxAead);
-    mbedtls_chachapoly_free(&pstS->stTxAead);
-    pstS->bAeadReady = DM_FALSE;
-  }
-  dm_secure_zero(pstS, sizeof(*pstS));
+  pstS->bAeadReady = DM_FALSE;
+  dm_mem_zeroize(pstS, sizeof(*pstS));
   dm_free_tag(pstS);
-}
-
-static int af__in_init_aead(dm_io af_input_sess_st *pstS)
-{
-  mbedtls_chachapoly_init(&pstS->stRxAead);
-  mbedtls_chachapoly_init(&pstS->stTxAead);
-  pstS->bAeadReady = DM_TRUE;
-  if ((0 != mbedtls_chachapoly_setkey(&pstS->stRxAead, pstS->au8KeyI2M)) ||
-      (0 != mbedtls_chachapoly_setkey(&pstS->stTxAead, pstS->au8KeyM2I)))
-  {
-    return DM_FAILD;
-  }
-  return DM_SUCCESS;
 }
 
 static int af__in_launch_input_thread(dm_io af_input_sess_st *pstS)
 {
   af__in_boot_st stBoot;
-  dm_thread_opt_st stOpt;
-  int iErr = DM_SUCCESS;
+  int iErr = DM_ALLOC;
 
   memset(&stBoot, 0, sizeof(stBoot));
-  if (DM_SUCCESS != dm_mutex_create(&stBoot.pstMtx))
+  if (DM_SUCCESS != dm_mutex_init(&stBoot.stMtx)) { return DM_ALLOC; }
+  stBoot.bMtxInited = DM_TRUE;
+  if (DM_SUCCESS != dm_cond_init(&stBoot.stCond))
   {
+    dm_mutex_destroy(&stBoot.stMtx);
     return DM_ALLOC;
   }
-  if (DM_SUCCESS != dm_cond_create(&stBoot.pstCond))
-  {
-    dm_mutex_destroy(stBoot.pstMtx);
-    return DM_ALLOC;
-  }
+  stBoot.bCondInited = DM_TRUE;
   pstS->pstBoot = &stBoot;
-  memset(&stOpt, 0, sizeof(stOpt));
-  stOpt.ePriority = DM_THREAD_PRIO_HIGHEST;
-  stOpt.bSetPriority = DM_TRUE;
-  stOpt.pcName = "af_input";
 
-  iErr = dm_thread_create_ex(&stOpt, af__in_thread_entry, pstS, &pstS->pstInputThread);
+  iErr = dm_thread_create(&pstS->stInputThread, af__in_thread_entry, pstS);
   if (DM_SUCCESS == iErr)
   {
-    dm_mutex_lock(stBoot.pstMtx);
+    pstS->bInputThreadStarted = DM_TRUE;
+    dm_mutex_lock(&stBoot.stMtx);
     while (!stBoot.bDone)
     {
-      dm_cond_wait(stBoot.pstCond, stBoot.pstMtx);
+      dm_cond_wait(&stBoot.stCond, &stBoot.stMtx);
     }
     iErr = stBoot.iErr;
     pstS->u16Port = stBoot.u16Port;
-    dm_mutex_unlock(stBoot.pstMtx);
+    dm_mutex_unlock(&stBoot.stMtx);
   }
   pstS->pstBoot = NULL;
-  dm_cond_destroy(stBoot.pstCond);
-  dm_mutex_destroy(stBoot.pstMtx);
-  if ((DM_SUCCESS != iErr) && (NULL != pstS->pstInputThread))
+  dm_cond_destroy(&stBoot.stCond);
+  dm_mutex_destroy(&stBoot.stMtx);
+  if ((DM_SUCCESS != iErr) && pstS->bInputThreadStarted)
   {
-    (void)dm_thread_join(pstS->pstInputThread);
-    pstS->pstInputThread = NULL;
+    (void)dm_thread_join(&pstS->stInputThread);
+    pstS->bInputThreadStarted = DM_FALSE;
   }
   return iErr;
 }
@@ -579,6 +594,7 @@ int af_input_start(dm_in const af_input_start_req_st *pstReq, dm_out uint16 *pu1
   memcpy(pstS->au8SidBe, pstReq->au8SidBe, sizeof(pstS->au8SidBe));
   memcpy(pstS->au8KeyI2M, pstReq->au8KeyI2M, sizeof(pstS->au8KeyI2M));
   memcpy(pstS->au8KeyM2I, pstReq->au8KeyM2I, sizeof(pstS->au8KeyM2I));
+  pstS->bAeadReady = DM_TRUE;
   pstS->u32DispId = pstReq->u32DispId;
   pstS->u64M2iSeq = 1ull;
   af__in_resolve_ops(&g_stAfInMod.stUserOps, &pstS->stOps);
@@ -598,8 +614,8 @@ int af_input_start(dm_in const af_input_start_req_st *pstReq, dm_out uint16 *pu1
   atomic_init(&pstS->bSecSendPending, DM_FALSE);
   atomic_init(&pstS->bSecState, DM_FALSE);
 
-  iErr = dm_mutex_create(&pstS->pstCtlMtx);
-  iErr = (DM_SUCCESS == iErr) ? af__in_init_aead(pstS) : iErr;
+  iErr = dm_mutex_init(&pstS->stCtlMtx);
+  if (DM_SUCCESS == iErr) { pstS->bCtlMtxInited = DM_TRUE; }
   iErr = (DM_SUCCESS == iErr) ? af__inj_init(&pstS->stInj, &pstS->stOps, pstS->u32DispId) : iErr;
   if (DM_SUCCESS == iErr && pstReq->bFollowStream)
   {
@@ -620,8 +636,8 @@ int af_input_start(dm_in const af_input_start_req_st *pstReq, dm_out uint16 *pu1
   g_stAfInMod.pstSess = pstS;
   if (g_stAfInMod.bInited)
   {
-    (void)dm_timer_add(pstS->stOps.u32SecPollMs, pstS->stOps.u32SecPollMs, AF_LINK_INPUT_SEC_TMR,
-                       g_stAfInMod.u64SessGen, &g_stAfInMod.u32SecTimer);
+    (void)af_rt_timer_add(pstS->stOps.u32SecPollMs, pstS->stOps.u32SecPollMs, AF_LINK_INPUT_SEC_TMR,
+                          g_stAfInMod.u64SessGen, &g_stAfInMod.u32SecTimer);
   }
   *pu16InputPort = pstS->u16Port;
   DM_LOG_INFO("af_input start ok (port=%u disp=%u follow=%d)", (unsigned)pstS->u16Port,
@@ -635,7 +651,7 @@ void af_input_force_stop(void)
 
   if (0u != g_stAfInMod.u32SecTimer)
   {
-    (void)dm_timer_cancel(g_stAfInMod.u32SecTimer);
+    (void)af_rt_timer_del(g_stAfInMod.u32SecTimer);
     g_stAfInMod.u32SecTimer = 0u;
   }
   if (NULL == pstS)
@@ -679,17 +695,17 @@ static int af__input_mod_init(void)
   int iErr = DM_SUCCESS;
 
   dm_mem_tag_name(AF_TAG_INPUT, "af_input");
-  iErr = dm_link_register_handler(AF_LINK_INPUT_SEC_TMR, af__input_on_sec_tmr, NULL, NULL);
+  iErr = af_rt_queue_reg(AF_LINK_INPUT_SEC_TMR, af__input_on_sec_tmr);
   if (DM_SUCCESS != iErr)
   {
     return iErr;
   }
-  iErr = dm_link_register_handler(AF_LINK_INPUT_WD_EV, af__input_on_wd_ev, NULL, NULL);
+  iErr = af_rt_queue_reg(AF_LINK_INPUT_WD_EV, af__input_on_wd_ev);
   if (DM_SUCCESS != iErr)
   {
     return iErr;
   }
-  iErr = dm_event_subscribe(AF_EV_DISPLAY_CHANGED, af__input_on_disp_changed, NULL, NULL);
+  iErr = af_rt_ev_sub(AF_EV_DISPLAY_CHANGED, af__input_on_disp_changed);
   if (DM_SUCCESS != iErr)
   {
     return iErr;
@@ -698,7 +714,7 @@ static int af__input_mod_init(void)
   return DM_SUCCESS;
 }
 
-static void af__input_mod_drain(dm_io dm_drain_st *pstDrain)
+static void af__input_mod_drain(dm_io af_rt_drain_st *pstDrain)
 {
   (void)pstDrain;
   af_input_force_stop();
@@ -709,21 +725,20 @@ static void af__input_mod_fini(void)
   af_input_force_stop();
   if (g_stAfInMod.bInited)
   {
-    (void)dm_event_unsubscribe(AF_EV_DISPLAY_CHANGED, af__input_on_disp_changed);
+    (void)af_rt_ev_unsub(AF_EV_DISPLAY_CHANGED, af__input_on_disp_changed);
     g_stAfInMod.bInited = DM_FALSE;
   }
 }
 
-const dm_module_st g_stAfInputMod = {
+const af_rt_module_st g_stAfInputMod = {
     .u16ModID = AF_MOD_INPUT,
     .pcName = "af_input",
     .pfInit = af__input_mod_init,
     .pfDrain = af__input_mod_drain,
     .pfFini = af__input_mod_fini,
-    .pastErrMap = g_astAfInputErrs,
 };
 
-const dm_module_st *af_input_module(void)
+const af_rt_module_st *af_input_module(void)
 {
   return &g_stAfInputMod;
 }

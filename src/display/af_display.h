@@ -9,8 +9,7 @@
 #ifndef AF_DISPLAY_H
 #define AF_DISPLAY_H
 
-#include <dm/module.h>
-#include <dm/type.h>
+#include "base/af_rt.h"
 #include "../af_events.h"
 #include "../plat/af_plat.h"
 #include "af_display_layout.h"
@@ -160,8 +159,8 @@ typedef struct af_display_ops
 } af_display_ops_st;
 
 /* 模块描述符 */
-extern const dm_module_st g_stAfDisplayMod;
-const dm_module_st *af_display_module(void);
+extern const af_rt_module_st g_stAfDisplayMod;
+const af_rt_module_st *af_display_module(void);
 
 /* 纯 C 算法工具（可无 macOS 单测） */
 bool_t af_scale_normalize_screen(dm_in uint32 u32InW, dm_in uint32 u32InH, dm_out uint32 *pu32Long,

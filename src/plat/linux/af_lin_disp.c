@@ -10,9 +10,9 @@
 #define DM_LOG_MOD "lin_disp"
 
 #include "af_lin_int.h"
+#include <dm/diag.h>
 
-#include <dm/json.h>
-#include <dm/link.h>
+#include "base/af_json.h"
 #include <gio/gio.h>
 
 #include <math.h>
@@ -35,7 +35,7 @@ static uint32 g_u32DispLayoutMode = 1u;
 static bool_t g_bDispValid = DM_FALSE;
 static bool_t g_bDispDirty = DM_TRUE;
 static uint64 g_u64DispRefreshNs = 0ULL;
-static _Atomic uint64 g_u64DispWarnNs = 0ULL;
+static dm_diag_u64_st g_u64DispWarnNs = DM_DIAG_INIT;
 static af_lin_disp_fetch_fn g_pfDispFetchHook = NULL;
 
 static _Atomic uint g_uiWatchLink = 0u;
@@ -77,7 +77,7 @@ static int af__lin_disp_fetch_dbus(dm_out af_lin_disp_ent_st astNew[AF_DISP_MAX]
   g_object_unref(pstBus);
   if (NULL != pstErr)
   {
-    if (af_diag_warn_allow(&g_u64DispWarnNs, AF_DIAG_SLOW_WARN_WIN_NS))
+    if (dm_diag_warn_allow(&g_u64DispWarnNs, DM_DIAG_SLOW_WARN_WIN_NS))
     {
       DM_LOG_WARN("DisplayConfig GetCurrentState failed: %s", pstErr->message);
     }
@@ -171,10 +171,7 @@ static bool_t af__lin_disp_find_cached(dm_in uint32 u32DispId, dm_out af_lin_dis
 
 static bool_t af__lin_disp_find(dm_in uint32 u32DispId, dm_out af_lin_disp_ent_st *pstOut)
 {
-  if (af__lin_disp_find_cached(u32DispId, pstOut))
-  {
-    return DM_TRUE;
-  }
+  if (af__lin_disp_find_cached(u32DispId, pstOut)) { return DM_TRUE; }
   return (0u != af__lin_disp_refresh()) ? af__lin_disp_find_cached(u32DispId, pstOut) : DM_FALSE;
 }
 
@@ -182,15 +179,9 @@ bool_t af_lin_disp_connector_for_id(dm_in uint32 u32DispId, dm_out char *pcOut, 
 {
   af_lin_disp_ent_st stE;
 
-  if ((NULL == pcOut) || (0u == uCap))
-  {
-    return DM_FALSE;
-  }
+  if ((NULL == pcOut) || (0u == uCap)) { return DM_FALSE; }
   pcOut[0] = '\0';
-  if (!af__lin_disp_find_cached(u32DispId, &stE))
-  {
-    return DM_FALSE;
-  }
+  if (!af__lin_disp_find_cached(u32DispId, &stE)) { return DM_FALSE; }
   snprintf(pcOut, uCap, "%s", stE.acConnector);
   return ('\0' != pcOut[0]) ? DM_TRUE : DM_FALSE;
 }
@@ -222,10 +213,7 @@ uint32 af_plat_disp_online(dm_out af_disp_info_st *pastOut, dm_in uint32 u32Cap)
   uint32 u32Ret = 0u;
   uint32 i = 0u;
 
-  if ((NULL == pastOut) || (0u == u32Cap))
-  {
-    return 0u;
-  }
+  if ((NULL == pastOut) || (0u == u32Cap)) { return 0u; }
   if (atomic_load_explicit(&g_bWatchActive, memory_order_relaxed))
   {
     u64Now = dm_hrtime();
@@ -237,20 +225,11 @@ uint32 af_plat_disp_online(dm_out af_disp_info_st *pastOut, dm_in uint32 u32Cap)
     }
     (void)pthread_mutex_unlock(&g_stDispMtx);
   }
-  if (bNeedRefresh)
-  {
-    (void)af__lin_disp_refresh();
-  }
+  if (bNeedRefresh) { (void)af__lin_disp_refresh(); }
   (void)pthread_mutex_lock(&g_stDispMtx);
   u32Ret = g_bDispValid ? g_u32DispCnt : 0u;
-  if (u32Ret > u32Cap)
-  {
-    u32Ret = u32Cap;
-  }
-  for (i = 0u; i < u32Ret; i++)
-  {
-    pastOut[i] = g_astDisps[i].stInfo;
-  }
+  if (u32Ret > u32Cap) { u32Ret = u32Cap; }
+  for (i = 0u; i < u32Ret; i++) { pastOut[i] = g_astDisps[i].stInfo; }
   (void)pthread_mutex_unlock(&g_stDispMtx);
   return u32Ret;
 }
@@ -261,10 +240,7 @@ uint32 af_plat_disp_modes(dm_in uint32 u32DispId, dm_out af_disp_mode_st *pastOu
   af_lin_phys_mode_st astPhys[AF_DISP_MODES_MAX];
   uint32 i = 0u;
 
-  if ((NULL == pastOut) || (0u == u32Cap) || (!af__lin_disp_find(u32DispId, &stE)))
-  {
-    return 0u;
-  }
+  if ((NULL == pastOut) || (0u == u32Cap) || (!af__lin_disp_find(u32DispId, &stE))) { return 0u; }
   for (i = 0u; (i < stE.u32ModeCnt) && (i < AF_DISP_MODES_MAX); i++)
   {
     memset(&astPhys[i], 0, sizeof(astPhys[i]));
@@ -280,15 +256,9 @@ bool_t af_plat_disp_bounds(dm_in uint32 u32DispId, dm_out af_rect_f_st *pstOut)
 {
   af_lin_disp_ent_st stE;
 
-  if (NULL == pstOut)
-  {
-    return DM_FALSE;
-  }
+  if (NULL == pstOut) { return DM_FALSE; }
   memset(pstOut, 0, sizeof(*pstOut));
-  if (!af__lin_disp_find(u32DispId, &stE))
-  {
-    return DM_FALSE;
-  }
+  if (!af__lin_disp_find(u32DispId, &stE)) { return DM_FALSE; }
   pstOut->dX = (double)stE.stInfo.i32X;
   pstOut->dY = (double)stE.stInfo.i32Y;
   pstOut->dW = (double)stE.stInfo.u32BoundW;
@@ -302,10 +272,7 @@ uint16 af_plat_disp_max_fps(dm_in uint32 u32DispId)
   uint32 u32Hz100 = 0u;
   uint32 i = 0u;
 
-  if (!af__lin_disp_find(u32DispId, &stE))
-  {
-    return 60u;
-  }
+  if (!af__lin_disp_find(u32DispId, &stE)) { return 60u; }
   u32Hz100 = stE.stInfo.bHasCur ? stE.stInfo.stCur.u32Hz100 : 0u;
   for (i = 0u; i < stE.u32ModeCnt; i++)
   {
@@ -357,10 +324,7 @@ static int af__lin_submit_plan(dm_in uint32 u32Ser, dm_in const af_lin_disp_ent_
   uint32 i = 0u;
   uint32 j = 0u;
 
-  if (0u == u32LmCnt)
-  {
-    return DM_INVALID;
-  }
+  if (0u == u32LmCnt) { return DM_INVALID; }
   af__lin_plan_origin(pastLms, u32LmCnt, &i32MinX, &i32MinY, &bHasPrim);
   g_variant_builder_init(&stLmsB, G_VARIANT_TYPE("a(iiduba(ssa{sv}))"));
   for (i = 0u; i < u32LmCnt; i++)
@@ -403,10 +367,7 @@ static int af__lin_submit_plan(dm_in uint32 u32Ser, dm_in const af_lin_disp_ent_
     g_error_free(pstErr);
     return DM_FAILD;
   }
-  if (NULL != pstRes)
-  {
-    g_variant_unref(pstRes);
-  }
+  if (NULL != pstRes) { g_variant_unref(pstRes); }
   (void)af__lin_disp_refresh();
   return DM_SUCCESS;
 }
@@ -471,21 +432,12 @@ int af_plat_disp_set_mode(dm_in uint32 u32DispId, dm_in const af_disp_mode_st *p
   int iRc = DM_NOT_FOUND;
 
   (void)bAllowCgsFallback;
-  if (NULL == pstWant)
-  {
-    return DM_INVALID;
-  }
+  if (NULL == pstWant) { return DM_INVALID; }
   u32W = (0u != pstWant->u32Pw) ? pstWant->u32Pw : pstWant->u32W;
   u32H = (0u != pstWant->u32Ph) ? pstWant->u32Ph : pstWant->u32H;
-  if ((0u == u32W) || (0u == u32H))
-  {
-    return DM_INVALID;
-  }
+  if ((0u == u32W) || (0u == u32H)) { return DM_INVALID; }
   u32Cnt = af__lin_snap_cur(astCur, &u32Ser, &u32LMode);
-  if (0u == u32Cnt)
-  {
-    return DM_UNSUPPORTED;
-  }
+  if (0u == u32Cnt) { return DM_UNSUPPORTED; }
   u32D = af__lin_find_disp_idx(astCur, u32Cnt, u32DispId);
   u32M = (u32D < u32Cnt) ? af__lin_find_mode_idx(&astCur[u32D], u32W, u32H) : 0u;
   if (((u32D >= u32Cnt) || (u32M >= astCur[u32D].u32ModeCnt)) &&
@@ -496,10 +448,7 @@ int af_plat_disp_set_mode(dm_in uint32 u32DispId, dm_in const af_disp_mode_st *p
     u32D = af__lin_find_disp_idx(astCur, u32Cnt, u32DispId);
     u32M = (u32D < u32Cnt) ? af__lin_find_mode_idx(&astCur[u32D], u32W, u32H) : 0u;
   }
-  if ((u32D >= u32Cnt) || (u32M >= astCur[u32D].u32ModeCnt))
-  {
-    return DM_NOT_FOUND;
-  }
+  if ((u32D >= u32Cnt) || (u32M >= astCur[u32D].u32ModeCnt)) { return DM_NOT_FOUND; }
   dWantScale = ((pstWant->u32W > 0u) && (pstWant->u32Pw > 0u))
                    ? ((double)pstWant->u32Pw / (double)pstWant->u32W)
                    : astCur[u32D].dScale;
@@ -538,15 +487,9 @@ int af_plat_disp_apply_layout(dm_in const af_plat_disp_origin_st *pastItems, dm_
   uint32 j = 0u;
   bool_t bAnySetMain = DM_FALSE;
 
-  if ((NULL == pastItems) || (0u == u32Count))
-  {
-    return DM_INVALID;
-  }
+  if ((NULL == pastItems) || (0u == u32Count)) { return DM_INVALID; }
   u32Cnt = af__lin_snap_cur(astCur, &u32Ser, &u32LMode);
-  if (0u == u32Cnt)
-  {
-    return DM_UNSUPPORTED;
-  }
+  if (0u == u32Cnt) { return DM_UNSUPPORTED; }
   for (i = 0u; i < u32Count; i++)
   {
     if (pastItems[i].bSetOrigin && (0 == pastItems[i].i32X) && (0 == pastItems[i].i32Y))
@@ -674,7 +617,7 @@ void af_plat_notify_disp_changed(void)
   (void)pthread_mutex_unlock(&g_stDispMtx);
   if (0u != uiLink)
   {
-    (void)dm_queue_post_async(uiLink, NULL, 0u);
+    (void)af_rt_post_async(uiLink, NULL, 0u);
   }
 }
 
@@ -737,10 +680,11 @@ int af_lin_portal_token_load(dm_in const char *pcPath, dm_out char *pcOut, dm_in
   pcOut[0] = '\0';
   iRc = af_plat_read_file(pcPath, 4096u, &pu8Buf, &uLen);
   if (DM_SUCCESS != iRc) { return iRc; }
-  pstDoc = dm_json_read_sensitive((const char *)pu8Buf, uLen, 4096u, &iJErr);
+  pstDoc = af_json_read_sensitive((const char *)pu8Buf, uLen, 4096u, &iJErr);
   if (NULL != pstDoc)
   {
-    const char *pcVal = dm_json_str(yyjson_doc_get_root(pstDoc), "/restore_token", NULL);
+    yyjson_val *pstTok = yyjson_obj_get(yyjson_doc_get_root(pstDoc), "restore_token");
+    const char *pcVal = yyjson_is_str(pstTok) ? yyjson_get_str(pstTok) : NULL;
     iRc = DM_NOT_FOUND;
     if ((NULL != pcVal) && ('\0' != pcVal[0]))
     {
@@ -754,7 +698,7 @@ int af_lin_portal_token_load(dm_in const char *pcPath, dm_out char *pcOut, dm_in
     snprintf(pcOut, uCap, "%s", (const char *)pu8Buf);
     iRc = ('\0' != pcOut[0]) ? DM_SUCCESS : DM_NOT_FOUND;
   }
-  dm_secure_zero(pu8Buf, uLen);
+  dm_mem_zeroize(pu8Buf, uLen);
   dm_free_tag(pu8Buf);
   return iRc;
 }
@@ -768,16 +712,16 @@ int af_lin_portal_token_save(dm_in const char *pcPath, dm_in const char *pcToken
   int iRc = DM_ALLOC;
 
   if ((NULL == pcPath) || (NULL == pcToken)) { return DM_INVALID; }
-  pstDoc = yyjson_mut_doc_new(dm_json_alc_sensitive());
+  pstDoc = yyjson_mut_doc_new(af_json_alc_sensitive());
   if (NULL == pstDoc) { return DM_ALLOC; }
   pstRoot = yyjson_mut_obj(pstDoc);
   yyjson_mut_doc_set_root(pstDoc, pstRoot);
   (void)yyjson_mut_obj_add_str(pstDoc, pstRoot, "restore_token", pcToken);
-  pcJson = dm_json_write_mut_sensitive(pstDoc, &uJsonLen);
+  pcJson = af_json_write_mut_sensitive(pstDoc, &uJsonLen);
   if (NULL != pcJson)
   {
     iRc = af_plat_write_atomic(pcPath, pcJson, uJsonLen);
-    dm_json_free_str_sensitive(pcJson);
+    af_json_free_str_sensitive(pcJson);
   }
   yyjson_mut_doc_free(pstDoc);
   return iRc;

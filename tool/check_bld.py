@@ -56,14 +56,21 @@ HIGH_WATER_MIN = 780
 HIGH_WATER_MAX = 800
 
 REQUIRED_VENDOR_FILES = {
-    "public/dm/libdm/src/transport/conn.c",
-    "public/dm/libdm/src/transport/http.c",
-    "public/dm/libdm/src/transport/ws.c",
-    "public/dm/libdm/include/dm/thread.h",
-    "public/dm/libdm/include/dm/loop.h",
-    "public/dm/libdm/include/dm/sock.h",
-    "public/dm/libdm/include/dm/crypto.h",
-    "public/dm/libdm/include/dm/version.h",
+    "public/dm/CMakeLists.txt",
+    "public/dm/core/dm/include/dm.h",
+    "public/dm/core/dm/include/dm/version.h",
+    "public/dm/core/dm/include/dm/adapter.h",
+    "public/dm/core/dm/include/dm/diag.h",
+    "public/dm/core/dm/include/dm/link.h",
+    "public/dm/core/dm/include/dm/mem.h",
+    "public/dm/core/dm/src/link/link.c",
+    "public/dm/core/dm/src/link/proto/ipc.c",
+    "public/dm/core/dm/src/infra/mem.c",
+    "public/dm/core/mbedtls_user_config.h",
+    "public/dm/core/mbedtls_win_lock.c",
+    "public/dm/core/threading_alt.h",
+    "public/dm/ext/crypto/include/dm/crypto.h",
+    "public/dm/plug/dm_plug/include/plug_client.h",
 }
 
 FROZEN_IPAD_UI = {
@@ -187,27 +194,37 @@ def check_swift_files(root: Path, errs: list) -> None:
 
 
 def check_dm_rule_08(root: Path, errs: list) -> None:
-    """Enforce T-RULE-08 on public/dm/ (explicitly excluding public/proto/af_direct_proto/)."""
+    """Enforce T-RULE-08 on DM v3.5.1 first-party sources (skipping vendored third-party trees)."""
     dm_root = root / "public" / "dm"
     if not dm_root.is_dir():
         return
-    pub_inc_dirs = (
-        dm_root / "libdm" / "include",
-        dm_root / "plug" / "dmc" / "include",
+    scan_roots = (
+        dm_root / "core" / "dm",
+        dm_root / "ext" / "crypto",
+        dm_root / "ext" / "proc_ext",
+        dm_root / "plug" / "dm_plug",
     )
-    for p in sorted(dm_root.rglob("*")):
-        if not p.is_file() or p.suffix not in (".c", ".h"):
+    pub_inc_dirs = (
+        dm_root / "core" / "dm" / "include",
+        dm_root / "ext" / "crypto" / "include",
+        dm_root / "ext" / "proc_ext" / "include",
+        dm_root / "plug" / "dm_plug" / "include",
+    )
+    for base in scan_roots:
+        if not base.is_dir():
             continue
-        rel = p.relative_to(root).as_posix()
-        if rel.startswith("public/proto/af_direct_proto/"):
-            continue
-        text = p.read_text(encoding="utf-8", errors="replace")
-        _, code_only = lex_c(text)
-        check_rule_08_bare_dir(rel, code_only, errs)
-        if p.suffix == ".h" and any(
-            os.path.commonpath([str(d), str(p)]) == str(d) for d in pub_inc_dirs if d.is_dir()
-        ):
-            check_rule_08_header_dirs(rel, code_only, errs)
+        for p in sorted(base.rglob("*")):
+            if not p.is_file() or p.suffix not in (".c", ".h"):
+                continue
+            rel = p.relative_to(root).as_posix()
+            text = p.read_text(encoding="utf-8", errors="replace")
+            _, code_only = lex_c(text)
+            if rel != "public/dm/core/dm/include/dm/adapter.h":
+                check_rule_08_bare_dir(rel, code_only, errs)
+                if p.suffix == ".h" and any(
+                    os.path.commonpath([str(d), str(p)]) == str(d) for d in pub_inc_dirs if d.is_dir()
+                ):
+                    check_rule_08_header_dirs(rel, code_only, errs)
 
 
 def _plist_val(txt: str, key: str) -> str:
@@ -604,16 +621,26 @@ def check_repo(root: Path, check_vendor_ui: bool = True, stats_out: dict = None)
     # 1d. ipad/ios/*.swift basic hygiene (OSS-safe when ipad/ absent)
     check_swift_files(root, errs)
 
-    # 2. <uv.h> zero leak in libdm public headers
-    dm_inc = root / "public" / "dm" / "libdm" / "include"
-    if dm_inc.is_dir():
+    # 2. <uv.h> zero leak in DM public headers (whitelist only auto-generated dm/adapter.h)
+    dm_inc_dirs = [
+        root / "public" / "dm" / "core" / "dm" / "include",
+        root / "public" / "dm" / "ext" / "crypto" / "include",
+        root / "public" / "dm" / "ext" / "proc_ext" / "include",
+        root / "public" / "dm" / "plug" / "dm_plug" / "include",
+    ]
+    for dm_inc in dm_inc_dirs:
+        if not dm_inc.is_dir():
+            continue
         for p in sorted(dm_inc.rglob("*.h")):
+            rel = p.relative_to(root).as_posix()
+            if rel == "public/dm/core/dm/include/dm/adapter.h":
+                continue
             nc, _ = lex_c(p.read_text(encoding="utf-8", errors="replace"))
             if UV_INC_RE.search(nc):
-                errs.append(f"[T-AF-BLD-02] {p.relative_to(root).as_posix()}: <uv.h> leaked in public dm header")
+                errs.append(f"[T-AF-BLD-02] {rel}: <uv.h> leaked in public dm header")
 
-    # 3. LF & no-BOM check on tool/, test/, Makefile, build.py
-    for extra in [root / "Makefile", root / "build.py"]:
+    # 3. LF & no-BOM check on tool/, test/, CMakeLists.txt, Makefile (if present), build.py
+    for extra in [root / "CMakeLists.txt", root / "Makefile", root / "build.py"]:
         if extra.is_file():
             b = extra.read_bytes()
             if b.startswith(b"\xef\xbb\xbf"):

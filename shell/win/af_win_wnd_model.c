@@ -12,8 +12,7 @@
 #include <iphlpapi.h>
 #include <windows.h>
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_store.h"
 #include "af_win_wnd_ui.h"
@@ -80,7 +79,7 @@ static void af__probe_lan_ips(char *pcOut, size_t uCap)
     return;
   }
   pcOut[0] = '\0';
-  pstAddrs = (IP_ADAPTER_ADDRESSES *)dm_malloc_tag(uBufLen, DM_MEM_TAG_JSON);
+  pstAddrs = (IP_ADAPTER_ADDRESSES *)dm_malloc_tag(uBufLen, AF_TAG_JSON);
   if (NULL == pstAddrs)
   {
     return;

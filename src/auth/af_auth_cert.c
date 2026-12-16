@@ -11,10 +11,11 @@
 
 #include "af_auth_internal.h"
 #include <dm/log.h>
+#include <dm/mem.h>
+#include <dm/sha256.h>
 
 #include <mbedtls/ecp.h>
 #include <mbedtls/pk.h>
-#include <mbedtls/sha256.h>
 #include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
 
@@ -33,11 +34,11 @@ static int af__cert_read_file(dm_in const char *pcPath, dm_out uint8 **ppu8Out,
   iRc = af_plat_read_file(pcPath, AF_CERT_FILE_MAX, ppu8Out, puLen);
   if (DM_SUCCESS != iRc)
   {
-    return (DM_TOO_BIG == iRc) ? DM_INVALID : iRc;
+    return (AF_ERR_TOO_BIG == iRc) ? DM_INVALID : iRc;
   }
   if (0u == *puLen)
   {
-    dm_secure_zero(*ppu8Out, 1u);
+    dm_mem_zeroize(*ppu8Out, 1u);
     dm_free_tag(*ppu8Out);
     *ppu8Out = NULL;
     return DM_INVALID;
@@ -66,7 +67,7 @@ static int af__cert_verify_pair(dm_in const uint8 *pu8Cert, dm_in size_t uCertLe
       (0 ==
        mbedtls_pk_parse_key(&stKey, pu8Key, uKeyLen, NULL, 0u, mbedtls_ctr_drbg_random, &stDrbg)) &&
       (0 == mbedtls_pk_check_pair(&stCrt.pk, &stKey, mbedtls_ctr_drbg_random, &stDrbg)) &&
-      (0 == mbedtls_sha256(pu8Cert, uCertLen, au8Fp, 0)))
+      (DM_OK == dm_sha256_buf(pu8Cert, uCertLen, au8Fp)))
   {
     iRc = DM_SUCCESS;
   }
@@ -103,7 +104,7 @@ static int af__cert_load_existing(dm_in const char *pcCertPath, dm_in const char
   }
   if (NULL != pu8Key)
   {
-    dm_secure_zero(pu8Key, uKeyLen);
+    dm_mem_zeroize(pu8Key, uKeyLen);
     dm_free_tag(pu8Key);
   }
   if (NULL != pu8Cert)
@@ -151,13 +152,13 @@ static int af__cert_write_generated(dm_in mbedtls_pk_context *pstKey,
     const uint8 *pu8CrtStart = aucCrtDer + (sizeof(aucCrtDer) - (size_t)iCrtLen);
     if ((DM_SUCCESS == af_store_write_atomic(pcKeyPath, pu8KeyStart, (size_t)iKeyLen)) &&
         (DM_SUCCESS == af_store_write_atomic(pcCertPath, pu8CrtStart, (size_t)iCrtLen)) &&
-        (0 == mbedtls_sha256(pu8CrtStart, (size_t)iCrtLen, au8Fp, 0)))
+        (DM_OK == dm_sha256_buf(pu8CrtStart, (size_t)iCrtLen, au8Fp)))
     {
       iRet = DM_SUCCESS;
     }
   }
-  dm_secure_zero(aucKeyDer, sizeof(aucKeyDer));
-  dm_secure_zero(aucSer, sizeof(aucSer));
+  dm_mem_zeroize(aucKeyDer, sizeof(aucKeyDer));
+  dm_mem_zeroize(aucSer, sizeof(aucSer));
   mbedtls_x509write_crt_free(&stCrt);
   return iRet;
 }
@@ -228,9 +229,6 @@ int af_auth_ensure_tls_cert(dm_in const char *pcDataDir, dm_out uint8 au8Fp[32])
 
 bool_t af_auth_get_cert_sha256(dm_out char acHexOut[65])
 {
-  static const char sc_acHex[17] = "0123456789abcdef";
-  size_t uIdx = 0u;
-
   if (NULL == acHexOut)
   {
     return DM_FALSE;
@@ -240,11 +238,7 @@ bool_t af_auth_get_cert_sha256(dm_out char acHexOut[65])
     acHexOut[0] = '\0';
     return DM_FALSE;
   }
-  for (uIdx = 0u; uIdx < 32u; uIdx++)
-  {
-    acHexOut[uIdx * 2u] = sc_acHex[(g_stAfAuth.au8OwnCertFp[uIdx] >> 4u) & 0x0Fu];
-    acHexOut[uIdx * 2u + 1u] = sc_acHex[g_stAfAuth.au8OwnCertFp[uIdx] & 0x0Fu];
-  }
-  acHexOut[64] = '\0';
-  return DM_TRUE;
+  return (DM_OK == dm_sha256_to_hex(g_stAfAuth.au8OwnCertFp, acHexOut, DM_SHA256_HEX_SIZE))
+             ? DM_TRUE
+             : DM_FALSE;
 }

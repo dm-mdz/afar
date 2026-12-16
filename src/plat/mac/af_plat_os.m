@@ -7,7 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm.h>
+#include "base/af_rt.h"
 #include "plat/af_plat.h"
 #include "plat/af_objc_undef.h"
 
@@ -314,15 +314,19 @@ void af_plat_current_user(char *pcBuf, size_t uCap)
 
 void af_plat_host_name(char *pcBuf, size_t uCap)
 {
+  char acHost[256];
+  size_t uLen = sizeof(acHost);
+
   if ((NULL == pcBuf) || (0u == uCap))
   {
     return;
   }
-  if (0 != gethostname(pcBuf, uCap))
+  if ((0 == dm_os_gethostname(acHost, &uLen)) && ('\0' != acHost[0]))
   {
-    snprintf(pcBuf, uCap, "Mac");
+    snprintf(pcBuf, uCap, "%s", acHost);
+    return;
   }
-  pcBuf[uCap - 1u] = '\0';
+  snprintf(pcBuf, uCap, "Mac");
 }
 
 static void af__set_cloexec(int iFd)
@@ -487,7 +491,7 @@ int af_plat_run_cmd_cancellable(const char *const *ppcArgv, const char *pcStdin,
     {
       (void)kill(-tPid, SIGKILL);
       af__waitpid_reap(tPid, &iStatus);
-      iRet = DM_SHUTTING_DOWN;
+      iRet = AF_ERR_SHUTTING_DOWN;
       break;
     }
     if (dm_hrtime() >= u64Deadline)

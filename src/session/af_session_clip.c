@@ -156,7 +156,7 @@ static void af__on_post_clipboard_image(dm_in const af_https_msg_st *pstMsg)
   pstJob->u32Len = pstMsg->u32BodyLen;
   pstJob->iClipRc = DM_IO;
   g_stAfSes.u32InflightClip++;
-  iRc = dm_pool_submit(DM_LANE_DEFAULT, af__clip_work, af__clip_after, pstJob);
+  iRc = af_rt_pool_submit(AF_LANE_DEFAULT, af__clip_work, af__clip_after, pstJob);
   if (DM_SUCCESS != iRc)
   {
     if (g_stAfSes.u32InflightClip > 0u)

@@ -14,7 +14,7 @@
 #include "af_store.h"
 #include "plat/af_plat.h"
 
-#include <dm/json.h>
+#include "base/af_json.h"
 #include <dm/log.h>
 #include <dm/mem.h>
 
@@ -340,7 +340,7 @@ static void af__parse_config_toml_text(dm_in const char *pcText, dm_out af_confi
 
 static int af__write_config_json(dm_in const char *pcPath, dm_in const af_config_st *pstCfg)
 {
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc());
   yyjson_mut_val *pstRoot = NULL;
   yyjson_mut_val *pstPx = NULL;
   yyjson_mut_val *pstEx = NULL;
@@ -373,14 +373,14 @@ static int af__write_config_json(dm_in const char *pcPath, dm_in const af_config
     yyjson_mut_arr_add_val(pstEx, pstPair);
   }
   yyjson_mut_obj_add_val(pstDoc, pstRoot, "extra_sizes", pstEx);
-  pcJson = yyjson_mut_write_opts(pstDoc, YYJSON_WRITE_PRETTY, dm_json_alc(), &uLen, NULL);
+  pcJson = yyjson_mut_write_opts(pstDoc, YYJSON_WRITE_PRETTY, af_json_alc(), &uLen, NULL);
   yyjson_mut_doc_free(pstDoc);
   if (NULL == pcJson)
   {
     return DM_ALLOC;
   }
   iRc = af_store_write_atomic(pcPath, pcJson, uLen);
-  dm_json_free_str(pcJson);
+  af_json_free_str(pcJson);
   return iRc;
 }
 
@@ -515,7 +515,7 @@ static void af__migrate_state_json(dm_in const char *pcDataDir, dm_in bool_t bMi
     }
     return;
   }
-  pstDoc = dm_json_read(pcText, uLen, 0u, NULL);
+  pstDoc = af_json_read(pcText, uLen, 0u, NULL);
   dm_free_tag(pcText);
   if ((NULL == pstDoc) || (!yyjson_is_obj(yyjson_doc_get_root(pstDoc))))
   {
@@ -526,7 +526,7 @@ static void af__migrate_state_json(dm_in const char *pcDataDir, dm_in bool_t bMi
     }
     return;
   }
-  pstMDoc = yyjson_doc_mut_copy(pstDoc, dm_json_alc());
+  pstMDoc = yyjson_doc_mut_copy(pstDoc, af_json_alc());
   yyjson_doc_free(pstDoc);
   if (NULL == pstMDoc)
   {
@@ -551,11 +551,11 @@ static void af__migrate_state_json(dm_in const char *pcDataDir, dm_in bool_t bMi
   {
     size_t uOutLen = 0u;
     char *pcOut =
-        yyjson_mut_write_opts(pstMDoc, YYJSON_WRITE_PRETTY, dm_json_alc(), &uOutLen, NULL);
+        yyjson_mut_write_opts(pstMDoc, YYJSON_WRITE_PRETTY, af_json_alc(), &uOutLen, NULL);
     if (NULL != pcOut)
     {
       (void)af_store_write_atomic(acPath, pcOut, uOutLen);
-      dm_json_free_str(pcOut);
+      af_json_free_str(pcOut);
     }
   }
   yyjson_mut_doc_free(pstMDoc);
@@ -578,7 +578,7 @@ static void af__del_legacy_keychain(void)
 static int af__rewrite_devices_arr(dm_in const char *pcPath, dm_in yyjson_val *pstArr,
                                    dm_in bool_t bForceWrite, dm_in bool_t bHasLegacy)
 {
-  yyjson_mut_doc *pstMDoc = yyjson_mut_doc_new(dm_json_alc());
+  yyjson_mut_doc *pstMDoc = yyjson_mut_doc_new(af_json_alc());
   yyjson_mut_val *pstMRoot = NULL;
   yyjson_mut_val *pstMArr = NULL;
   yyjson_val *pstItem = NULL;
@@ -620,7 +620,7 @@ static int af__rewrite_devices_arr(dm_in const char *pcPath, dm_in yyjson_val *p
   {
     size_t uOutLen = 0u;
     char *pcOut =
-        yyjson_mut_write_opts(pstMDoc, YYJSON_WRITE_PRETTY, dm_json_alc(), &uOutLen, NULL);
+        yyjson_mut_write_opts(pstMDoc, YYJSON_WRITE_PRETTY, af_json_alc(), &uOutLen, NULL);
     if (NULL == pcOut)
     {
       iRc = DM_ALLOC;
@@ -628,7 +628,7 @@ static int af__rewrite_devices_arr(dm_in const char *pcPath, dm_in yyjson_val *p
     else
     {
       iRc = af_store_write_atomic(pcPath, pcOut, uOutLen);
-      dm_json_free_str(pcOut);
+      af_json_free_str(pcOut);
     }
   }
   yyjson_mut_doc_free(pstMDoc);
@@ -649,7 +649,7 @@ static void af__migrate_devices_and_keychain(dm_in const char *pcDataDir)
   pcText = af__read_all(acPath, &uLen);
   if (NULL != pcText)
   {
-    yyjson_doc *pstDoc = dm_json_read(pcText, uLen, 0u, NULL);
+    yyjson_doc *pstDoc = af_json_read(pcText, uLen, 0u, NULL);
     dm_free_tag(pcText);
     if (NULL == pstDoc)
     {

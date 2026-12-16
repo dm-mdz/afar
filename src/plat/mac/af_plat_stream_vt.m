@@ -10,8 +10,8 @@
 #define DM_LOG_MOD "plat_stream"
 
 #include <dm.h>
+#include <dm/diag.h>
 #include <dm/log.h>
-#include <dm/module.h>
 #include "af_direct_proto.h"
 #include "af_modules.h"
 #include "plat/mac/af_plat_stream_int.h"
@@ -26,8 +26,7 @@
 
 #define AF_VT_MIN_BITRATE           3000000u
 #define AF_VT_ABS_MAX_BITRATE       40000000u
-#define AF_VT_NORM_MAX_QP           36
-#define AF_VT_SHARP_MAX_QP          22
+#define AF_VT_NORM_MAX_QP           28
 #define AF_VT_PS_CACHE_MAX          512u
 #define AF_PLAT_PHYS_MOUSE_GUARD_NS 180000000ULL
 #define AF_PLAT_CUR_POLL_NS         (50ULL * NSEC_PER_MSEC)
@@ -60,12 +59,10 @@ typedef struct af__vt_ps_cache
 } af__vt_ps_cache_st;
 
 af__plat_stream_diag_st g_stAfPsDiag;
-static bool_t g_bAfVtSharpQp = DM_FALSE;
-static uint32 g_u32AfVtMaxBps = 16000000u;
 static af__vt_ps_cache_st g_stAfVtPsCache;
 static id<NSObject> g_oAfActivity = nil;
-static _Atomic uint64 g_u64AfVtLastDropLogNs = 0u;
-static _Atomic uint64 g_u64AfVtLastErrLogNs = 0u;
+static dm_diag_u64_st g_u64AfVtLastDropLogNs = DM_DIAG_INIT;
+static dm_diag_u64_st g_u64AfVtLastErrLogNs = DM_DIAG_INIT;
 static _Atomic uint64 g_u64AfRemoteInNs = 0u;
 static _Atomic bool_t g_bAfHostCurVis = DM_TRUE;
 static _Atomic bool_t g_bAfNoCursorMode = DM_FALSE;
@@ -302,36 +299,48 @@ void af__ps_activity_end(void)
 
 static void af__ps_vt_note_drop(void)
 {
-  af_diag_inc(&g_stAfPsDiag.u64FramesDrop);
-  if (af_diag_warn_allow(&g_u64AfVtLastDropLogNs, AF_DIAG_WARN_WIN_NS))
+  dm_diag_inc(&g_stAfPsDiag.u64FramesDrop);
+  if (dm_diag_warn_allow(&g_u64AfVtLastDropLogNs, DM_DIAG_WARN_WIN_NS))
   {
     DM_LOG_WARN("VT encoder dropped frame (total=%llu)",
-                (unsigned long long)af_diag_load(&g_stAfPsDiag.u64FramesDrop));
+                (unsigned long long)dm_diag_load(&g_stAfPsDiag.u64FramesDrop));
   }
 }
 
 static void af__ps_vt_note_err(dm_in const char *pcStep, dm_in OSStatus iSt)
 {
-  af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
-  if (af_diag_warn_allow(&g_u64AfVtLastErrLogNs, AF_DIAG_WARN_WIN_NS))
+  dm_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+  if (dm_diag_warn_allow(&g_u64AfVtLastErrLogNs, DM_DIAG_WARN_WIN_NS))
   {
     DM_LOG_WARN("VT %s failed status=%d (total_err=%llu)", pcStep, (int)iSt,
-                (unsigned long long)af_diag_load(&g_stAfPsDiag.u64ErrCnt));
+                (unsigned long long)dm_diag_load(&g_stAfPsDiag.u64ErrCnt));
+  }
+}
+
+static void af__ps_vt_note_enc_us(dm_in uint64 u64Us)
+{
+  uint64 u64Prev = atomic_load_explicit(&g_stAfPsDiag.u64EncUsMax, memory_order_relaxed);
+
+  dm_diag_add(&g_stAfPsDiag.u64EncUsSum, u64Us);
+  while ((u64Us > u64Prev) &&
+         (!atomic_compare_exchange_weak_explicit(&g_stAfPsDiag.u64EncUsMax, &u64Prev, u64Us,
+                                                 memory_order_relaxed, memory_order_relaxed)))
+  {
   }
 }
 
 static void af__ps_diag_reset(dm_in uint16 u16W, dm_in uint16 u16H, dm_in bool_t b444,
-                              dm_in uint32 u32InitBps, dm_in uint32 u32MaxBps)
+                              dm_in uint32 u32InitBps)
 {
   memset(&g_stAfPsDiag, 0, sizeof(g_stAfPsDiag));
   atomic_store_explicit(&g_stAfPsDiag.u32EncW, u16W, memory_order_relaxed);
   atomic_store_explicit(&g_stAfPsDiag.u32EncH, u16H, memory_order_relaxed);
   atomic_store_explicit(&g_stAfPsDiag.bChroma444, b444 ? DM_TRUE : DM_FALSE, memory_order_relaxed);
   atomic_store_explicit(&g_stAfPsDiag.bActive, DM_TRUE, memory_order_relaxed);
-  atomic_store_explicit(&g_u64AfVtLastDropLogNs, 0ULL, memory_order_relaxed);
-  atomic_store_explicit(&g_u64AfVtLastErrLogNs, 0ULL, memory_order_relaxed);
-  DM_LOG_INFO("mac_vt ready %ux%u 444=%d bps=%u/%u", (unsigned)u16W, (unsigned)u16H, (int)b444,
-              (unsigned)u32InitBps, (unsigned)u32MaxBps);
+  dm_diag_store(&g_u64AfVtLastDropLogNs, 0ULL);
+  dm_diag_store(&g_u64AfVtLastErrLogNs, 0ULL);
+  DM_LOG_INFO("mac_vt ready %ux%u 444=%d bps=%u", (unsigned)u16W, (unsigned)u16H, (int)b444,
+              (unsigned)u32InitBps);
 }
 
 void af__ps_diag_log_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_in bool_t bEff444,
@@ -346,7 +355,7 @@ void af__ps_diag_log_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_in bool
                 (int)bEff444, (int)pstCfg->bNoCursor);
     return;
   }
-  af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+  dm_diag_inc(&g_stAfPsDiag.u64ErrCnt);
   DM_LOG_WARN("mac_stream start failed gen=%llu disp=%u rc=%d",
               (unsigned long long)pstCfg->u64Gen, (unsigned)pstCfg->u32DispId, iErr);
 }
@@ -355,14 +364,14 @@ void af_plat_stream_diag_get(dm_out af_plat_stream_diag_st *pstOut)
 {
   if (NULL == pstOut) { return; }
   memset(pstOut, 0, sizeof(*pstOut));
-  pstOut->u64FramesCap = af_diag_load(&g_stAfPsDiag.u64FramesCap);
-  pstOut->u64FramesEnc = af_diag_load(&g_stAfPsDiag.u64FramesEnc);
-  pstOut->u64FramesDrop = af_diag_load(&g_stAfPsDiag.u64FramesDrop);
-  pstOut->u64IdrReq = af_diag_load(&g_stAfPsDiag.u64IdrReq);
-  pstOut->u64IdrOut = af_diag_load(&g_stAfPsDiag.u64IdrOut);
-  pstOut->u64IdleSharp = af_diag_load(&g_stAfPsDiag.u64IdleSharp);
-  pstOut->u64SwitchCnt = af_diag_load(&g_stAfPsDiag.u64SwitchCnt);
-  pstOut->u64ErrCnt = af_diag_load(&g_stAfPsDiag.u64ErrCnt);
+  pstOut->u64FramesCap = dm_diag_load(&g_stAfPsDiag.u64FramesCap);
+  pstOut->u64FramesEnc = dm_diag_load(&g_stAfPsDiag.u64FramesEnc);
+  pstOut->u64FramesDrop = dm_diag_load(&g_stAfPsDiag.u64FramesDrop);
+  pstOut->u64IdrReq = dm_diag_load(&g_stAfPsDiag.u64IdrReq);
+  pstOut->u64IdrOut = dm_diag_load(&g_stAfPsDiag.u64IdrOut);
+  pstOut->u64IdleSharp = dm_diag_load(&g_stAfPsDiag.u64IdleSharp);
+  pstOut->u64SwitchCnt = dm_diag_load(&g_stAfPsDiag.u64SwitchCnt);
+  pstOut->u64ErrCnt = dm_diag_load(&g_stAfPsDiag.u64ErrCnt);
   pstOut->u32EncW = atomic_load_explicit(&g_stAfPsDiag.u32EncW, memory_order_relaxed);
   pstOut->u32EncH = atomic_load_explicit(&g_stAfPsDiag.u32EncH, memory_order_relaxed);
   pstOut->bActive = atomic_load_explicit(&g_stAfPsDiag.bActive, memory_order_relaxed);
@@ -511,7 +520,7 @@ static void af__ps_emit_sample(dm_in const af__ps_emit_ctx_st *pstCtx,
                                   u32CurFlags | (pstCtx->bEff444 ? AF_VFLAG_CHROMA_444 : 0u),
                               u64CapUs, pu8Data, (uint32)uLen};
   pstCtx->pfOnFrame(&stF, pstCtx->pvUser);
-  if (bKey) { af_diag_inc(&g_stAfPsDiag.u64IdrOut); }
+  if (bKey) { dm_diag_inc(&g_stAfPsDiag.u64IdrOut); }
   if (bKey && (atomic_load(&g_u64PsFirstKeyRev) != pstCtx->u64Rev) &&
       af__ps_emit_is_current(pstCtx->u64Gen, pstCtx->u64Rev))
   {
@@ -524,69 +533,21 @@ static void af__ps_emit_sample(dm_in const af__ps_emit_ctx_st *pstCtx,
   }
 }
 
-static void af__ps_vt_calc_bitrate(dm_in int32 i32Fps, dm_in bool_t b444,
-                                   dm_out uint32 *pu32InitBps, dm_out uint32 *pu32MaxBps)
-{
-  if (i32Fps > 60)
-  {
-    *pu32InitBps = b444 ? 26000000u : 18000000u;
-    *pu32MaxBps = b444 ? 34000000u : 24000000u;
-  }
-  else
-  {
-    *pu32InitBps = b444 ? 18000000u : AF_DEFAULT_BITRATE_BPS;
-    *pu32MaxBps = b444 ? 24000000u : 16000000u;
-  }
-}
-
-static uint32 af__ps_vt_wired_cap(dm_in uint32 u32BaseCap)
-{
-  uint64 u64Boost = ((uint64)u32BaseCap * 140ULL) / 100ULL;
-
-  if (u64Boost > (uint64)AF_VT_ABS_MAX_BITRATE)
-  {
-    return AF_VT_ABS_MAX_BITRATE;
-  }
-  return (uint32)u64Boost;
-}
-
-static uint32 af__ps_vt_calc_peak(dm_in uint32 u32AvgBps, dm_in uint32 u32MaxBps)
+static uint32 af__ps_vt_calc_peak(dm_in uint32 u32AvgBps)
 {
   uint64 u64Peak = ((uint64)u32AvgBps * 3ULL) / 16ULL;
-  uint64 u64Cap = (uint64)u32MaxBps / 8ULL;
   uint64 u64AbsCap = (uint64)AF_VT_ABS_MAX_BITRATE / 8ULL;
 
-  if (u64Cap > u64AbsCap)
-  {
-    u64Cap = u64AbsCap;
-  }
-  return (u64Peak > u64Cap) ? (uint32)u64Cap : (uint32)u64Peak;
-}
-
-static void af__ps_vt_apply_sharp_state(dm_in VTCompressionSessionRef pVt, dm_in bool_t bWantSharp)
-{
-  int32 i32Qp = bWantSharp ? AF_VT_SHARP_MAX_QP : AF_VT_NORM_MAX_QP;
-
-  g_bAfVtSharpQp = bWantSharp;
-  if (NULL == pVt)
-  {
-    return;
-  }
-  @autoreleasepool
-  {
-    (void)VTSessionSetProperty(pVt, CFSTR("MaxAllowedFrameQP"), (__bridge CFNumberRef) @(i32Qp));
-  }
+  return (u64Peak > u64AbsCap) ? (uint32)u64AbsCap : (uint32)u64Peak;
 }
 
 void af__ps_vt_apply_bitrate(dm_in VTCompressionSessionRef pVt, dm_in uint32 u32AvgBps,
                              dm_in uint32 u32PeakBytes)
 {
-  uint32 u32Cap = (0u != g_u32AfVtMaxBps) ? g_u32AfVtMaxBps : AF_VT_ABS_MAX_BITRATE;
-  uint32 u32EffCap = (u32AvgBps > u32Cap) ? af__ps_vt_wired_cap(u32Cap) : u32Cap;
   uint32 u32Bps = (u32AvgBps < AF_VT_MIN_BITRATE)
                       ? AF_VT_MIN_BITRATE
-                      : ((u32AvgBps > u32EffCap) ? u32EffCap : u32AvgBps);
-  uint32 u32CalcPeak = af__ps_vt_calc_peak(u32Bps, u32EffCap);
+                      : ((u32AvgBps > AF_VT_ABS_MAX_BITRATE) ? AF_VT_ABS_MAX_BITRATE : u32AvgBps);
+  uint32 u32CalcPeak = af__ps_vt_calc_peak(u32Bps);
   uint32 u32Peak = ((0u != u32PeakBytes) && (u32PeakBytes < u32CalcPeak))
                        ? u32PeakBytes
                        : u32CalcPeak;
@@ -610,8 +571,6 @@ int af__ps_vt_create(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_t *p
   VTCompressionSessionRef pVt = NULL;
   int32 i32Fps = (0u != pstCfg->u16Fps) ? (int32)pstCfg->u16Fps : 60;
   bool_t bEff444 = DM_FALSE;
-  uint32 u32InitBps = AF_DEFAULT_BITRATE_BPS;
-  uint32 u32MaxBps = 16000000u;
   /* Low-latency rate control bounds HW encode delay (measured 8-14ms vs random ~50ms without). */
   NSDictionary *oSpec =
       @{(__bridge NSString *)kVTVideoEncoderSpecification_EnableLowLatencyRateControl : @YES};
@@ -626,18 +585,16 @@ int af__ps_vt_create(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_t *p
                                             NULL, NULL, NULL, NULL, &pVt)) ||
        (NULL == pVt)))
   {
-    af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+    dm_diag_inc(&g_stAfPsDiag.u64ErrCnt);
     DM_LOG_WARN("mac_vt create failed %ux%u", (unsigned)pstCfg->u16EncW, (unsigned)pstCfg->u16EncH);
     return DM_FAILD;
   }
   (void)VTSessionSetProperty(pVt, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
   (void)VTSessionSetProperty(pVt, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
-  (void)VTSessionSetProperty(pVt, kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
-                             kCFBooleanTrue);
   (void)VTSessionSetProperty(pVt, kVTCompressionPropertyKey_ColorPrimaries,
                              kCVImageBufferColorPrimaries_ITU_R_709_2);
   (void)VTSessionSetProperty(pVt, kVTCompressionPropertyKey_TransferFunction,
-                             kCVImageBufferTransferFunction_ITU_R_709_2);
+                             kCVImageBufferTransferFunction_sRGB);
   (void)VTSessionSetProperty(pVt, kVTCompressionPropertyKey_YCbCrMatrix,
                              kCVImageBufferYCbCrMatrix_ITU_R_709_2);
   @autoreleasepool
@@ -648,6 +605,7 @@ int af__ps_vt_create(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_t *p
                                (__bridge CFNumberRef) @(i32Fps));
     (void)VTSessionSetProperty(pVt, kVTCompressionPropertyKey_MaxKeyFrameInterval,
                                (__bridge CFNumberRef) @(i32Fps * 30));
+    /* Static MaxAllowedFrameQP only: runtime mutation poisons Apple Silicon 4:4:4 LLRC into 30fps drops. */
     (void)VTSessionSetProperty(pVt, CFSTR("MaxAllowedFrameQP"),
                                (__bridge CFNumberRef) @(AF_VT_NORM_MAX_QP));
   }
@@ -662,13 +620,10 @@ int af__ps_vt_create(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_t *p
     (void)VTSessionSetProperty(pVt, kVTCompressionPropertyKey_ProfileLevel,
                                kVTProfileLevel_HEVC_Main_AutoLevel);
   }
-  g_bAfVtSharpQp = DM_FALSE;
-  af__ps_vt_calc_bitrate(i32Fps, bEff444, &u32InitBps, &u32MaxBps);
-  g_u32AfVtMaxBps = u32MaxBps;
-  af__ps_vt_apply_bitrate(pVt, u32InitBps, af__ps_vt_calc_peak(u32InitBps, u32MaxBps));
+  af__ps_vt_apply_bitrate(pVt, AF_DEFAULT_BITRATE_BPS, 0u);
   if (noErr != VTCompressionSessionPrepareToEncodeFrames(pVt))
   {
-    af_diag_inc(&g_stAfPsDiag.u64ErrCnt);
+    dm_diag_inc(&g_stAfPsDiag.u64ErrCnt);
     DM_LOG_WARN("mac_vt prepare failed %ux%u", (unsigned)pstCfg->u16EncW, (unsigned)pstCfg->u16EncH);
     VTCompressionSessionInvalidate(pVt);
     CFRelease(pVt);
@@ -677,7 +632,7 @@ int af__ps_vt_create(dm_in const af_plat_stream_cfg_st *pstCfg, dm_out bool_t *p
   g_stAfPs.pVt = pVt;
   g_stAfPs.bEff444 = bEff444;
   g_stAfPs.u64LastPtsUs = 0u;
-  af__ps_diag_reset(pstCfg->u16EncW, pstCfg->u16EncH, bEff444, u32InitBps, u32MaxBps);
+  af__ps_diag_reset(pstCfg->u16EncW, pstCfg->u16EncH, bEff444, AF_DEFAULT_BITRATE_BPS);
   *pbEff444 = bEff444;
   return DM_SUCCESS;
 }
@@ -688,10 +643,10 @@ void af__ps_vt_encode_buf(dm_in CVPixelBufferRef pBuf, dm_in bool_t bForceKey,
   int32 i32Fps = (0u != g_stAfPs.stCfg.u16Fps) ? (int32)g_stAfPs.stCfg.u16Fps : 60;
   uint64 u64NowUs = (0u != u64CapUs) ? u64CapUs : (dm_hrtime() / 1000ULL);
   uint64 u64PtsUs = 0u;
+  uint64 u64SubmitNs = 0u;
   CMTime stPts;
   CMTime stDur = CMTimeMake(1, i32Fps);
   CFDictionaryRef pProps = NULL;
-  bool_t bWantSharp = (0u != (u32ExtraFlags & AF_VFLAG_IDLE_SHARP)) ? DM_TRUE : DM_FALSE;
   bool_t bSendKey = bForceKey ? DM_TRUE : DM_FALSE;
   af__ps_emit_ctx_st stCtx;
 
@@ -702,25 +657,23 @@ void af__ps_vt_encode_buf(dm_in CVPixelBufferRef pBuf, dm_in bool_t bForceKey,
   u64PtsUs = (u64NowUs > g_stAfPs.u64LastPtsUs) ? u64NowUs : (g_stAfPs.u64LastPtsUs + 1ULL);
   g_stAfPs.u64LastPtsUs = u64PtsUs;
   stPts = CMTimeMake((int64_t)u64PtsUs, 1000000);
-  if (bWantSharp != g_bAfVtSharpQp)
-  {
-    af__ps_vt_apply_sharp_state(g_stAfPs.pVt, bWantSharp);
-  }
   stCtx = (af__ps_emit_ctx_st){.u64Gen = g_stAfPs.stCfg.u64Gen,
                                .u64Rev = g_stAfPs.stCfg.u64Revision,
                                .u16EncW = g_stAfPs.stCfg.u16EncW,
                                .u16EncH = g_stAfPs.stCfg.u16EncH,
                                .bEff444 = g_stAfPs.bEff444,
                                .bForceKey = bSendKey,
-                               .u32ExtraFlags = u32ExtraFlags,
+                               .u32ExtraFlags = u32ExtraFlags & ~AF_PS_VT_FLAG_KEEP_SHARP,
                                .u64CapUs = u64NowUs,
                                .pfOnFrame = g_stAfPs.stCfg.pfOnFrame,
                                .pfOnSource = g_stAfPs.stCfg.pfOnSource,
                                .stView = g_stAfPs.stView,
                                .pvUser = g_stAfPs.stCfg.pvUser};
-  af_diag_inc(&g_stAfPsDiag.u64FramesEnc);
-  if (bSendKey) { af_diag_inc(&g_stAfPsDiag.u64IdrReq); }
-  if (bWantSharp) { af_diag_inc(&g_stAfPsDiag.u64IdleSharp); }
+  dm_diag_inc(&g_stAfPsDiag.u64FramesEnc);
+  if (bSendKey) { dm_diag_inc(&g_stAfPsDiag.u64IdrReq); }
+  if (0u != (u32ExtraFlags & AF_VFLAG_IDLE_SHARP)) { dm_diag_inc(&g_stAfPsDiag.u64IdleSharp); }
+  if (0u != (u32ExtraFlags & AF_PS_VT_FLAG_KEEP_SHARP)) { dm_diag_inc(&g_stAfPsDiag.u64KeepSharp); }
+  u64SubmitNs = dm_hrtime();
   @autoreleasepool
   {
     NSDictionary *oProps =
@@ -733,6 +686,8 @@ void af__ps_vt_encode_buf(dm_in CVPixelBufferRef pBuf, dm_in bool_t bForceKey,
         ^(OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
           if (status != noErr) { af__ps_vt_note_err("output", status); af__ps_on_sc_error(stCtx.u64Gen, stCtx.u64Rev, (int)status); return; }
           if (flags & kVTEncodeInfo_FrameDropped) { af__ps_vt_note_drop(); return; }
+          uint64 u64EndNs = dm_hrtime();
+          af__ps_vt_note_enc_us((u64EndNs >= u64SubmitNs) ? ((u64EndNs - u64SubmitNs) / 1000ULL) : 0ULL);
           if (!sample) { return; }
           CFRetain(sample);
           dispatch_async(af__ps_emit_queue(), ^{
@@ -765,14 +720,20 @@ void af__ps_vt_teardown_locked(void)
   if (bWasActive)
   {
     af_plat_stream_diag_st stS;
+    uint64 u64KSharp = dm_diag_load(&g_stAfPsDiag.u64KeepSharp);
+    uint64 u64EncSum = dm_diag_load(&g_stAfPsDiag.u64EncUsSum);
+    uint64 u64EncMax = atomic_load_explicit(&g_stAfPsDiag.u64EncUsMax, memory_order_relaxed);
     af_plat_stream_diag_get(&stS);
+    uint64 u64EncAvg = u64EncSum / ((stS.u64FramesEnc > 0u) ? stS.u64FramesEnc : 1u);
     DM_LOG_INFO("mac_stream stop summary: cap=%llu enc=%llu drop=%llu idr=%llu/%llu sharp=%llu "
-                "sw=%llu err=%llu %ux%u 444=%d",
+                "sw=%llu err=%llu %ux%u 444=%d ksharp=%llu enc_avg_us=%llu enc_max_us=%llu",
                 (unsigned long long)stS.u64FramesCap, (unsigned long long)stS.u64FramesEnc,
                 (unsigned long long)stS.u64FramesDrop, (unsigned long long)stS.u64IdrReq,
                 (unsigned long long)stS.u64IdrOut, (unsigned long long)stS.u64IdleSharp,
                 (unsigned long long)stS.u64SwitchCnt, (unsigned long long)stS.u64ErrCnt,
-                (unsigned)stS.u32EncW, (unsigned)stS.u32EncH, (int)stS.bChroma444);
+                (unsigned)stS.u32EncW, (unsigned)stS.u32EncH, (int)stS.bChroma444,
+                (unsigned long long)u64KSharp, (unsigned long long)u64EncAvg,
+                (unsigned long long)u64EncMax);
   }
   if (NULL != g_stAfPs.pLastBuf)
   {
@@ -783,7 +744,6 @@ void af__ps_vt_teardown_locked(void)
   af__ps_cur_stop_on_q();
   atomic_store(&g_bAfNoCursorMode, DM_FALSE);
   atomic_store(&g_bAfHostCurVis, DM_TRUE);
-  g_bAfVtSharpQp = DM_FALSE;
   g_stAfPs.u64LastPtsUs = 0u;
   g_stAfPs.bActive = DM_FALSE;
   g_stAfPs.bStopping = DM_FALSE;

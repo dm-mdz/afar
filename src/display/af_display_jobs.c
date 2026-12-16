@@ -5,7 +5,6 @@
 #include "af_display_jobs.h"
 #include "../af_modules.h"
 #include <dm.h>
-#include <dm/link.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -18,7 +17,7 @@ void af__disp_main_create_job(dm_io void *pvCtx)
   stDone.iStatus = pstJob->pfVdCreate(pstJob->u32Serial, pstJob->u32MaxPw, pstJob->u32MaxPh,
                                       pstJob->astModes, pstJob->u32Count, &stDone.u32DispId, &stDone.u64Handle);
   dm_free_tag(pstJob);
-  (void)dm_queue_post_async(AF_LINK_DISP_MAIN_DONE, &stDone, (uint32)sizeof(stDone));
+  (void)af_rt_post_async(AF_LINK_DISP_MAIN_DONE, &stDone, (uint32)sizeof(stDone));
 }
 
 void af__disp_main_destroy_job(dm_io void *pvCtx)
@@ -30,7 +29,7 @@ void af__disp_main_destroy_job(dm_io void *pvCtx)
   if ((0u != pstJob->u64Handle) && (NULL != pstJob->pfVdDestroy)) { pstJob->pfVdDestroy(pstJob->u64Handle); }
   if (pstJob->bDestroyAll && (NULL != pstJob->pfVdDestroyAll)) { pstJob->pfVdDestroyAll(); }
   dm_free_tag(pstJob);
-  (void)dm_queue_post_async(AF_LINK_DISP_MAIN_DONE, &stDone, (uint32)sizeof(stDone));
+  (void)af_rt_post_async(AF_LINK_DISP_MAIN_DONE, &stDone, (uint32)sizeof(stDone));
 }
 
 void af__disp_main_scale_job(dm_io void *pvCtx)
@@ -47,7 +46,7 @@ void af__disp_main_scale_job(dm_io void *pvCtx)
       pstJob->u32ScId, pstJob->bMirror, &stDone.u32DispId, &stDone.u64Handle, &stDone.u32Serial,
       stDone.acErr, sizeof(stDone.acErr));
   dm_free_tag(pstJob);
-  (void)dm_queue_post_async(AF_LINK_DISP_MAIN_DONE, &stDone, (uint32)sizeof(stDone));
+  (void)af_rt_post_async(AF_LINK_DISP_MAIN_DONE, &stDone, (uint32)sizeof(stDone));
 }
 
 void af__disp_main_layout_job(dm_io void *pvCtx)
@@ -63,13 +62,13 @@ void af__disp_main_layout_job(dm_io void *pvCtx)
     af_mode_topology_st live = pstJob->before;
     live.count = pstJob->pfDispOnline(live.screens, AF_DISP_MAX);
     valid = af_mode_topology_matches(&pstJob->before, &live, DM_TRUE);
-    if (!valid) { stDone.iStatus = DM_CANCELED; }
+    if (!valid) { stDone.iStatus = AF_ERR_CANCELED; }
   }
   if (valid && pstJob->pfDispApplyLayout)
   {
     stDone.iStatus = pstJob->pfDispApplyLayout(pstJob->astOrigins, pstJob->u32Count);
   }
   dm_free_tag(pstJob);
-  (void)dm_queue_post_async(AF_LINK_DISP_MAIN_DONE, &stDone, (uint32)sizeof(stDone));
+  (void)af_rt_post_async(AF_LINK_DISP_MAIN_DONE, &stDone, (uint32)sizeof(stDone));
 }
 

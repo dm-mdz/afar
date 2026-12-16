@@ -16,23 +16,10 @@ extern "C"
 
 #include <string.h>
 
-static void af__aud_on_peer_timeout(dm_io dm_loop_timer_st *pstTmr, dm_io void *pvUser);
-static void af__aud_on_dtx_keepalive(dm_io dm_loop_timer_st *pstTmr, dm_io void *pvUser);
+static void af__aud_on_peer_timeout(dm_io dm_timer_st *pstTmr);
+static void af__aud_on_dtx_keepalive(dm_io dm_timer_st *pstTmr);
 
 /* ============================ 基础辅助与发送 ============================ */
-
-static bool_t af__aud_peer_eq(dm_in const dm_sockaddr_st *pstA, dm_in const dm_sockaddr_st *pstB)
-{
-  if ((pstA->eFamily != pstB->eFamily) || (pstA->u16Port != pstB->u16Port)) { return DM_FALSE; }
-  if (DM_AF_IPV4 == pstA->eFamily)
-  {
-    return (0 == memcmp(pstA->au8Addr, pstB->au8Addr, 4u)) ? DM_TRUE : DM_FALSE;
-  }
-  return ((pstA->u32ScopeId == pstB->u32ScopeId) &&
-          (0 == memcmp(pstA->au8Addr, pstB->au8Addr, 16u)))
-             ? DM_TRUE
-             : DM_FALSE;
-}
 
 static uint32 af__aud_next_seq(void)
 {
@@ -65,27 +52,28 @@ static int af__aud_send_encrypted(dm_in const uint8 *pu8Plain, dm_in size_t uPla
 {
   uint8 au8Wire[AF_AUDIO_UDP_WIRE_MAX];
   uint8 au8Nonce[AF_DP_AEAD_NONCE_LEN];
+  dm_buf_st stBuf;
   uint64 u64Seq = 0u;
   size_t uWireLen = AF_DP_UDP_OUTER_LEN + uPlainLen + AF_DP_AEAD_TAG_LEN;
+  int iSent = 0;
 
-  if ((!g_stAfAud.bHasPeer) || (!g_stAfAud.bAeadReady) || (NULL == g_stAfAud.pstUdp) ||
+  if ((!g_stAfAud.bHasPeer) || (!g_stAfAud.bAeadReady) || (!g_stAfAud.bUdpInited) ||
       (uWireLen > sizeof(au8Wire)) || (g_stAfAud.u64TxPktSeq >= AF_DP_SEQ_MAX_SAFE))
   {
     return DM_INVALID;
   }
   u64Seq = g_stAfAud.u64TxPktSeq++;
-  if (AF_DP_OK != af_dp_udp_outer_encode(au8Wire, g_stAfAud.au8SidBe, u64Seq))
-  {
-    return DM_INVALID;
-  }
+  if (AF_DP_OK != af_dp_udp_outer_encode(au8Wire, g_stAfAud.au8SidBe, u64Seq)) { return DM_INVALID; }
   af_dp_aead_nonce(au8Nonce, AF_DP_DIR_AUD_M2I, u64Seq);
-  if (0 != mbedtls_chachapoly_encrypt_and_tag(
-               &g_stAfAud.stTxAead, uPlainLen, au8Nonce, au8Wire, AF_DP_UDP_OUTER_LEN, pu8Plain,
-               au8Wire + AF_DP_UDP_OUTER_LEN, au8Wire + AF_DP_UDP_OUTER_LEN + uPlainLen))
-  {
-    return DM_FAILD;
-  }
-  return dm_udp_try_send(g_stAfAud.pstUdp, au8Wire, uWireLen, &g_stAfAud.stPeerAddr);
+  if (DM_OK != dm_crypto_chacha20_poly1305_encrypt(
+                   &(dm_crypto_chachapoly_opt_st){g_stAfAud.au8KeyM2I, au8Nonce, au8Wire,
+                                                  AF_DP_UDP_OUTER_LEN, pu8Plain, uPlainLen},
+                   au8Wire + AF_DP_UDP_OUTER_LEN, au8Wire + AF_DP_UDP_OUTER_LEN + uPlainLen))
+  { return DM_FAILD; }
+  stBuf = dm_buf_init((char *)au8Wire, (unsigned int)uWireLen);
+  iSent = dm_udp_try_send(&g_stAfAud.stUdp, &stBuf, 1u,
+                          (const struct sockaddr *)&g_stAfAud.stPeerAddr);
+  return (iSent >= 0) ? DM_SUCCESS : iSent;
 }
 
 static uint8 af__aud_eff_flags(void)
@@ -122,14 +110,14 @@ static void af__aud_on_plat_pcm(dm_in const af_plat_aud_frame_st *pstFrame, dm_i
 
   (void)pvUser;
   if ((NULL == pstFrame) || (AF_AUDIO_FRAME_SAMPLES != pstFrame->u32Frames) ||
-      ((!pstFrame->bSilent) && (NULL == pstFrame->pi16Pcm)) || (NULL == g_stAfAud.pstMtx))
+      ((!pstFrame->bSilent) && (NULL == pstFrame->pi16Pcm)) || (!g_stAfAud.bMtxInited))
   {
     return;
   }
-  dm_mutex_lock(g_stAfAud.pstMtx);
-  if ((!g_stAfAud.bRunning) || g_stAfAud.bStop || (NULL == g_stAfAud.pstAsync))
+  dm_mutex_lock(&g_stAfAud.stMtx);
+  if ((!g_stAfAud.bRunning) || g_stAfAud.bStop || (!g_stAfAud.bAsyncArmed))
   {
-    dm_mutex_unlock(g_stAfAud.pstMtx);
+    dm_mutex_unlock(&g_stAfAud.stMtx);
     return;
   }
   if (g_stAfAud.u32RingCnt >= AF_AUDIO_PCM_RING_SLOTS)
@@ -153,37 +141,37 @@ static void af__aud_on_plat_pcm(dm_in const af_plat_aud_frame_st *pstFrame, dm_i
   pstSlot->bDiscontinuity = pstFrame->bDiscontinuity;
   g_stAfAud.u32RingTail = (g_stAfAud.u32RingTail + 1u) & AF_AUDIO_PCM_RING_MASK;
   g_stAfAud.u32RingCnt++;
-  (void)dm_async_send(g_stAfAud.pstAsync);
-  dm_mutex_unlock(g_stAfAud.pstMtx);
+  (void)dm_async_send(&g_stAfAud.stAsync);
+  dm_mutex_unlock(&g_stAfAud.stMtx);
 }
 
 static void af__aud_on_plat_ev(dm_in af_plat_aud_ev_et eEv, dm_io void *pvUser)
 {
   (void)pvUser;
-  if (NULL == g_stAfAud.pstMtx) { return; }
-  dm_mutex_lock(g_stAfAud.pstMtx);
-  if ((!g_stAfAud.bRunning) || g_stAfAud.bStop || (NULL == g_stAfAud.pstAsync))
+  if (!g_stAfAud.bMtxInited) { return; }
+  dm_mutex_lock(&g_stAfAud.stMtx);
+  if ((!g_stAfAud.bRunning) || g_stAfAud.bStop || (!g_stAfAud.bAsyncArmed))
   {
-    dm_mutex_unlock(g_stAfAud.pstMtx);
+    dm_mutex_unlock(&g_stAfAud.stMtx);
     return;
   }
   if (AF_PLAT_AUD_EV_DEV_READY == eEv) { g_stAfAud.bEvDevReady = DM_TRUE; }
   else if (AF_PLAT_AUD_EV_DEV_LOST == eEv) { g_stAfAud.bEvDevLost = DM_TRUE; }
   else if (AF_PLAT_AUD_EV_DISCONTINUITY == eEv) { g_stAfAud.bEvDiscont = DM_TRUE; }
-  (void)dm_async_send(g_stAfAud.pstAsync);
-  dm_mutex_unlock(g_stAfAud.pstMtx);
+  (void)dm_async_send(&g_stAfAud.stAsync);
+  dm_mutex_unlock(&g_stAfAud.stMtx);
 }
 
 /* ============================ Opus 编码器与采集生命周期 ============================ */
 
 static void af__aud_clear_ring(void)
 {
-  if (NULL == g_stAfAud.pstMtx) { return; }
-  dm_mutex_lock(g_stAfAud.pstMtx);
+  if (!g_stAfAud.bMtxInited) { return; }
+  dm_mutex_lock(&g_stAfAud.stMtx);
   g_stAfAud.u32RingHead = 0u;
   g_stAfAud.u32RingTail = 0u;
   g_stAfAud.u32RingCnt = 0u;
-  dm_mutex_unlock(g_stAfAud.pstMtx);
+  dm_mutex_unlock(&g_stAfAud.stMtx);
 }
 
 static void af__aud_enc_free(void)
@@ -239,8 +227,8 @@ static void af__aud_watch_ensure(dm_in bool_t bWant)
 
 static void af__aud_stop_capture(dm_in bool_t bStopWatch)
 {
-  if (NULL != g_stAfAud.pstDtxTimer) { (void)dm_loop_timer_stop(g_stAfAud.pstDtxTimer); }
-  if (NULL != g_stAfAud.pstPeerTimer) { (void)dm_loop_timer_stop(g_stAfAud.pstPeerTimer); }
+  if (g_stAfAud.bDtxTmrInited) { (void)dm_timer_stop(&g_stAfAud.stDtxTimer); }
+  if (g_stAfAud.bPeerTmrInited) { (void)dm_timer_stop(&g_stAfAud.stPeerTimer); }
   if (g_stAfAud.bCapRunning)
   {
     DM_LOG_INFO("af_audio stop summary tx_data=%u tx_sil=%u pcm_drops=%u",
@@ -275,10 +263,10 @@ static int af__aud_start_capture(dm_out uint8 *pu8Status)
     g_stAfAud.u32SilentRun = 0u;
     g_stAfAud.bPendingDiscont = DM_FALSE;
     g_stAfAud.bLoggedFirstTx = DM_FALSE;
-    if (NULL != g_stAfAud.pstPeerTimer)
+    if (g_stAfAud.bPeerTmrInited)
     {
-      (void)dm_loop_timer_start(g_stAfAud.pstPeerTimer, g_stAfAud.u32PeerTimeoutMs, 0u,
-                                af__aud_on_peer_timeout, NULL);
+      (void)dm_timer_start(&g_stAfAud.stPeerTimer, af__aud_on_peer_timeout,
+                           g_stAfAud.u32PeerTimeoutMs, 0u);
     }
     *pu8Status = AF_AUD_STATUS_OK;
     return DM_SUCCESS;
@@ -316,10 +304,9 @@ static uint8 af__aud_apply_down(dm_in bool_t bReqDown)
 
 /* ============================ AUDIO_CTL 状态机与超时 ============================ */
 
-static void af__aud_on_peer_timeout(dm_io dm_loop_timer_st *pstTmr, dm_io void *pvUser)
+static void af__aud_on_peer_timeout(dm_io dm_timer_st *pstTmr)
 {
   (void)pstTmr;
-  (void)pvUser;
   if ((!g_stAfAud.bCapRunning) && (!g_stAfAud.stRx.bUpRunning)) { return; }
   DM_LOG_INFO("af_audio peer timeout (%ums): stopping audio, keeping port bound",
               g_stAfAud.u32PeerTimeoutMs);
@@ -331,10 +318,9 @@ static void af__aud_on_peer_timeout(dm_io dm_loop_timer_st *pstTmr, dm_io void *
   af__aud_sync_state(DM_TRUE);
 }
 
-static void af__aud_on_dtx_keepalive(dm_io dm_loop_timer_st *pstTmr, dm_io void *pvUser)
+static void af__aud_on_dtx_keepalive(dm_io dm_timer_st *pstTmr)
 {
   (void)pstTmr;
-  (void)pvUser;
   if (g_stAfAud.bInDtx && g_stAfAud.bCapRunning && g_stAfAud.bHasPeer)
   {
     af__aud_send_ctl(AF_AUD_CTL_KEEPALIVE, af__aud_eff_flags(), AF_AUD_STATUS_OK, 0u);
@@ -358,13 +344,13 @@ static void af__aud_update_fec_loss(dm_in uint32 u32LossPermille)
 
 static void af__aud_refresh_peer_timer(void)
 {
-  if (NULL == g_stAfAud.pstPeerTimer) { return; }
+  if (!g_stAfAud.bPeerTmrInited) { return; }
   if (g_stAfAud.bCapRunning || g_stAfAud.stRx.bUpRunning)
   {
-    (void)dm_loop_timer_start(g_stAfAud.pstPeerTimer, g_stAfAud.u32PeerTimeoutMs, 0u,
-                              af__aud_on_peer_timeout, NULL);
+    (void)dm_timer_start(&g_stAfAud.stPeerTimer, af__aud_on_peer_timeout,
+                         g_stAfAud.u32PeerTimeoutMs, 0u);
   }
-  else { (void)dm_loop_timer_stop(g_stAfAud.pstPeerTimer); }
+  else { (void)dm_timer_stop(&g_stAfAud.stPeerTimer); }
 }
 
 static void af__aud_handle_ctl_state_req(dm_in const af_dp_aud_ctl_t *pstCtl)
@@ -399,12 +385,12 @@ static void af__aud_handle_ctl_state_req(dm_in const af_dp_aud_ctl_t *pstCtl)
 }
 
 static void af__aud_handle_ctl(dm_in const af_dp_aud_ctl_t *pstCtl,
-                               dm_in const dm_sockaddr_st *pstPeer)
+                               dm_in const struct sockaddr *pstPeer)
 {
   if (!g_stAfAud.bHasPeer)
   {
     if (AF_AUD_CTL_HELLO != pstCtl->op) { return; }
-    g_stAfAud.stPeerAddr = *pstPeer;
+    af__aud_copy_addr(&g_stAfAud.stPeerAddr, pstPeer);
     g_stAfAud.bHasPeer = DM_TRUE;
     atomic_store(&g_stAfAud.bPeerLockedAtomic, DM_TRUE);
   }
@@ -434,34 +420,56 @@ static void af__aud_handle_ctl(dm_in const af_dp_aud_ctl_t *pstCtl,
   }
 }
 
-static void af__aud_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in int iErr,
-                                dm_in const dm_udp_rx_st *pstRx, dm_io void *pvUser)
+static void af__aud_on_udp_alloc(dm_io dm_handle_st *pstH, dm_in size_t uSug,
+                                 dm_out dm_buf_st *pstBuf)
 {
+  (void)pstH;
+  (void)uSug;
+  *pstBuf = dm_buf_init((char *)g_stAfAud.au8RxScratch,
+                        (unsigned int)sizeof(g_stAfAud.au8RxScratch));
+}
+
+static void af__aud_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in ssize_t nRead,
+                                dm_in const dm_buf_st *pstBuf,
+                                dm_in const struct sockaddr *pstAddr, dm_in unsigned uFlags)
+{
+  const uint8 *pu8Data = NULL;
   uint8 au8Sid[8];
   uint8 au8Nonce[AF_DP_AEAD_NONCE_LEN];
   uint8 au8Plain[AF_AUDIO_DATA_PLAIN_MAX];
   af_dp_aud_ctl_t stCtl;
   uint64 u64PktSeq = 0u;
+  size_t uLen = 0u;
   size_t uPlainLen = 0u;
   int iIsNewest = 0;
 
   (void)pstUdp;
-  (void)pvUser;
-  if ((DM_SUCCESS != iErr) || (NULL == pstRx) || (!g_stAfAud.bAeadReady) ||
-      (pstRx->uLen < AF_AUDIO_CTL_WIRE_LEN) || (pstRx->uLen > AF_AUDIO_UDP_WIRE_MAX) ||
-      (AF_DP_OK != af_dp_udp_outer_decode(au8Sid, &u64PktSeq, pstRx->pu8Data)) ||
+  if ((nRead <= 0) || (NULL == pstAddr) || (NULL == pstBuf) || (NULL == pstBuf->base) ||
+      (0u != (uFlags & DM_UDP_PARTIAL)) || (!g_stAfAud.bAeadReady))
+  {
+    return;
+  }
+  uLen = (size_t)nRead;
+  pu8Data = (const uint8 *)pstBuf->base;
+  if ((uLen < AF_AUDIO_CTL_WIRE_LEN) || (uLen > AF_AUDIO_UDP_WIRE_MAX) ||
+      (AF_DP_OK != af_dp_udp_outer_decode(au8Sid, &u64PktSeq, pu8Data)) ||
       (!dm_crypto_const_eq(au8Sid, g_stAfAud.au8SidBe, sizeof(au8Sid))) ||
       (0u == u64PktSeq) || (u64PktSeq >= AF_DP_SEQ_MAX_SAFE))
   {
     return;
   }
-  if (g_stAfAud.bHasPeer && (!af__aud_peer_eq(&g_stAfAud.stPeerAddr, &pstRx->stPeer))) { return; }
-  uPlainLen = pstRx->uLen - AF_DP_UDP_OUTER_LEN - AF_DP_AEAD_TAG_LEN;
+  if (g_stAfAud.bHasPeer &&
+      (!af__aud_peer_eq((const struct sockaddr *)&g_stAfAud.stPeerAddr, pstAddr)))
+  {
+    return;
+  }
+  uPlainLen = uLen - AF_DP_UDP_OUTER_LEN - AF_DP_AEAD_TAG_LEN;
   af_dp_aead_nonce(au8Nonce, AF_DP_DIR_AUD_I2M, u64PktSeq);
-  if (0 != mbedtls_chachapoly_auth_decrypt(
-               &g_stAfAud.stRxAead, uPlainLen, au8Nonce, pstRx->pu8Data, AF_DP_UDP_OUTER_LEN,
-               pstRx->pu8Data + AF_DP_UDP_OUTER_LEN + uPlainLen,
-               pstRx->pu8Data + AF_DP_UDP_OUTER_LEN, au8Plain))
+  if (DM_OK != dm_crypto_chacha20_poly1305_decrypt(
+                   &(dm_crypto_chachapoly_opt_st){g_stAfAud.au8KeyI2M, au8Nonce, pu8Data,
+                                                  AF_DP_UDP_OUTER_LEN,
+                                                  pu8Data + AF_DP_UDP_OUTER_LEN, uPlainLen},
+                   pu8Data + AF_DP_UDP_OUTER_LEN + uPlainLen, au8Plain))
   {
     atomic_fetch_add(&g_stAfAud.u32RxAuthFails, 1u);
     return;
@@ -486,7 +494,7 @@ static void af__aud_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in int iErr,
     }
   }
   atomic_fetch_add(&g_stAfAud.u32RxCtlPkts, 1u);
-  af__aud_handle_ctl(&stCtl, &pstRx->stPeer);
+  af__aud_handle_ctl(&stCtl, pstAddr);
 }
 
 /* ============================ DTX 静音检测与 Opus 推流 ============================ */
@@ -544,10 +552,10 @@ static bool_t af__aud_dtx_step(dm_in const af__audio_pcm_slot_st *pstSlot)
       g_stAfAud.bPendingDiscont = DM_FALSE;
     }
     af__aud_send_data(u8Flags, pstSlot->u64CaptureUs, NULL, 0u);
-    if (NULL != g_stAfAud.pstDtxTimer)
+    if (g_stAfAud.bDtxTmrInited)
     {
-      (void)dm_loop_timer_start(g_stAfAud.pstDtxTimer, g_stAfAud.u32DtxKeepaliveMs,
-                                g_stAfAud.u32DtxKeepaliveMs, af__aud_on_dtx_keepalive, NULL);
+      (void)dm_timer_start(&g_stAfAud.stDtxTimer, af__aud_on_dtx_keepalive,
+                           g_stAfAud.u32DtxKeepaliveMs, g_stAfAud.u32DtxKeepaliveMs);
     }
     return DM_TRUE;
   }
@@ -557,7 +565,7 @@ static bool_t af__aud_dtx_step(dm_in const af__audio_pcm_slot_st *pstSlot)
     g_stAfAud.bInDtx = DM_FALSE;
     atomic_store(&g_stAfAud.bInDtxAtomic, DM_FALSE);
     g_stAfAud.bPendingDiscont = DM_TRUE;
-    if (NULL != g_stAfAud.pstDtxTimer) { (void)dm_loop_timer_stop(g_stAfAud.pstDtxTimer); }
+    if (g_stAfAud.bDtxTmrInited) { (void)dm_timer_stop(&g_stAfAud.stDtxTimer); }
   }
   return DM_FALSE;
 }
@@ -586,16 +594,16 @@ static void af__aud_drain_ring(void)
 
   for (;;)
   {
-    dm_mutex_lock(g_stAfAud.pstMtx);
+    dm_mutex_lock(&g_stAfAud.stMtx);
     if (g_stAfAud.bStop || (0u == g_stAfAud.u32RingCnt))
     {
-      dm_mutex_unlock(g_stAfAud.pstMtx);
+      dm_mutex_unlock(&g_stAfAud.stMtx);
       return;
     }
     stSlot = g_stAfAud.astRing[g_stAfAud.u32RingHead];
     g_stAfAud.u32RingHead = (g_stAfAud.u32RingHead + 1u) & AF_AUDIO_PCM_RING_MASK;
     g_stAfAud.u32RingCnt--;
-    dm_mutex_unlock(g_stAfAud.pstMtx);
+    dm_mutex_unlock(&g_stAfAud.stMtx);
     af__aud_process_slot(&stSlot);
   }
 }
@@ -636,31 +644,47 @@ static void af__aud_handle_plat_events(dm_in bool_t bDevReady, dm_in bool_t bDev
   }
 }
 
+static void af__aud_close_timer(dm_io dm_timer_st *pstTmr, dm_io bool_t *pbInited)
+{
+  if (*pbInited)
+  {
+    (void)dm_timer_stop(pstTmr);
+    dm_close((dm_handle_st *)pstTmr, NULL);
+    *pbInited = DM_FALSE;
+  }
+}
+
 static void af__aud_close_loop_handles(void)
 {
-  dm_async_st *pstClose = NULL;
+  bool_t bCloseAsync = DM_FALSE;
   uint32 i = 0u;
 
   af__aud_stop_capture(DM_TRUE);
   af__audio_rx_stop();
-  if (g_stAfAud.bHasPeer && g_stAfAud.bAeadReady && (NULL != g_stAfAud.pstUdp))
+  if (g_stAfAud.bHasPeer && g_stAfAud.bAeadReady && g_stAfAud.bUdpInited)
   {
     for (i = 0u; i < 2u; i++) { af__aud_send_ctl(AF_AUD_CTL_BYE, 0u, AF_AUD_STATUS_OK, 0u); }
   }
-  if (NULL != g_stAfAud.pstUdp)
-  { (void)dm_udp_recv_stop(g_stAfAud.pstUdp); (void)dm_udp_close(g_stAfAud.pstUdp, NULL, NULL); g_stAfAud.pstUdp = NULL; }
-  if (NULL != g_stAfAud.pstPeerTimer)
-  { (void)dm_loop_timer_close(g_stAfAud.pstPeerTimer, NULL, NULL); g_stAfAud.pstPeerTimer = NULL; }
-  if (NULL != g_stAfAud.pstDtxTimer)
-  { (void)dm_loop_timer_close(g_stAfAud.pstDtxTimer, NULL, NULL); g_stAfAud.pstDtxTimer = NULL; }
-  dm_mutex_lock(g_stAfAud.pstMtx);
-  pstClose = g_stAfAud.pstAsync;
-  g_stAfAud.pstAsync = NULL;
-  dm_mutex_unlock(g_stAfAud.pstMtx);
-  if (NULL != pstClose) { (void)dm_async_close(pstClose, NULL, NULL); }
+  if (g_stAfAud.bUdpInited)
+  {
+    (void)dm_udp_recv_stop(&g_stAfAud.stUdp);
+    dm_close((dm_handle_st *)&g_stAfAud.stUdp, NULL);
+    g_stAfAud.bUdpInited = DM_FALSE;
+  }
+  af__aud_close_timer(&g_stAfAud.stPeerTimer, &g_stAfAud.bPeerTmrInited);
+  af__aud_close_timer(&g_stAfAud.stDtxTimer, &g_stAfAud.bDtxTmrInited);
+  if (g_stAfAud.bMtxInited)
+  {
+    dm_mutex_lock(&g_stAfAud.stMtx);
+    bCloseAsync = g_stAfAud.bAsyncInited;
+    g_stAfAud.bAsyncArmed = DM_FALSE;
+    g_stAfAud.bAsyncInited = DM_FALSE;
+    dm_mutex_unlock(&g_stAfAud.stMtx);
+  }
+  if (bCloseAsync) { dm_close((dm_handle_st *)&g_stAfAud.stAsync, NULL); }
 }
 
-static void af__aud_on_async(dm_io dm_async_st *pstAsync, dm_io void *pvUser)
+static void af__aud_on_async(dm_io dm_async_st *pstAsync)
 {
   bool_t bStop = DM_FALSE;
   bool_t bDevReady = DM_FALSE;
@@ -668,8 +692,7 @@ static void af__aud_on_async(dm_io dm_async_st *pstAsync, dm_io void *pvUser)
   bool_t bDiscont = DM_FALSE;
 
   (void)pstAsync;
-  (void)pvUser;
-  dm_mutex_lock(g_stAfAud.pstMtx);
+  dm_mutex_lock(&g_stAfAud.stMtx);
   bStop = g_stAfAud.bStop;
   bDevReady = g_stAfAud.bEvDevReady;
   bDevLost = g_stAfAud.bEvDevLost;
@@ -677,71 +700,38 @@ static void af__aud_on_async(dm_io dm_async_st *pstAsync, dm_io void *pvUser)
   g_stAfAud.bEvDevReady = DM_FALSE;
   g_stAfAud.bEvDevLost = DM_FALSE;
   g_stAfAud.bEvDiscont = DM_FALSE;
-  dm_mutex_unlock(g_stAfAud.pstMtx);
-  if (bStop)
-  {
-    af__aud_close_loop_handles();
-    return;
-  }
-  if (bDevReady || bDevLost || bDiscont)
-  {
-    af__aud_handle_plat_events(bDevReady, bDevLost, bDiscont);
-  }
+  dm_mutex_unlock(&g_stAfAud.stMtx);
+  if (bStop) { af__aud_close_loop_handles(); return; }
+  if (bDevReady || bDevLost || bDiscont) { af__aud_handle_plat_events(bDevReady, bDevLost, bDiscont); }
   af__aud_drain_ring();
 }
 
-/* ============================ 双栈绑定与线程入口 ============================ */
-
-static int af__aud_bind_udp(dm_out uint16 *pu16Port)
-{
-  dm_sockaddr_st stBind;
-  dm_sockaddr_st stLocal;
-  int iErr = dm_udp_create(g_stAfAud.pstLoop, &g_stAfAud.pstUdp);
-
-  if (DM_SUCCESS != iErr) { return iErr; }
-  iErr = (DM_SUCCESS == dm_sockaddr_ip6("::", 0u, &stBind))
-             ? dm_udp_bind(g_stAfAud.pstUdp, &stBind, DM_UDP_F_NONE)
-             : DM_FAILD;
-  if (DM_SUCCESS != iErr)
-  {
-    (void)dm_udp_close(g_stAfAud.pstUdp, NULL, NULL);
-    g_stAfAud.pstUdp = NULL;
-    iErr = dm_udp_create(g_stAfAud.pstLoop, &g_stAfAud.pstUdp);
-    if ((DM_SUCCESS == iErr) && (DM_SUCCESS == dm_sockaddr_ip4("0.0.0.0", 0u, &stBind)))
-    {
-      iErr = dm_udp_bind(g_stAfAud.pstUdp, &stBind, DM_UDP_F_NONE);
-    }
-  }
-  if (DM_SUCCESS != iErr) { return iErr; }
-  memset(&stLocal, 0, sizeof(stLocal));
-  iErr = dm_udp_getsockname(g_stAfAud.pstUdp, &stLocal);
-  if (DM_SUCCESS == iErr) { *pu16Port = stLocal.u16Port; }
-  return iErr;
-}
+/* ============================ 循环初始化与线程入口 ============================ */
 
 static int af__aud_init_loop_and_crypto(dm_out uint16 *pu16Port)
 {
   int iErr = DM_SUCCESS;
 
-  mbedtls_chachapoly_init(&g_stAfAud.stTxAead);
-  mbedtls_chachapoly_init(&g_stAfAud.stRxAead);
   g_stAfAud.bAeadReady = DM_TRUE;
-  if ((0 != mbedtls_chachapoly_setkey(&g_stAfAud.stTxAead, g_stAfAud.au8KeyM2I)) ||
-      (0 != mbedtls_chachapoly_setkey(&g_stAfAud.stRxAead, g_stAfAud.au8KeyI2M)))
+  iErr = dm_loop_init(&g_stAfAud.stLoop);
+  if (DM_SUCCESS != iErr) { return iErr; }
+  g_stAfAud.bLoopInited = DM_TRUE;
+  /* 先绑定 UDP（此时 loop 上尚无 async/timer，IPv6 回退可安全排空 close 回调） */
+  iErr = af__aud_bind_udp(pu16Port);
+  if ((DM_SUCCESS == iErr) &&
+      (DM_SUCCESS == (iErr = dm_async_init(&g_stAfAud.stLoop, &g_stAfAud.stAsync, af__aud_on_async))))
   {
-    return DM_FAILD;
+    dm_mutex_lock(&g_stAfAud.stMtx);
+    g_stAfAud.bAsyncInited = DM_TRUE;
+    g_stAfAud.bAsyncArmed = DM_TRUE;
+    dm_mutex_unlock(&g_stAfAud.stMtx);
   }
-  iErr = dm_loop_create(&g_stAfAud.pstLoop);
-  iErr = (DM_SUCCESS == iErr)
-             ? dm_async_create(g_stAfAud.pstLoop, af__aud_on_async, NULL, &g_stAfAud.pstAsync)
-             : iErr;
-  iErr = (DM_SUCCESS == iErr) ? dm_loop_timer_create(g_stAfAud.pstLoop, &g_stAfAud.pstPeerTimer)
-                              : iErr;
-  iErr = (DM_SUCCESS == iErr) ? dm_loop_timer_create(g_stAfAud.pstLoop, &g_stAfAud.pstDtxTimer)
-                              : iErr;
-  iErr = (DM_SUCCESS == iErr) ? af__aud_bind_udp(pu16Port) : iErr;
-  iErr = (DM_SUCCESS == iErr) ? dm_udp_recv_start(g_stAfAud.pstUdp, af__aud_on_udp_recv, NULL)
-                              : iErr;
+  if ((DM_SUCCESS == iErr) && (DM_SUCCESS == (iErr = dm_timer_init(&g_stAfAud.stLoop, &g_stAfAud.stPeerTimer))))
+  { g_stAfAud.bPeerTmrInited = DM_TRUE; }
+  if ((DM_SUCCESS == iErr) && (DM_SUCCESS == (iErr = dm_timer_init(&g_stAfAud.stLoop, &g_stAfAud.stDtxTimer))))
+  { g_stAfAud.bDtxTmrInited = DM_TRUE; }
+  if (DM_SUCCESS == iErr)
+  { iErr = dm_udp_recv_start(&g_stAfAud.stUdp, af__aud_on_udp_alloc, af__aud_on_udp_recv); }
   return iErr;
 }
 
@@ -749,8 +739,10 @@ void af__audio_tx_thread_entry(dm_io void *pvArg)
 {
   af__audio_boot_st *pstBoot = (af__audio_boot_st *)pvArg;
   uint16 u16Port = 0u;
-  int iErr = af__aud_init_loop_and_crypto(&u16Port);
+  int iErr = DM_SUCCESS;
 
+  (void)dm_thread_setname("af_audio");
+  iErr = af__aud_init_loop_and_crypto(&u16Port);
   if (DM_SUCCESS == iErr)
   {
     g_stAfAud.u16AudioPort = u16Port;
@@ -759,32 +751,24 @@ void af__audio_tx_thread_entry(dm_io void *pvArg)
   else
   {
     af__aud_close_loop_handles();
-    if (NULL != g_stAfAud.pstLoop) { (void)dm_loop_run(g_stAfAud.pstLoop, DM_LOOP_RUN_DEFAULT); }
+    if (g_stAfAud.bLoopInited) { (void)dm_run(&g_stAfAud.stLoop, DM_RUN_DEFAULT); }
   }
-  dm_mutex_lock(pstBoot->pstMtx);
+  dm_mutex_lock(&pstBoot->stMtx);
   pstBoot->iErr = iErr;
   pstBoot->u16Port = u16Port;
   pstBoot->bDone = DM_TRUE;
-  dm_cond_signal(pstBoot->pstCond);
-  dm_mutex_unlock(pstBoot->pstMtx);
-
+  dm_cond_signal(&pstBoot->stCond);
+  dm_mutex_unlock(&pstBoot->stMtx);
   if (DM_SUCCESS == iErr)
   {
-    (void)dm_loop_run(g_stAfAud.pstLoop, DM_LOOP_RUN_DEFAULT);
+    (void)dm_run(&g_stAfAud.stLoop, DM_RUN_DEFAULT);
+    af__aud_close_loop_handles();
+    (void)dm_run(&g_stAfAud.stLoop, DM_RUN_DEFAULT);
     af__aud_stop_capture(DM_TRUE);
     af__audio_rx_stop();
   }
-  if (g_stAfAud.bAeadReady)
-  {
-    mbedtls_chachapoly_free(&g_stAfAud.stTxAead);
-    mbedtls_chachapoly_free(&g_stAfAud.stRxAead);
-    g_stAfAud.bAeadReady = DM_FALSE;
-  }
-  if (NULL != g_stAfAud.pstLoop)
-  {
-    (void)dm_loop_destroy(g_stAfAud.pstLoop);
-    g_stAfAud.pstLoop = NULL;
-  }
+  g_stAfAud.bAeadReady = DM_FALSE;
+  if (g_stAfAud.bLoopInited) { (void)dm_loop_close(&g_stAfAud.stLoop); g_stAfAud.bLoopInited = DM_FALSE; }
 }
 
 #ifdef __cplusplus

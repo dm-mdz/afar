@@ -10,7 +10,6 @@
 #define DM_LOG_MOD "win_stream"
 
 #include "af_win_int.h"
-#include <dm/module.h>
 #include "af_direct_proto.h"
 #include "af_modules.h"
 

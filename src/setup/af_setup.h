@@ -9,7 +9,7 @@
 #ifndef AF_SETUP_H
 #define AF_SETUP_H
 
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include <stdatomic.h>
 #include "../af_ui_ipc.h"
 #include "../auth/af_auth.h"
@@ -73,8 +73,8 @@ typedef struct af_setup_ops
   uint32 u32CmdTimeoutMs;
 } af_setup_ops_st;
 
-extern const dm_module_st g_stAfSetupMod;
-const dm_module_st *af_setup_module(void);
+extern const af_rt_module_st g_stAfSetupMod;
+const af_rt_module_st *af_setup_module(void);
 
 /* 由 src/main.c 注入壳回调 */
 void af_setup_set_ui_cb(dm_in af_setup_push_cb pfPush, dm_in af_setup_win_cb pfWin);

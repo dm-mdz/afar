@@ -10,7 +10,7 @@
 #define AF_PLAT_STREAM_INT_H
 
 #include <dm.h>
-#include "base/af_diag.h"
+#include <dm/diag.h>
 #include "plat/af_plat.h"
 #include <stdatomic.h>
 #include "plat/af_objc_undef.h"
@@ -19,11 +19,14 @@
 #import <CoreVideo/CoreVideo.h>
 #import <VideoToolbox/VideoToolbox.h>
 
+@class SCStreamConfiguration;
+
 #define AF_PLAT_AVG_BITRATE 10000000u
 #define AF_PLAT_MIN_BITRATE 3000000u
 #define AF_PLAT_MAX_BITRATE 40000000u
 #define AF_PLAT_PEAK_BYTES_PER_S 1875000u
 #define AF_PLAT_REV_NONE (~(uint64)0ULL)
+#define AF_PS_VT_FLAG_KEEP_SHARP 0x80000000u
 
 typedef struct af__plat_stream_ctx
 {
@@ -40,14 +43,17 @@ typedef struct af__plat_stream_ctx
 
 typedef struct af__plat_stream_diag
 {
-  _Atomic uint64 u64FramesCap;
-  _Atomic uint64 u64FramesEnc;
-  _Atomic uint64 u64FramesDrop;
-  _Atomic uint64 u64IdrReq;
-  _Atomic uint64 u64IdrOut;
-  _Atomic uint64 u64IdleSharp;
-  _Atomic uint64 u64SwitchCnt;
-  _Atomic uint64 u64ErrCnt;
+  dm_diag_u64_st u64FramesCap;
+  dm_diag_u64_st u64FramesEnc;
+  dm_diag_u64_st u64FramesDrop;
+  dm_diag_u64_st u64IdrReq;
+  dm_diag_u64_st u64IdrOut;
+  dm_diag_u64_st u64IdleSharp;
+  dm_diag_u64_st u64KeepSharp;
+  dm_diag_u64_st u64EncUsSum;
+  _Atomic uint64 u64EncUsMax;
+  dm_diag_u64_st u64SwitchCnt;
+  dm_diag_u64_st u64ErrCnt;
   _Atomic uint32 u32EncW;
   _Atomic uint32 u32EncH;
   _Atomic bool_t bActive;
@@ -83,5 +89,15 @@ void af__ps_activity_begin(void);
 void af__ps_activity_end(void);
 void af__ps_diag_log_start(dm_in const af_plat_stream_cfg_st *pstCfg, dm_in bool_t bEff444,
                            dm_in int iErr);
+
+SCStreamConfiguration *af__ps_make_sc_cfg(dm_in const af_plat_stream_cfg_st *pstCfg,
+                                          dm_in const af_video_view_st *pstView,
+                                          dm_in bool_t bEff444);
+bool_t af__ps_dirty_is_tiny(dm_in CFArrayRef pRects, dm_in double dRefArea);
+uint32 af__ps_idle_flags(dm_in bool_t bTiny, dm_in bool_t bForceKey, dm_out bool_t *pbArm);
+uint32 af__ps_idle_on_frame(dm_in CMSampleBufferRef pSample, dm_in CVPixelBufferRef pBuf,
+                            dm_in bool_t bForceKey);
+void af__ps_idle_arm(void);
+void af__ps_idle_cancel(void);
 
 #endif /* AF_PLAT_STREAM_INT_H */

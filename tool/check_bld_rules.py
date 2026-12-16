@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Pure C/ObjC lexer, dependency isolation, and DM v2.1.0 coding rules for check_bld."""
+"""Pure C/ObjC lexer, dependency isolation, and DM v3.5.1 coding rules for check_bld."""
 import posixpath
 import re
 from pathlib import Path
@@ -10,6 +10,7 @@ BIZ_MODS = {"session", "setup"}
 NON_FOUNDATION_MODS = SERVICE_MODS | BIZ_MODS
 
 SHELL_ALLOWED_LOCAL = {
+    "base/af_rt.h",
     "af_ui_ipc.h",
     "af_modules.h",
     "af_events.h",
@@ -22,9 +23,9 @@ SHELL_ALLOWED_LOCAL = {
     "af_shell_win.h",
 }
 SHELL_ALLOWED_SYS = {
-    "dm/link.h",
-    "dm/module.h",
-    "dmc_client.h",
+    "dm/type.h",
+    "dm/mem.h",
+    "dm/log.h",
 }
 
 APPLE_FW_NAMES = (

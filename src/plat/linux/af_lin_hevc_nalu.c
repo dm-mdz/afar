@@ -222,7 +222,7 @@ static int af__hevc_pack_hvcc_core(dm_in const uint8 *pu8In, dm_in size_t uInLen
     if ((uWpos + 4u + uNlen) > uCap)
     {
       dm_free_tag(pu8Hvcc);
-      return DM_TOO_BIG;
+      return AF_ERR_TOO_BIG;
     }
     pu8Hvcc[uWpos] = (uint8)((uNlen >> 24) & 0xFFu);
     pu8Hvcc[uWpos + 1u] = (uint8)((uNlen >> 16) & 0xFFu);

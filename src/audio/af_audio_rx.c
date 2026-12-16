@@ -305,6 +305,96 @@ void af__audio_rx_on_data(dm_in const uint8 *pu8Plain, dm_in size_t uPlainLen)
   af__rx_drain_jitter();
 }
 
+void af__aud_copy_addr(dm_out struct sockaddr_storage *pstDst, dm_in const struct sockaddr *pstSrc)
+{
+  memset(pstDst, 0, sizeof(*pstDst));
+  if (NULL == pstSrc) { return; }
+  if (AF_INET == pstSrc->sa_family)
+  {
+    memcpy(pstDst, pstSrc, sizeof(struct sockaddr_in));
+  }
+  else if (AF_INET6 == pstSrc->sa_family)
+  {
+    memcpy(pstDst, pstSrc, sizeof(struct sockaddr_in6));
+  }
+}
+
+uint16 af__aud_addr_port(dm_in const struct sockaddr *pstAddr)
+{
+  if (NULL == pstAddr) { return 0u; }
+  if (AF_INET == pstAddr->sa_family)
+  {
+    return (uint16)ntohs(((const struct sockaddr_in *)pstAddr)->sin_port);
+  }
+  if (AF_INET6 == pstAddr->sa_family)
+  {
+    return (uint16)ntohs(((const struct sockaddr_in6 *)pstAddr)->sin6_port);
+  }
+  return 0u;
+}
+
+bool_t af__aud_peer_eq(dm_in const struct sockaddr *pstA, dm_in const struct sockaddr *pstB)
+{
+  if ((NULL == pstA) || (NULL == pstB) || (pstA->sa_family != pstB->sa_family))
+  {
+    return DM_FALSE;
+  }
+  if (AF_INET == pstA->sa_family)
+  {
+    const struct sockaddr_in *pstA4 = (const struct sockaddr_in *)pstA;
+    const struct sockaddr_in *pstB4 = (const struct sockaddr_in *)pstB;
+    return ((pstA4->sin_port == pstB4->sin_port) &&
+            (0 == memcmp(&pstA4->sin_addr, &pstB4->sin_addr, 4u)))
+               ? DM_TRUE
+               : DM_FALSE;
+  }
+  if (AF_INET6 == pstA->sa_family)
+  {
+    const struct sockaddr_in6 *pstA6 = (const struct sockaddr_in6 *)pstA;
+    const struct sockaddr_in6 *pstB6 = (const struct sockaddr_in6 *)pstB;
+    return ((pstA6->sin6_port == pstB6->sin6_port) &&
+            (pstA6->sin6_scope_id == pstB6->sin6_scope_id) &&
+            (0 == memcmp(&pstA6->sin6_addr, &pstB6->sin6_addr, 16u)))
+               ? DM_TRUE
+               : DM_FALSE;
+  }
+  return DM_FALSE;
+}
+
+int af__aud_bind_udp(dm_out uint16 *pu16Port)
+{
+  struct sockaddr_in6 stBind6;
+  struct sockaddr_in stBind4;
+  struct sockaddr_storage stLocal;
+  int iNameLen = (int)sizeof(stLocal);
+  int iErr = dm_udp_init(&g_stAfAud.stLoop, &g_stAfAud.stUdp);
+
+  if (DM_SUCCESS != iErr) { return iErr; }
+  g_stAfAud.bUdpInited = DM_TRUE;
+  iErr = (DM_SUCCESS == dm_ip6_addr("::", 0, &stBind6))
+             ? dm_udp_bind(&g_stAfAud.stUdp, (const struct sockaddr *)&stBind6, 0u)
+             : DM_FAILD;
+  if (DM_SUCCESS != iErr)
+  {
+    dm_close((dm_handle_st *)&g_stAfAud.stUdp, NULL);
+    g_stAfAud.bUdpInited = DM_FALSE;
+    (void)dm_run(&g_stAfAud.stLoop, DM_RUN_DEFAULT);
+    iErr = dm_udp_init(&g_stAfAud.stLoop, &g_stAfAud.stUdp);
+    if (DM_SUCCESS == iErr)
+    {
+      g_stAfAud.bUdpInited = DM_TRUE;
+      iErr = (DM_SUCCESS == dm_ip4_addr("0.0.0.0", 0, &stBind4))
+                 ? dm_udp_bind(&g_stAfAud.stUdp, (const struct sockaddr *)&stBind4, 0u)
+                 : DM_FAILD;
+    }
+  }
+  if (DM_SUCCESS != iErr) { return iErr; }
+  memset(&stLocal, 0, sizeof(stLocal));
+  iErr = dm_udp_getsockname(&g_stAfAud.stUdp, (struct sockaddr *)&stLocal, &iNameLen);
+  if (DM_SUCCESS == iErr) { *pu16Port = af__aud_addr_port((const struct sockaddr *)&stLocal); }
+  return iErr;
+}
+
 #ifdef __cplusplus
 }
 #endif

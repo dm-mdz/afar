@@ -9,7 +9,7 @@
 #ifndef AF_SHELL_APP_H
 #define AF_SHELL_APP_H
 
-#include <dm/module.h>
+#include "base/af_rt.h"
 
 #ifdef __cplusplus
 extern "C"
@@ -20,8 +20,8 @@ typedef struct af_shell_run_cfg
 {
   int argc;
   char **argv;
-  const dm_cfg_st *pstDmCfg;
-  const dm_module_st *pastMods;
+  const af_rt_cfg_st *pstDmCfg;
+  const af_rt_module_st *pastMods;
   uint uiModCount;
   bool_t bNoMenubar;
   void (*pfOnWakeExisting)(void);

@@ -10,7 +10,7 @@
 #include "af_display.h"
 #include "../af_store.h"
 
-#include <dm/json.h>
+#include "../base/af_json.h"
 #include <dm/mem.h>
 
 #include <math.h>
@@ -734,7 +734,7 @@ int af_disp_layout_to_json(dm_in const af_layout_snap_st *pstSnap, dm_out char *
   uint32 i = 0u;
 
   if ((NULL == pstSnap) || (NULL == pcBuf) || (0u == uCap)) { return DM_INVALID; }
-  pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  pstDoc = yyjson_mut_doc_new(af_json_alc());
   if (NULL == pstDoc) { return DM_ALLOC; }
   pstRoot = yyjson_mut_obj(pstDoc);
   yyjson_mut_doc_set_root(pstDoc, pstRoot);
@@ -765,11 +765,11 @@ int af_disp_layout_to_json(dm_in const af_layout_snap_st *pstSnap, dm_out char *
     yyjson_mut_arr_add_val(pstArr, pstO);
   }
   yyjson_mut_obj_add_val(pstDoc, pstRoot, "displays", pstArr);
-  pcJson = yyjson_mut_write_opts(pstDoc, 0, dm_json_alc(), &uLen, NULL);
+  pcJson = af_json_write_mut(pstDoc, &uLen);
   yyjson_mut_doc_free(pstDoc);
   if (NULL == pcJson) { return DM_ALLOC; }
-  if ((uLen + 1u) > uCap) { dm_free_tag(pcJson); return DM_TOO_BIG; }
+  if ((uLen + 1u) > uCap) { af_json_free_str(pcJson); return AF_ERR_TOO_BIG; }
   memcpy(pcBuf, pcJson, uLen + 1u);
-  dm_free_tag(pcJson);
+  af_json_free_str(pcJson);
   return DM_SUCCESS;
 }

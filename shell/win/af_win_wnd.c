@@ -7,8 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_ui_ipc.h"
 #include "plat/af_plat.h"
@@ -77,7 +76,7 @@ static void af__wnd_post_setup_json(const char *pcJson)
 {
   if ((NULL != pcJson) && ('\0' != pcJson[0]))
   {
-    (void)dm_queue_post_async(AF_LINK_UI_SETUP_MSG, pcJson, (uint32)strlen(pcJson));
+    (void)af_rt_post_async(AF_LINK_UI_SETUP_MSG, pcJson, (uint32)strlen(pcJson));
   }
 }
 
@@ -88,7 +87,7 @@ static void af__wnd_post_ui_action(af_menu_act_et eAct, uint32 u32Val)
   memset(&stMsg, 0, sizeof(stMsg));
   stMsg.eAct = eAct;
   stMsg.u32Val = u32Val;
-  (void)dm_queue_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
+  (void)af_rt_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
 }
 
 static UINT af__wnd_dpi(HWND hWnd)
@@ -736,7 +735,7 @@ void af_shell_win_push(const char *pcViewJson)
     return;
   }
   uLen = strlen(pcViewJson) + 1u;
-  pcCopy = (char *)dm_malloc_tag(uLen, DM_MEM_TAG_JSON);
+  pcCopy = (char *)dm_malloc_tag(uLen, AF_TAG_JSON);
   if (NULL != pcCopy)
   {
     memcpy(pcCopy, pcViewJson, uLen);

@@ -61,10 +61,10 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
             "shell/good.m",
             (
                 banner
-                + '#include <dm/link.h>\n#include <dm/module.h>\n#include <dmc_client.h>\n'
-                + '#include "af_modules.h"\n#include "af_ui_ipc.h"\n#include "af_events.h"\n'
-                + '#include "af_store.h"\n#include "plat/af_plat.h"\n#include "af_shell_int.h"\n'
-                + '#include "plat/af_objc_undef.h"\n'
+                + '#include <dm/type.h>\n#include <dm/mem.h>\n#include <dm/log.h>\n'
+                + '#include "base/af_rt.h"\n#include "af_modules.h"\n#include "af_ui_ipc.h"\n'
+                + '#include "af_events.h"\n#include "af_store.h"\n#include "plat/af_plat.h"\n'
+                + '#include "af_shell_int.h"\n#include "plat/af_objc_undef.h"\n'
                 + '#import <Foundation/Foundation.h>\n'
             ).encode(),
         )
@@ -90,7 +90,7 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         _write(td, "src/audio/fw_at.c", (banner + "#include <AudioToolbox/AudioToolbox.h>\n").encode())
         _write(td, "src/audio/fw_ca.c", (banner + "#include <CoreAudio/CoreAudio.h>\n").encode())
         _write(td, "src/audio/fw_avf.c", (banner + "@import AVFoundation;\n").encode())
-        _write(td, "shell/no_undef.m", (banner + "#include <dmc_client.h>\n#import <Foundation/Foundation.h>\n").encode())
+        _write(td, "shell/no_undef.m", (banner + "#include <dm/type.h>\n#import <Foundation/Foundation.h>\n").encode())
         _write(td, "src/plat/priv.m", (banner + '#include "plat/af_plat.h"\n#include "plat/af_objc_undef.h"\n#import <Foundation/Foundation.h>\nvoid f(void){ (void)NSClassFromString(@"SidecarDisplayManager"); }\n').encode())
         _write(td, "ipad/core/bad.m", (banner + "#include <dm/module.h>\n#import <Foundation/Foundation.h>\nvoid f(void){ CGSMainConnectionID(); }\n").encode())
         e = check_repo_fn(td, check_vendor_ui=False)
@@ -133,7 +133,7 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
                     "clang", "-x", "objective-c", "-fobjc-arc",
                     "-Wall", "-Wextra", "-Werror", "-fsyntax-only",
                     "-I", str(td),
-                    "-I", str(repo_root / "public" / "dm" / "libdm" / "include"),
+                    "-I", str(repo_root / "public" / "dm" / "core" / "dm" / "include"),
                     str(td / "objc_test.m"),
                 ],
                 capture_output=True,
@@ -173,20 +173,20 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         if len(func_errs) != 2 or not any("len.c" in x for x in func_errs) or not any("objc_len.m" in x for x in func_errs):
             failures.append(f"self-test T-AF-BLD-04 func length expected 2 errors (bad_struct_fn + firstLongMethod), got: {func_errs}")
 
-    # Case 6: T-AF-BLD-03(L0) 8-file VENDOR lock & T-AF-BLD-04 negative (BOM, CRLF, banner, UI & setup.html)
+    # Case 6: T-AF-BLD-03(L0) 11-file VENDOR lock & T-AF-BLD-04 negative (BOM, CRLF, banner, UI & setup.html)
     with tempfile.TemporaryDirectory() as raw_td:
         td = Path(raw_td)
         _write(td, "src/auth/crlf.c", b"\xef\xbb\xbfint f(void) { return 0; }\r\n")
-        _write(td, "public/dm/libdm/src/transport/conn.c", b"tampered\n")
-        _write(td, "public/dm/libdm/src/transport/http.c", b"ok\n")
-        _write(td, "public/dm/libdm/src/transport/ws.c", b"ok\n")
+        _write(td, "public/dm/core/dm/src/link/link.c", b"tampered\n")
+        _write(td, "public/dm/core/dm/src/link/proto/ipc.c", b"ok\n")
+        _write(td, "public/dm/core/dm/src/infra/mem.c", b"ok\n")
         _write(
             td,
             "public/dm/VENDOR.txt",
             (
-                "sha256 public/dm/libdm/src/transport/conn.c " + ("0" * 64) + "\n"
-                "sha256 public/dm/libdm/src/transport/http.c " + ("0" * 64) + "\n"
-                "sha256 public/dm/libdm/src/transport/ws.c " + ("0" * 64) + "\n"
+                "sha256 public/dm/core/dm/src/link/link.c " + ("0" * 64) + "\n"
+                "sha256 public/dm/core/dm/src/link/proto/ipc.c " + ("0" * 64) + "\n"
+                "sha256 public/dm/core/dm/src/infra/mem.c " + ("0" * 64) + "\n"
             ).encode(),
         )
         _write(td, "ipad/ui/index.html", b"tampered")
@@ -288,7 +288,7 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         )
         _write(td, "src/stream/bad_bare.c", (banner + "int f(in int a, out int *b, io int *c) { return a; }\n").encode())
         _write(td, "src/stream/bad_hdr.h", (banner + "int bad_h(int a, out int *b);\n").encode())
-        _write(td, "public/dm/libdm/include/dm/bad_dm.h", (banner + "int dm_bad(in int x);\n").encode())
+        _write(td, "public/dm/core/dm/include/dm/bad_dm.h", (banner + "int dm_bad(in int x);\n").encode())
         e = check_repo_fn(td, check_vendor_ui=False)
         for okf in ("ok_dir.h", "ok_objc_in.m", "af_direct_proto.h"):
             if any(okf in x for x in e):
@@ -510,7 +510,7 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         _write(
             td,
             "shell/win/ok_shell.c",
-            (banner + '#include <dm/link.h>\n#include "af_shell_app.h"\n#include "plat/af_plat.h"\n').encode(),
+            (banner + '#include <dm/type.h>\n#include "base/af_rt.h"\n#include "af_shell_app.h"\n#include "plat/af_plat.h"\n').encode(),
         )
         e = check_repo_fn(td, check_vendor_ui=False)
         for badf, code in (
@@ -708,7 +708,7 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
             "shell/linux/ok_shell.c",
             (
                 banner
-                + '#include <dm/link.h>\n#include "af_shell_app.h"\n#include "plat/af_plat.h"\n'
+                + '#include <dm/type.h>\n#include "base/af_rt.h"\n#include "af_shell_app.h"\n#include "plat/af_plat.h"\n'
                 + "#include <gio/gio.h>\n#include <gtk/gtk.h>\n#include <webkit/webkit.h>\n"
             ).encode(),
         )

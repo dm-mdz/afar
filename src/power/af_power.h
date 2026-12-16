@@ -9,8 +9,7 @@
 #ifndef AF_POWER_H
 #define AF_POWER_H
 
-#include <dm/module.h>
-#include <dm/type.h>
+#include "base/af_rt.h"
 #include "../af_events.h"
 #include "../af_store.h"
 
@@ -28,8 +27,8 @@ typedef struct af_power_ops
   int (*pfSsDelete)(void);
 } af_power_ops_st;
 
-extern const dm_module_st g_stAfPowerMod;
-const dm_module_st *af_power_module(void);
+extern const af_rt_module_st g_stAfPowerMod;
+const af_rt_module_st *af_power_module(void);
 
 /* 纯 C 判定公式（Q8 + v0.6 直连保活）：无实体屏、随航显示中或日常直连中即需保活 */
 bool_t af_power_should_hold_ex(dm_in uint32 u32PhysCount, dm_in af_sc_state_et eScState,

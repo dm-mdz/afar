@@ -94,7 +94,7 @@
 
 ### 开发者：从源码编译（纯 C11，无 Rust 依赖）
 
-全部第三方 C 依赖（`libuv`、`mbedTLS`、`llhttp`、`yyjson`、`monocypher`、`opus / libopus 1.5.2`、`libdm` 及 `af_direct_proto`）均已内嵌在 `public/` 下。
+全部第三方 C 依赖（`DM v3.5.1` 及其内嵌单份 `libuv 1.52.2`、`mbedTLS 3.6.8`、`llhttp 9.4.4`、`yyjson 0.13.0`、`monocypher 4.x`，以及 `opus / libopus 1.5.2` 与 `af_direct_proto`）均已去重并内嵌在 `public/` 下。
 
 #### 1. macOS 宿主端
 需要 Xcode 命令行工具、`cmake`（3.20+）与 `python3`：
@@ -196,7 +196,7 @@ systemctl --user enable --now afar-agent.service
 
 ### Requirements & Build from Source
 
-All C dependencies (`libuv`, `mbedTLS`, `llhttp`, `yyjson`, `monocypher`, `opus 1.5.2`, `libdm`, `af_direct_proto`) are vendored under `public/` (no Rust toolchain needed).
+All C dependencies (`DM v3.5.1` with deduplicated `libuv 1.52.2`, `mbedTLS 3.6.8`, `llhttp 9.4.4`, `yyjson 0.13.0`, `monocypher 4.x`, plus `opus 1.5.2` and `af_direct_proto`) are vendored under `public/` (no Rust toolchain needed).
 
 - **macOS Host** (Apple silicon, macOS 27+, Xcode CLT, `cmake` 3.20+, `python3`):
   ```bash

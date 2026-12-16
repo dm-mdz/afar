@@ -11,7 +11,6 @@
 
 #include "af_win_int.h"
 #include "plat/af_plat_mic.h"
-#include <dm/module.h>
 #include "af_modules.h"
 
 #include <audioclient.h>

@@ -57,7 +57,7 @@ int af__https_build_resp(dm_in uint uiStatus, dm_in const void *pvBody, dm_in ui
     return DM_OVERFLOW;
   }
   u32Total = (uint32)iHdrLen + u32Len;
-  pu8Resp = (uint8 *)dm_malloc_tag(u32Total, DM_MEM_TAG_HTTP);
+  pu8Resp = (uint8 *)dm_malloc_tag(u32Total, AF_TAG_HTTP);
   if (NULL == pu8Resp)
   {
     return DM_ALLOC;
@@ -75,7 +75,7 @@ int af__https_build_resp(dm_in uint uiStatus, dm_in const void *pvBody, dm_in ui
 static int af__https_secure_grow(dm_io void **ppvPtr, dm_in uint32 u32OldCap,
                                  dm_in uint32 u32NewCap)
 {
-  void *pvNew = dm_malloc_tag(u32NewCap, DM_MEM_TAG_HTTP);
+  void *pvNew = dm_malloc_tag(u32NewCap, AF_TAG_HTTP);
 
   if (NULL == pvNew)
   {
@@ -85,7 +85,7 @@ static int af__https_secure_grow(dm_io void **ppvPtr, dm_in uint32 u32OldCap,
   {
     uint32 u32Copy = (u32OldCap < u32NewCap) ? u32OldCap : u32NewCap;
     memcpy(pvNew, *ppvPtr, u32Copy);
-    dm_secure_zero(*ppvPtr, u32OldCap);
+    dm_mem_zeroize(*ppvPtr, u32OldCap);
     dm_free_tag(*ppvPtr);
   }
   *ppvPtr = pvNew;
@@ -145,7 +145,7 @@ static int af__https_buf_append(dm_io af__https_buf_st *pstB, dm_in const uint8 
   if (u32Len > (0xffffffffu - u32Avail)) { return DM_OVERFLOW; }
   if ((0u != u32Limit) && ((u32Avail > u32Limit) || (u32Len > (u32Limit - u32Avail))))
   {
-    return DM_TOO_BIG;
+    return AF_ERR_TOO_BIG;
   }
   if ((pstB->u32Off > 0u) && (u32Len > (pstB->u32Cap - pstB->u32Len)))
   {
@@ -153,7 +153,7 @@ static int af__https_buf_append(dm_io af__https_buf_st *pstB, dm_in const uint8 
     {
       memmove(pstB->pu8Data, pstB->pu8Data + pstB->u32Off, u32Avail);
     }
-    dm_secure_zero(pstB->pu8Data + u32Avail, pstB->u32Len - u32Avail);
+    dm_mem_zeroize(pstB->pu8Data + u32Avail, pstB->u32Len - u32Avail);
     pstB->u32Off = 0u;
     pstB->u32Len = u32Avail;
   }
@@ -176,7 +176,7 @@ static void af__https_buf_free_zero(dm_io af__https_buf_st *pstB)
 {
   if (NULL != pstB->pu8Data)
   {
-    dm_secure_zero(pstB->pu8Data, pstB->u32Cap);
+    dm_mem_zeroize(pstB->pu8Data, pstB->u32Cap);
     dm_free_tag(pstB->pu8Data);
     pstB->pu8Data = NULL;
   }
@@ -215,38 +215,48 @@ static int af__https_bio_recv(dm_io void *pvCtx, dm_out unsigned char *pucBuf, d
   return (int)u32Take;
 }
 
-static void af__https_on_write_done(dm_io dm_tcp_st *pstTcp, dm_in int iErr, dm_io void *pvUser)
+typedef struct af__https_write_req
 {
-  af__https_conn_st *pstC = (af__https_conn_st *)pvUser;
+  dm_write_st stReq;
+  af__https_conn_st *pstConn;
+  uint8 *pu8Data;
+  uint32 u32Len;
+} af__https_write_req_st;
 
-  (void)pstTcp;
-  if ((DM_SUCCESS != iErr) && (NULL != pstC) && (!pstC->bClosing))
-  {
-    af__https_conn_close(pstC);
-  }
+static void af__https_on_write_done(dm_io dm_write_st *pstReq, dm_in int iStatus)
+{
+  af__https_write_req_st *pstW = (af__https_write_req_st *)pstReq->data;
+  af__https_conn_st *pstC = (NULL != pstW) ? pstW->pstConn : NULL;
+
+  if (NULL != pstW) { dm_mem_zeroize(pstW->pu8Data, pstW->u32Len); dm_free_tag(pstW); }
+  if ((0 != iStatus) && (NULL != pstC) && (!pstC->bClosing)) { af__https_conn_close(pstC); }
 }
 
 static int af__https_flush_out(dm_io af__https_conn_st *pstC)
 {
   uint32 u32Avail = pstC->stOut.u32Len - pstC->stOut.u32Off;
-  int iErr = DM_SUCCESS;
+  af__https_write_req_st *pstW = NULL;
+  dm_buf_st stBuf;
 
-  if ((0u == u32Avail) || pstC->bClosing || (NULL == pstC->pstTcp))
-  {
-    return DM_SUCCESS;
-  }
-  if ((dm_tcp_write_queue_size(pstC->pstTcp) + (size_t)u32Avail) > AF_HTTPS_TX_QUEUE_MAX)
-  {
-    af__https_conn_close(pstC);
-    return DM_OVERFLOW;
-  }
-  iErr = dm_tcp_write(pstC->pstTcp, pstC->stOut.pu8Data + pstC->stOut.u32Off, u32Avail,
-                      af__https_on_write_done, pstC);
-  dm_secure_zero(pstC->stOut.pu8Data + pstC->stOut.u32Off, u32Avail);
+  if ((0u == u32Avail) || pstC->bClosing || (!pstC->bTcpInit)) { return DM_SUCCESS; }
+  if ((dm_stream_get_write_queue_size((dm_stream_st *)&pstC->stTcp) + (size_t)u32Avail) >
+      AF_HTTPS_TX_QUEUE_MAX) { af__https_conn_close(pstC); return DM_OVERFLOW; }
+  pstW = (af__https_write_req_st *)dm_malloc_tag(sizeof(*pstW) + (size_t)u32Avail, AF_TAG_HTTP);
+  if (NULL == pstW) { af__https_conn_close(pstC); return DM_ALLOC; }
+  memset(pstW, 0, sizeof(*pstW));
+  pstW->pstConn = pstC;
+  pstW->pu8Data = (uint8 *)(pstW + 1);
+  pstW->u32Len = u32Avail;
+  memcpy(pstW->pu8Data, pstC->stOut.pu8Data + pstC->stOut.u32Off, u32Avail);
+  pstW->stReq.data = pstW;
+  dm_mem_zeroize(pstC->stOut.pu8Data + pstC->stOut.u32Off, u32Avail);
   pstC->stOut.u32Off = 0u;
   pstC->stOut.u32Len = 0u;
-  if (DM_SUCCESS != iErr)
+  stBuf = dm_buf_init((char *)pstW->pu8Data, u32Avail);
+  if (0 != dm_write(&pstW->stReq, (dm_stream_st *)&pstC->stTcp, &stBuf, 1u, af__https_on_write_done))
   {
+    dm_mem_zeroize(pstW->pu8Data, pstW->u32Len);
+    dm_free_tag(pstW);
     af__https_conn_close(pstC);
     return DM_IO;
   }
@@ -257,76 +267,62 @@ static int af__https_flush_out(dm_io af__https_conn_st *pstC)
 
 static void af__https_conn_on_all_closed(dm_io af__https_conn_st *pstC)
 {
+  dm_mem_zeroize(pstC->au8RxBuf, sizeof(pstC->au8RxBuf));
   af__https_buf_free_zero(&pstC->stIn);
   af__https_buf_free_zero(&pstC->stOut);
-  if (pstC->bSslInit)
-  {
-    mbedtls_ssl_free(&pstC->stSsl);
-    pstC->bSslInit = DM_FALSE;
-  }
-  if (pstC->bHasSlot)
-  {
-    af__https_slot_on_conn_closed(pstC->u32Slot);
-  }
+  if (pstC->bSslInit) { mbedtls_ssl_free(&pstC->stSsl); pstC->bSslInit = DM_FALSE; }
+  if (pstC->bHasSlot) { af__https_slot_on_conn_closed(pstC->u32Slot); }
   dm_free_tag(pstC);
 }
 
-static void af__https_conn_on_handle_closed(dm_io void *pvUser)
+static void af__https_conn_on_handle_closed(dm_io dm_handle_st *pstH)
 {
-  af__https_conn_st *pstC = (af__https_conn_st *)pvUser;
+  af__https_conn_st *pstC = (af__https_conn_st *)dm_handle_get_data(pstH);
 
   if ((NULL != pstC) && (pstC->u8ClosePending > 0u))
   {
     pstC->u8ClosePending--;
-    if (0u == pstC->u8ClosePending)
-    {
-      af__https_conn_on_all_closed(pstC);
-    }
+    if (0u == pstC->u8ClosePending) { af__https_conn_on_all_closed(pstC); }
   }
 }
 
 void af__https_conn_close(dm_io af__https_conn_st *pstC)
 {
-  dm_tcp_st *pstTcp = NULL;
-  dm_loop_timer_st *pstTimer = NULL;
+  bool_t bCloseTcp = DM_FALSE;
+  bool_t bCloseTimer = DM_FALSE;
 
-  if ((NULL == pstC) || pstC->bClosing)
-  {
-    return;
-  }
+  if ((NULL == pstC) || pstC->bClosing) { return; }
   pstC->bClosing = DM_TRUE;
   if (pstC->bHasSlot && (pstC->u32Slot < AF_HTTPS_SLOTS_MAX))
   {
-    dm_mutex_lock(g_stAfHttpsSrv.pstStateMtx);
+    dm_mutex_lock(&g_stAfHttpsSrv.stStateMtx);
     g_stAfHttpsSrv.astSlots[pstC->u32Slot].eState = AF_HTTPS_SLOT_CLOSING;
     g_stAfHttpsSrv.astSlots[pstC->u32Slot].bRespPending = DM_FALSE;
-    dm_mutex_unlock(g_stAfHttpsSrv.pstStateMtx);
+    dm_mutex_unlock(&g_stAfHttpsSrv.stStateMtx);
   }
-  pstTcp = pstC->pstTcp;
-  pstTimer = pstC->pstTimer;
-  pstC->pstTcp = NULL;
-  pstC->pstTimer = NULL;
-  pstC->u8ClosePending = (uint8)(((NULL != pstTcp) ? 1u : 0u) + ((NULL != pstTimer) ? 1u : 0u));
-  if (0u == pstC->u8ClosePending)
+  bCloseTcp = pstC->bTcpInit;
+  bCloseTimer = pstC->bTimerInit;
+  pstC->bTcpInit = DM_FALSE;
+  pstC->bTimerInit = DM_FALSE;
+  pstC->u8ClosePending = (uint8)((bCloseTcp ? 1u : 0u) + (bCloseTimer ? 1u : 0u));
+  if (0u == pstC->u8ClosePending) { af__https_conn_on_all_closed(pstC); return; }
+  if (bCloseTimer)
   {
-    af__https_conn_on_all_closed(pstC);
-    return;
+    (void)dm_timer_stop(&pstC->stTimer);
+    dm_close((dm_handle_st *)&pstC->stTimer, af__https_conn_on_handle_closed);
   }
-  (void)dm_loop_timer_close(pstTimer, af__https_conn_on_handle_closed, pstC);
-  (void)dm_tcp_close(pstTcp, af__https_conn_on_handle_closed, pstC);
+  if (bCloseTcp) { dm_close((dm_handle_st *)&pstC->stTcp, af__https_conn_on_handle_closed); }
 }
 
-static void af__https_on_timeout(dm_io dm_loop_timer_st *pstTimer, dm_io void *pvUser)
+static void af__https_on_timeout(dm_io dm_timer_st *pstTimer)
 {
-  (void)pstTimer;
-  af__https_conn_close((af__https_conn_st *)pvUser);
+  af__https_conn_close((af__https_conn_st *)dm_handle_get_data((dm_handle_st *)pstTimer));
 }
 
-static void af__https_on_shutdown(dm_io dm_tcp_st *pstTcp, dm_in int iErr, dm_io void *pvUser)
+static void af__https_on_shutdown(dm_io dm_shutdown_st *pstReq, dm_in int iStatus)
 {
-  (void)pstTcp;
-  (void)iErr;
-  af__https_conn_close((af__https_conn_st *)pvUser);
+  (void)iStatus;
+  af__https_conn_close((af__https_conn_st *)pstReq->data);
 }
 
 /* ============================ llhttp 回调 ============================ */
@@ -441,40 +437,27 @@ void af__https_conn_send_resp(dm_io af__https_conn_st *pstC, dm_in const uint8 *
 {
   uint32 u32Off = 0u;
 
-  if ((NULL == pstC) || pstC->bClosing || (NULL == pstC->pstTcp))
-  {
-    return;
-  }
+  if ((NULL == pstC) || pstC->bClosing || (!pstC->bTcpInit)) { return; }
   pstC->bReqDone = DM_TRUE;
-  (void)dm_tcp_read_stop(pstC->pstTcp);
-  if (NULL != pstC->pstTimer)
-  {
-    (void)dm_loop_timer_stop(pstC->pstTimer);
-  }
+  (void)dm_read_stop((dm_stream_st *)&pstC->stTcp);
+  if (pstC->bTimerInit) { (void)dm_timer_stop(&pstC->stTimer); }
   while ((u32Off < u32Len) && (!pstC->bClosing))
   {
     int iWr = mbedtls_ssl_write(&pstC->stSsl, pu8Resp + u32Off, u32Len - u32Off);
     (void)af__https_flush_out(pstC);
-    if ((iWr <= 0) || pstC->bClosing)
-    {
-      af__https_conn_close(pstC);
-      return;
-    }
+    if ((iWr <= 0) || pstC->bClosing) { af__https_conn_close(pstC); return; }
     u32Off += (uint32)iWr;
   }
   (void)mbedtls_ssl_close_notify(&pstC->stSsl);
   (void)af__https_flush_out(pstC);
-  if (pstC->bClosing)
+  if (pstC->bClosing) { return; }
+  if (pstC->bTimerInit)
   {
-    return;
-  }
-  if (NULL != pstC->pstTimer)
-  {
-    (void)dm_loop_timer_start(pstC->pstTimer, g_stAfHttpsSrv.stCfg.u32IdleMs, 0u,
-                              af__https_on_timeout, pstC);
+    (void)dm_timer_start(&pstC->stTimer, af__https_on_timeout, g_stAfHttpsSrv.stCfg.u32IdleMs, 0u);
   }
   pstC->bShutPending = DM_TRUE;
-  if (DM_SUCCESS != dm_tcp_shutdown(pstC->pstTcp, af__https_on_shutdown, pstC))
+  pstC->stShut.data = pstC;
+  if (0 != dm_shutdown(&pstC->stShut, (dm_stream_st *)&pstC->stTcp, af__https_on_shutdown))
   {
     af__https_conn_close(pstC);
   }
@@ -492,7 +475,7 @@ static void af__https_conn_reply_local(dm_io af__https_conn_st *pstC, dm_in uint
     af__https_conn_close(pstC);
     return;
   }
-  dm_mutex_lock(g_stAfHttpsSrv.pstStateMtx);
+  dm_mutex_lock(&g_stAfHttpsSrv.stStateMtx);
   if ((!g_stAfHttpsSrv.bStop) && (pstC->u32Slot < AF_HTTPS_SLOTS_MAX) &&
       (AF_HTTPS_SLOT_OPEN == g_stAfHttpsSrv.astSlots[pstC->u32Slot].eState))
   {
@@ -502,24 +485,19 @@ static void af__https_conn_reply_local(dm_io af__https_conn_st *pstC, dm_in uint
     pstS->eState = AF_HTTPS_SLOT_REPLIED;
     bOk = DM_TRUE;
   }
-  dm_mutex_unlock(g_stAfHttpsSrv.pstStateMtx);
-  if (bOk)
-  {
-    af__https_conn_send_resp(pstC, pu8Resp, u32RespLen);
-    return;
-  }
-  dm_secure_zero(pu8Resp, u32RespLen);
+  dm_mutex_unlock(&g_stAfHttpsSrv.stStateMtx);
+  if (bOk) { af__https_conn_send_resp(pstC, pu8Resp, u32RespLen); return; }
+  dm_mem_zeroize(pu8Resp, u32RespLen);
   dm_free_tag(pu8Resp);
   af__https_conn_close(pstC);
 }
 
 static void af__https_dispatch_req(dm_io af__https_conn_st *pstC)
 {
-  if (NULL != pstC->pstTimer)
+  if (pstC->bTimerInit)
   {
-    (void)dm_loop_timer_stop(pstC->pstTimer);
-    (void)dm_loop_timer_start(pstC->pstTimer, g_stAfHttpsSrv.stCfg.u32ReplyMs, 0u,
-                              af__https_on_timeout, pstC);
+    (void)dm_timer_stop(&pstC->stTimer);
+    (void)dm_timer_start(&pstC->stTimer, af__https_on_timeout, g_stAfHttpsSrv.stCfg.u32ReplyMs, 0u);
   }
   if (DM_SUCCESS != af__https_slot_dispatch(pstC->u32Slot, pstC->u32Gen))
   {
@@ -531,27 +509,19 @@ static bool_t af__https_step_handshake(dm_io af__https_conn_st *pstC)
 {
   int iRet = 0;
 
-  if (pstC->bHandshook)
-  {
-    return DM_TRUE;
-  }
+  if (pstC->bHandshook) { return DM_TRUE; }
   iRet = mbedtls_ssl_handshake(&pstC->stSsl);
   (void)af__https_flush_out(pstC);
   if (pstC->bClosing || (MBEDTLS_ERR_SSL_WANT_READ == iRet) || (MBEDTLS_ERR_SSL_WANT_WRITE == iRet))
   {
     return DM_FALSE;
   }
-  if (0 != iRet)
-  {
-    af__https_conn_close(pstC);
-    return DM_FALSE;
-  }
+  if (0 != iRet) { af__https_conn_close(pstC); return DM_FALSE; }
   pstC->bHandshook = DM_TRUE;
-  if (NULL != pstC->pstTimer)
+  if (pstC->bTimerInit)
   {
-    (void)dm_loop_timer_stop(pstC->pstTimer);
-    (void)dm_loop_timer_start(pstC->pstTimer, g_stAfHttpsSrv.stCfg.u32IdleMs, 0u,
-                              af__https_on_timeout, pstC);
+    (void)dm_timer_stop(&pstC->stTimer);
+    (void)dm_timer_start(&pstC->stTimer, af__https_on_timeout, g_stAfHttpsSrv.stCfg.u32IdleMs, 0u);
   }
   return DM_TRUE;
 }
@@ -560,10 +530,7 @@ static void af__https_step_tls(dm_io af__https_conn_st *pstC)
 {
   uint8 au8Plain[4096];
 
-  if (!af__https_step_handshake(pstC))
-  {
-    return;
-  }
+  if (!af__https_step_handshake(pstC)) { return; }
   /* 握手完成立即 fall-through 排空明文（兼容 TLS 1.3 Finished 与 HTTP 拼包） */
   while ((!pstC->bClosing) && (!pstC->bReqDone))
   {
@@ -573,21 +540,13 @@ static void af__https_step_tls(dm_io af__https_conn_st *pstC)
     if (pstC->bClosing || (MBEDTLS_ERR_SSL_WANT_READ == iRet) ||
         (MBEDTLS_ERR_SSL_WANT_WRITE == iRet))
     {
-      dm_secure_zero(au8Plain, sizeof(au8Plain));
+      dm_mem_zeroize(au8Plain, sizeof(au8Plain));
       return;
     }
-    if (iRet <= 0)
-    {
-      af__https_conn_close(pstC);
-      return;
-    }
+    if (iRet <= 0) { af__https_conn_close(pstC); return; }
     eErr = llhttp_execute(&pstC->stParser, (const char *)au8Plain, (size_t)iRet);
-    dm_secure_zero(au8Plain, (size_t)iRet);
-    if (pstC->bReqDone)
-    {
-      af__https_dispatch_req(pstC);
-      return;
-    }
+    dm_mem_zeroize(au8Plain, (size_t)iRet);
+    if (pstC->bReqDone) { af__https_dispatch_req(pstC); return; }
     if (HPE_OK != eErr)
     {
       const char *pcBody = pstC->bTooBig ? "{\"code\":\"too_big\"}" : "{\"code\":\"bad_request\"}";
@@ -608,16 +567,12 @@ static void af__https_drain_post_req(dm_io af__https_conn_st *pstC)
        i++)
   {
     int iRd = mbedtls_ssl_read(&pstC->stSsl, au8Discard, sizeof(au8Discard));
-    dm_secure_zero(au8Discard, sizeof(au8Discard));
+    dm_mem_zeroize(au8Discard, sizeof(au8Discard));
     (void)af__https_flush_out(pstC);
     if (iRd > 0)
     {
       pstC->u32PostJunk += (uint32)iRd;
-      if (pstC->u32PostJunk > 1024u)
-      {
-        af__https_conn_close(pstC);
-        return;
-      }
+      if (pstC->u32PostJunk > 1024u) { af__https_conn_close(pstC); return; }
       continue;
     }
     if ((MBEDTLS_ERR_SSL_WANT_READ != iRd) && (MBEDTLS_ERR_SSL_WANT_WRITE != iRd))
@@ -628,54 +583,53 @@ static void af__https_drain_post_req(dm_io af__https_conn_st *pstC)
   }
 }
 
-static void af__https_on_read(dm_io dm_tcp_st *pstTcp, dm_in int iErr, dm_in const uint8 *pu8Data,
-                              dm_in size_t uLen, dm_io void *pvUser)
+static void af__https_on_alloc(dm_io dm_handle_st *pstH, dm_in size_t uSuggested,
+                               dm_out dm_buf_st *pstBuf)
 {
-  af__https_conn_st *pstC = (af__https_conn_st *)pvUser;
+  af__https_conn_st *pstC = (af__https_conn_st *)dm_handle_get_data(pstH);
 
-  (void)pstTcp;
-  if ((NULL == pstC) || pstC->bClosing ||
-      ((DM_SUCCESS == iErr) && ((NULL == pu8Data) || (0u == uLen))))
+  (void)uSuggested;
+  if (NULL == pstC) { *pstBuf = dm_buf_init(NULL, 0u); return; }
+  *pstBuf = dm_buf_init((char *)pstC->au8RxBuf, (unsigned int)sizeof(pstC->au8RxBuf));
+}
+
+static void af__https_on_read(dm_io dm_stream_st *pstStream, dm_in ssize_t nRead,
+                              dm_in const dm_buf_st *pstBuf)
+{
+  af__https_conn_st *pstC = (af__https_conn_st *)dm_handle_get_data((dm_handle_st *)pstStream);
+  int iAppendErr = DM_SUCCESS;
+
+  (void)pstBuf;
+  if ((NULL == pstC) || pstC->bClosing || (0 == nRead)) { return; }
+  if (nRead < 0)
   {
+    if ((!pstC->bReqDone) || (DM_EOF != (int)nRead)) { af__https_conn_close(pstC); }
     return;
   }
-  if (DM_SUCCESS != iErr)
-  {
-    if ((!pstC->bReqDone) || (DM_EOF != iErr))
-    {
-      af__https_conn_close(pstC);
-    }
-    return;
-  }
-  if (DM_SUCCESS != af__https_buf_append(&pstC->stIn, pu8Data, (uint32)uLen, AF_HTTPS_IN_BIO_MAX))
-  {
-    af__https_conn_close(pstC);
-    return;
-  }
-  if (!pstC->bReqDone)
-  {
-    af__https_step_tls(pstC);
-  }
-  else
-  {
-    af__https_drain_post_req(pstC);
-  }
+  iAppendErr = af__https_buf_append(&pstC->stIn, pstC->au8RxBuf, (uint32)nRead, AF_HTTPS_IN_BIO_MAX);
+  dm_mem_zeroize(pstC->au8RxBuf, (size_t)nRead);
+  if (DM_SUCCESS != iAppendErr) { af__https_conn_close(pstC); return; }
+  if (!pstC->bReqDone) { af__https_step_tls(pstC); }
+  else { af__https_drain_post_req(pstC); }
 }
 
 /* ============================ 接入与双级限流 ============================ */
 
-static void af__https_norm_peer_ip(dm_in const dm_sockaddr_st *pstAddr, dm_out uint8 au8Out[16])
+static void af__https_norm_peer_ip(dm_in const struct sockaddr_storage *pstAddr,
+                                   dm_out uint8 au8Out[16])
 {
   memset(au8Out, 0, 16u);
-  if (DM_AF_IPV4 == pstAddr->eFamily)
+  if (AF_INET == pstAddr->ss_family)
   {
+    const struct sockaddr_in *pst4 = (const struct sockaddr_in *)pstAddr;
     au8Out[10] = 0xffu;
     au8Out[11] = 0xffu;
-    memcpy(au8Out + 12, pstAddr->au8Addr, 4u);
+    memcpy(au8Out + 12, &pst4->sin_addr, 4u);
   }
-  else if (DM_AF_IPV6 == pstAddr->eFamily)
+  else if (AF_INET6 == pstAddr->ss_family)
   {
-    memcpy(au8Out, pstAddr->au8Addr, 16u);
+    const struct sockaddr_in6 *pst6 = (const struct sockaddr_in6 *)pstAddr;
+    memcpy(au8Out, &pst6->sin6_addr, 16u);
   }
 }
 
@@ -690,22 +644,13 @@ static bool_t af__https_can_accept(dm_in const uint8 au8Ip[16])
   for (u32Idx = 0u; u32Idx < AF_HTTPS_SLOTS_MAX; u32Idx++)
   {
     af__https_conn_st *pstC = g_stAfHttpsSrv.astSlots[u32Idx].pstConn;
-    if (NULL == pstC)
-    {
-      continue;
-    }
+    if (NULL == pstC) { continue; }
     if (0 == memcmp(pstC->au8PeerIp, au8Ip, 16u))
     {
       u32IpSlots++;
-      if ((!pstC->bShutPending) && (!pstC->bClosing))
-      {
-        u32IpAct++;
-      }
+      if ((!pstC->bShutPending) && (!pstC->bClosing)) { u32IpAct++; }
     }
-    if ((!pstC->bShutPending) && (!pstC->bClosing))
-    {
-      u32All++;
-    }
+    if ((!pstC->bShutPending) && (!pstC->bClosing)) { u32All++; }
   }
   return ((u32All < g_stAfHttpsSrv.stCfg.u32MaxConns) &&
           (u32IpAct < g_stAfHttpsSrv.stCfg.u32MaxPerIp) && (u32IpSlots < u32CapSlots))
@@ -715,16 +660,12 @@ static bool_t af__https_can_accept(dm_in const uint8 au8Ip[16])
 
 static int af__https_setup_conn(dm_io af__https_conn_st *pstC)
 {
-  if (DM_SUCCESS != dm_loop_timer_create(g_stAfHttpsSrv.pstLoop, &pstC->pstTimer))
-  {
-    return DM_FAILD;
-  }
+  if (0 != dm_timer_init(&g_stAfHttpsSrv.stLoop, &pstC->stTimer)) { return DM_FAILD; }
+  pstC->bTimerInit = DM_TRUE;
+  dm_handle_set_data((dm_handle_st *)&pstC->stTimer, pstC);
   mbedtls_ssl_init(&pstC->stSsl);
   pstC->bSslInit = DM_TRUE;
-  if (0 != mbedtls_ssl_setup(&pstC->stSsl, &g_stAfHttpsSrv.stSslCfg))
-  {
-    return DM_FAILD;
-  }
+  if (0 != mbedtls_ssl_setup(&pstC->stSsl, &g_stAfHttpsSrv.stSslCfg)) { return DM_FAILD; }
   mbedtls_ssl_set_bio(&pstC->stSsl, pstC, af__https_bio_send, af__https_bio_recv, NULL);
   llhttp_settings_init(&pstC->stParseSet);
   pstC->stParseSet.on_url = af__http_on_url;
@@ -736,49 +677,35 @@ static int af__https_setup_conn(dm_io af__https_conn_st *pstC)
   pstC->stParseSet.on_message_complete = af__http_on_msg_done;
   llhttp_init(&pstC->stParser, HTTP_REQUEST, &pstC->stParseSet);
   pstC->stParser.data = pstC;
-  if (DM_SUCCESS != af__https_slot_alloc(pstC, &pstC->u32Slot, &pstC->u32Gen))
-  {
-    return DM_BUSY;
-  }
+  if (DM_SUCCESS != af__https_slot_alloc(pstC, &pstC->u32Slot, &pstC->u32Gen)) { return DM_BUSY; }
   pstC->bHasSlot = DM_TRUE;
-  (void)dm_loop_timer_start(pstC->pstTimer, g_stAfHttpsSrv.stCfg.u32HandshakeMs, 0u,
-                            af__https_on_timeout, pstC);
-  if (DM_SUCCESS != dm_tcp_read_start(pstC->pstTcp, af__https_on_read, pstC))
+  (void)dm_timer_start(&pstC->stTimer, af__https_on_timeout, g_stAfHttpsSrv.stCfg.u32HandshakeMs, 0u);
+  if (0 != dm_read_start((dm_stream_st *)&pstC->stTcp, af__https_on_alloc, af__https_on_read))
   {
     af__https_conn_close(pstC);
   }
   return DM_SUCCESS;
 }
 
-void af__https_on_new_conn(dm_io dm_tcp_st *pstServer, dm_in int iErr, dm_io void *pvUser)
+void af__https_on_new_conn(dm_io dm_stream_st *pstServer, dm_in int iStatus)
 {
-  dm_tcp_st *pstCli = NULL;
-  dm_sockaddr_st stPeer = {0};
+  struct sockaddr_storage stPeer;
+  int iPeerLen = (int)sizeof(stPeer);
   af__https_conn_st *pstC = NULL;
-  uint8 au8PeerIp[16] = {0};
 
-  (void)pvUser;
-  if ((DM_SUCCESS != iErr) || (NULL == g_stAfHttpsSrv.pstListen) ||
-      (DM_SUCCESS != dm_tcp_accept(pstServer, &pstCli)))
+  if ((0 != iStatus) || (!g_stAfHttpsSrv.bListenOpen)) { return; }
+  pstC = (af__https_conn_st *)dm_calloc_tag(1u, sizeof(*pstC), AF_TAG_HTTP);
+  if (NULL == pstC) { return; }
+  if (0 != dm_tcp_init(&g_stAfHttpsSrv.stLoop, &pstC->stTcp)) { dm_free_tag(pstC); return; }
+  pstC->bTcpInit = DM_TRUE;
+  dm_handle_set_data((dm_handle_st *)&pstC->stTcp, pstC);
+  if (0 != dm_accept(pstServer, (dm_stream_st *)&pstC->stTcp)) { af__https_conn_close(pstC); return; }
+  memset(&stPeer, 0, sizeof(stPeer));
+  if (0 == dm_tcp_getpeername(&pstC->stTcp, (struct sockaddr *)&stPeer, &iPeerLen))
   {
-    return;
+    af__https_norm_peer_ip(&stPeer, pstC->au8PeerIp);
   }
-  if (DM_SUCCESS == dm_tcp_getpeername(pstCli, &stPeer))
-  {
-    af__https_norm_peer_ip(&stPeer, au8PeerIp);
-  }
-  if (af__https_can_accept(au8PeerIp))
-  {
-    pstC = (af__https_conn_st *)dm_calloc_tag(1u, sizeof(*pstC), DM_MEM_TAG_HTTP);
-  }
-  if (NULL == pstC)
-  {
-    (void)dm_tcp_close(pstCli, NULL, NULL);
-    return;
-  }
-  pstC->pstTcp = pstCli;
-  memcpy(pstC->au8PeerIp, au8PeerIp, sizeof(au8PeerIp));
-  if (DM_SUCCESS != af__https_setup_conn(pstC))
+  if ((!af__https_can_accept(pstC->au8PeerIp)) || (DM_SUCCESS != af__https_setup_conn(pstC)))
   {
     af__https_conn_close(pstC);
   }

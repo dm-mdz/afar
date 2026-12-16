@@ -13,6 +13,7 @@ extern "C"
 #endif
 
 #include "input/af_input_int.h"
+#include <dm/diag.h>
 #include <limits.h>
 #include <math.h>
 #include <string.h>
@@ -311,30 +312,27 @@ static void af__inj_handle_text(dm_io af_inj_ctx_st *pstInj, dm_in const uint8 *
 {
   char acUtf8[AF_DP_TEXT_MAX_BYTES + 1u];
   uint16 au16Buf[AF_DP_TEXT_MAX_BYTES + 2u];
-  size_t uUnits = AF_DP_TEXT_MAX_BYTES + 2u;
+  ssize_t iWLen = 0;
+  size_t uUnits = 0u;
   size_t uOff = 0u;
   uint16 i = 0u;
 
-  if ((NULL == pu8Utf8) || (0u == u16Len) || (u16Len > AF_DP_TEXT_MAX_BYTES))
-  {
-    return;
-  }
+  if ((NULL == pu8Utf8) || (0u == u16Len) || (u16Len > AF_DP_TEXT_MAX_BYTES)) { return; }
   for (i = 0u; i < u16Len; i++)
   {
-    if (0u == pu8Utf8[i])
-    {
-      return;
-    }
+    if (0u == pu8Utf8[i]) { return; }
   }
   memcpy(acUtf8, pu8Utf8, u16Len);
   acUtf8[u16Len] = '\0';
 
-  if ((DM_SUCCESS != dm_utf8_to_utf16(acUtf8, au16Buf, &uUnits)) || (0u == uUnits))
+  iWLen = dm_wtf8_length_as_utf16(acUtf8);
+  if ((iWLen <= 1) || ((size_t)iWLen > (AF_DP_TEXT_MAX_BYTES + 2u)))
   {
-    dm_secure_zero(acUtf8, sizeof(acUtf8));
-    dm_secure_zero(au16Buf, sizeof(au16Buf));
+    dm_mem_zeroize(acUtf8, sizeof(acUtf8));
     return;
   }
+  dm_wtf8_to_utf16(acUtf8, au16Buf, (size_t)iWLen);
+  uUnits = (size_t)iWLen - 1u;
 
   while (uOff < uUnits)
   {
@@ -344,16 +342,13 @@ static void af__inj_handle_text(dm_io af_inj_ctx_st *pstInj, dm_in const uint8 *
       uint16 u16Last = 0u;
       uChunk = AF_INPUT_UTF16_CHUNK_MAX;
       u16Last = au16Buf[uOff + uChunk - 1u];
-      if ((u16Last >= 0xD800u) && (u16Last <= 0xDBFFu))
-      {
-        uChunk--;
-      }
+      if ((u16Last >= 0xD800u) && (u16Last <= 0xDBFFu)) { uChunk--; }
     }
     pstInj->stOps.pfInjectUnicode(&au16Buf[uOff], uChunk);
     uOff += uChunk;
   }
-  dm_secure_zero(acUtf8, sizeof(acUtf8));
-  dm_secure_zero(au16Buf, sizeof(au16Buf));
+  dm_mem_zeroize(acUtf8, sizeof(acUtf8));
+  dm_mem_zeroize(au16Buf, sizeof(au16Buf));
 }
 
 static void af__inj_release_all(dm_io af_inj_ctx_st *pstInj)
@@ -460,7 +455,7 @@ static void af__inj_dispatch_item(dm_io af_inj_ctx_st *pstInj, dm_in const af_in
   af_inject_mouse_st stM;
   double dPrevX = pstInj->dCurX;
   double dPrevY = pstInj->dCurY;
-  af_diag_inc(&pstInj->u64DispatchEv);
+  dm_diag_inc(&pstInj->u64DispatchEv);
 
   switch (pstIt->eKind)
   {
@@ -545,7 +540,7 @@ void af__inj_drain_batch(dm_io af_inj_ctx_st *pstInj)
   {
     if (AF_INJ_RELEASE_ALL != stIt.eKind && stIt.u64ViewEpoch != atomic_load(&pstInj->u64AcceptEpoch))
     {
-      af_diag_inc(&pstInj->u64EpochDrop);
+      dm_diag_inc(&pstInj->u64EpochDrop);
       continue;
     }
     if (AF_INJ_REL_MOVE == stIt.eKind)
@@ -567,26 +562,27 @@ void af__inj_drain_batch(dm_io af_inj_ctx_st *pstInj)
 
 void af__inj_set_view(af_inj_ctx_st *inj, const af_video_view_st *view)
 {
-  dm_mutex_lock(inj->pstWakeMtx);
+  dm_mutex_lock(&inj->stWakeMtx);
   atomic_store(&inj->u64AcceptEpoch, 0);
   inj->stPendingView = view ? *view : (af_video_view_st){0};
   inj->bViewPending = DM_TRUE;
-  dm_cond_signal(inj->pstWakeCond);
-  while (inj->bViewPending) { dm_cond_wait(inj->pstWakeCond, inj->pstWakeMtx); }
-  dm_mutex_unlock(inj->pstWakeMtx);
+  dm_cond_signal(&inj->stWakeCond);
+  while (inj->bViewPending) { dm_cond_wait(&inj->stWakeCond, &inj->stWakeMtx); }
+  dm_mutex_unlock(&inj->stWakeMtx);
 }
 
 static void af__inj_thread_entry(dm_io void *pvArg)
 {
   af_inj_ctx_st *pstInj = (af_inj_ctx_st *)pvArg;
 
+  (void)dm_thread_setname("af_inject");
   for (;;)
   {
     af__inj_drain_batch(pstInj);
-    dm_mutex_lock(pstInj->pstWakeMtx);
+    dm_mutex_lock(&pstInj->stWakeMtx);
     while (af__inj_is_empty(pstInj) && !pstInj->bViewPending && (!pstInj->bStop))
     {
-      dm_cond_wait(pstInj->pstWakeCond, pstInj->pstWakeMtx);
+      dm_cond_wait(&pstInj->stWakeCond, &pstInj->stWakeMtx);
     }
     if (pstInj->bViewPending)
     {
@@ -598,14 +594,14 @@ static void af__inj_thread_entry(dm_io void *pvArg)
         atomic_store(&pstInj->u64AcceptEpoch, ++pstInj->u64NextEpoch);
       }
       pstInj->bViewPending = DM_FALSE;
-      dm_cond_broadcast(pstInj->pstWakeCond);
+      dm_cond_broadcast(&pstInj->stWakeCond);
     }
     if (pstInj->bStop && af__inj_is_empty(pstInj))
     {
-      dm_mutex_unlock(pstInj->pstWakeMtx);
+      dm_mutex_unlock(&pstInj->stWakeMtx);
       break;
     }
-    dm_mutex_unlock(pstInj->pstWakeMtx);
+    dm_mutex_unlock(&pstInj->stWakeMtx);
   }
 }
 
@@ -628,7 +624,7 @@ bool_t af__inj_push_epoch(af_inj_ctx_st *pstInj, const af_inj_item_st *pstItem, 
       atomic_store_explicit(&pstInj->bPendingReleaseAll, DM_TRUE, memory_order_release);
       return DM_TRUE;
     }
-    af_diag_inc(&pstInj->u64SpscFull);
+    dm_diag_inc(&pstInj->u64SpscFull);
     return DM_FALSE;
   }
   pstInj->pastSlots[u32Tail & AF_INPUT_SPSC_MASK] = *pstItem;
@@ -644,44 +640,37 @@ bool_t af__inj_push(af_inj_ctx_st *inj, const af_inj_item_st *item)
 
 void af__inj_wake(dm_io af_inj_ctx_st *pstInj)
 {
-  if ((NULL == pstInj) || (NULL == pstInj->pstWakeMtx) || (NULL == pstInj->pstWakeCond))
-  {
-    return;
-  }
-  dm_mutex_lock(pstInj->pstWakeMtx);
-  dm_cond_signal(pstInj->pstWakeCond);
-  dm_mutex_unlock(pstInj->pstWakeMtx);
+  if ((NULL == pstInj) || (!pstInj->bWakeMtxInited) || (!pstInj->bWakeCondInited)) { return; }
+  dm_mutex_lock(&pstInj->stWakeMtx);
+  dm_cond_signal(&pstInj->stWakeCond);
+  dm_mutex_unlock(&pstInj->stWakeMtx);
 }
 
 int af__inj_init(dm_out af_inj_ctx_st *pstInj, dm_in const af_input_ops_st *pstOps,
                  dm_in uint32 u32DispId)
 {
-  if ((NULL == pstInj) || (NULL == pstOps))
-  {
-    return DM_INVALID;
-  }
+  if ((NULL == pstInj) || (NULL == pstOps)) { return DM_INVALID; }
   memset(pstInj, 0, sizeof(*pstInj));
   pstInj->stOps = *pstOps;
   pstInj->pastSlots =
       (af_inj_item_st *)dm_calloc_tag(AF_INPUT_SPSC_CAP, sizeof(af_inj_item_st), AF_TAG_INPUT);
-  if (NULL == pstInj->pastSlots)
-  {
-    return DM_ALLOC;
-  }
-  if (DM_SUCCESS != dm_mutex_create(&pstInj->pstWakeMtx))
+  if (NULL == pstInj->pastSlots) { return DM_ALLOC; }
+  if (DM_SUCCESS != dm_mutex_init(&pstInj->stWakeMtx))
   {
     dm_free_tag(pstInj->pastSlots);
     pstInj->pastSlots = NULL;
     return DM_ALLOC;
   }
-  if (DM_SUCCESS != dm_cond_create(&pstInj->pstWakeCond))
+  pstInj->bWakeMtxInited = DM_TRUE;
+  if (DM_SUCCESS != dm_cond_init(&pstInj->stWakeCond))
   {
-    dm_mutex_destroy(pstInj->pstWakeMtx);
-    pstInj->pstWakeMtx = NULL;
+    dm_mutex_destroy(&pstInj->stWakeMtx);
+    pstInj->bWakeMtxInited = DM_FALSE;
     dm_free_tag(pstInj->pastSlots);
     pstInj->pastSlots = NULL;
     return DM_ALLOC;
   }
+  pstInj->bWakeCondInited = DM_TRUE;
   atomic_init(&pstInj->u32Head, 0u);
   atomic_init(&pstInj->u32Tail, 0u);
   atomic_init(&pstInj->bPendingReleaseAll, DM_FALSE);
@@ -693,50 +682,36 @@ int af__inj_init(dm_out af_inj_ctx_st *pstInj, dm_in const af_input_ops_st *pstO
 
 int af__inj_start_thread(dm_io af_inj_ctx_st *pstInj)
 {
-  dm_thread_opt_st stOpt;
+  int iErr = DM_INVALID;
 
-  if (NULL == pstInj)
-  {
-    return DM_INVALID;
-  }
-  memset(&stOpt, 0, sizeof(stOpt));
-  stOpt.pcName = "af_inject";
-  return dm_thread_create_ex(&stOpt, af__inj_thread_entry, pstInj, &pstInj->pstThread);
+  if (NULL == pstInj) { return DM_INVALID; }
+  iErr = dm_thread_create(&pstInj->stThread, af__inj_thread_entry, pstInj);
+  if (DM_SUCCESS == iErr) { pstInj->bThreadStarted = DM_TRUE; }
+  return iErr;
 }
 
 void af__inj_stop_and_fini(dm_io af_inj_ctx_st *pstInj)
 {
   af_inj_item_st stRel;
 
-  if (NULL == pstInj)
-  {
-    return;
-  }
-  if (NULL != pstInj->pstThread)
+  if (NULL == pstInj) { return; }
+  if (pstInj->bThreadStarted)
   {
     memset(&stRel, 0, sizeof(stRel));
     stRel.eKind = AF_INJ_RELEASE_ALL;
     (void)af__inj_push(pstInj, &stRel);
-    dm_mutex_lock(pstInj->pstWakeMtx);
+    dm_mutex_lock(&pstInj->stWakeMtx);
     pstInj->bStop = DM_TRUE;
-    dm_cond_broadcast(pstInj->pstWakeCond);
-    dm_mutex_unlock(pstInj->pstWakeMtx);
-    (void)dm_thread_join(pstInj->pstThread);
-    pstInj->pstThread = NULL;
+    dm_cond_broadcast(&pstInj->stWakeCond);
+    dm_mutex_unlock(&pstInj->stWakeMtx);
+    (void)dm_thread_join(&pstInj->stThread);
+    pstInj->bThreadStarted = DM_FALSE;
   }
-  if (NULL != pstInj->pstWakeCond)
-  {
-    dm_cond_destroy(pstInj->pstWakeCond);
-    pstInj->pstWakeCond = NULL;
-  }
-  if (NULL != pstInj->pstWakeMtx)
-  {
-    dm_mutex_destroy(pstInj->pstWakeMtx);
-    pstInj->pstWakeMtx = NULL;
-  }
+  if (pstInj->bWakeCondInited) { dm_cond_destroy(&pstInj->stWakeCond); pstInj->bWakeCondInited = DM_FALSE; }
+  if (pstInj->bWakeMtxInited) { dm_mutex_destroy(&pstInj->stWakeMtx); pstInj->bWakeMtxInited = DM_FALSE; }
   if (NULL != pstInj->pastSlots)
   {
-    dm_secure_zero(pstInj->pastSlots, AF_INPUT_SPSC_CAP * sizeof(af_inj_item_st));
+    dm_mem_zeroize(pstInj->pastSlots, AF_INPUT_SPSC_CAP * sizeof(af_inj_item_st));
     dm_free_tag(pstInj->pastSlots);
     pstInj->pastSlots = NULL;
   }

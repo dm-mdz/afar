@@ -15,8 +15,6 @@
 #include "../af_ui_ipc.h"
 
 #include <dm.h>
-#include <dm/event.h>
-#include <dm/link.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -108,7 +106,7 @@ int af_display_select_phys(dm_in uint32 u32DispId)
   stEv.u32VdDispId = u32DispId;
   stEv.u32DirectSourceId = u32DispId;
   stEv.u64EmitNs = dm_hrtime();
-  (void)dm_event_publish(AF_EV_DISPLAY_CHANGED, &stEv, (uint32)sizeof(stEv));
+  (void)af_rt_ev_pub(AF_EV_DISPLAY_CHANGED, &stEv, (uint32)sizeof(stEv));
   return DM_SUCCESS;
 }
 
@@ -716,13 +714,12 @@ static int af__phys_ui_set(dm_in const af_disp_info_st *pstD, dm_in const af_phy
   return DM_SUCCESS;
 }
 
-static int af__phys_ui_command(void *pvArg)
+static int af__phys_ui_command(dm_io af_rt_msg_st *pstMsg)
 {
-  const dm_link_msg_st *pstMsg = (const dm_link_msg_st *)pvArg;
   af_phys_ui_cmd_st stCmd;
   af_disp_info_st astOnline[AF_DISP_MAX];
 
-  if ((NULL == pstMsg) || (DM_SRC_LOCAL != pstMsg->u8Src)
+  if ((NULL == pstMsg) || ((uint8)AF_RT_SRC_LOCAL != pstMsg->u8Src)
       || (NULL == pstMsg->pu8Data) || (sizeof(stCmd) != pstMsg->u32Len))
   {
     return DM_INVALID;
@@ -734,7 +731,7 @@ static int af__phys_ui_command(void *pvArg)
   }
   if (atomic_load(&g_bAfQuitting))
   {
-    stCmd.pfReply(DM_CANCELED);
+    stCmd.pfReply(AF_ERR_CANCELED);
     return DM_SUCCESS;
   }
   uint32 u32Count = af_plat_disp_online(astOnline, AF_DISP_MAX);
@@ -760,5 +757,5 @@ static int af__phys_ui_command(void *pvArg)
 int af_phys_ui_register(dm_io af_phys_guard_st *pstG)
 {
   g_pstUiGuard = pstG;
-  return dm_link_register_handler(AF_LINK_DISP_PHYS_UI, af__phys_ui_command, NULL, NULL);
+  return af_rt_queue_reg(AF_LINK_DISP_PHYS_UI, af__phys_ui_command);
 }

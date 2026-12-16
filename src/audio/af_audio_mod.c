@@ -71,12 +71,11 @@ void af__audio_mod_post_ev(dm_in const af_ev_audio_st *pstEv)
   {
     return;
   }
-  (void)dm_queue_post_async(AF_LINK_AUDIO_STATE_CB, pstEv, (uint32)sizeof(*pstEv));
+  (void)af_rt_post_async(AF_LINK_AUDIO_STATE_CB, pstEv, (uint32)sizeof(*pstEv));
 }
 
-static int af__audio_on_state_cb(dm_io void *pvArg)
+static int af__audio_on_state_cb(dm_io af_rt_msg_st *pstLink)
 {
-  const dm_link_msg_st *pstLink = (const dm_link_msg_st *)pvArg;
   af_ev_audio_st stEv;
 
   if ((NULL == pstLink) || (NULL == pstLink->pu8Data) || (pstLink->u32Len < sizeof(stEv)))
@@ -84,7 +83,7 @@ static int af__audio_on_state_cb(dm_io void *pvArg)
     return DM_SUCCESS;
   }
   memcpy(&stEv, pstLink->pu8Data, sizeof(stEv));
-  (void)dm_event_publish(AF_EV_AUDIO_CHANGED, &stEv, (uint32)sizeof(stEv));
+  (void)af_rt_ev_pub(AF_EV_AUDIO_CHANGED, &stEv, (uint32)sizeof(stEv));
   return DM_SUCCESS;
 }
 
@@ -102,7 +101,7 @@ static void af__audio_publish_bound(dm_in bool_t bBound, dm_in uint16 u16Port, d
   stEv.bCapRunning = DM_FALSE;
   stEv.u8StatusCode = u8Status;
   stEv.u16AudioPort = u16Port;
-  (void)dm_event_publish(AF_EV_AUDIO_CHANGED, &stEv, (uint32)sizeof(stEv));
+  (void)af_rt_ev_pub(AF_EV_AUDIO_CHANGED, &stEv, (uint32)sizeof(stEv));
 }
 
 /* ============================ 内部初始化与线程启动 ============================ */
@@ -138,69 +137,68 @@ static void af__audio_reset_ctx(dm_in const af_audio_start_req_st *pstReq,
 static int af__audio_launch_thread(dm_out uint16 *pu16Port)
 {
   af__audio_boot_st stBoot;
-  dm_thread_opt_st stOpt;
   int iErr = DM_ALLOC;
 
   memset(&stBoot, 0, sizeof(stBoot));
-  memset(&stOpt, 0, sizeof(stOpt));
-  stOpt.pcName = "af_audio";
   *pu16Port = 0u;
 
-  if ((DM_SUCCESS == dm_mutex_create(&g_stAfAud.pstMtx)) &&
-      (DM_SUCCESS == dm_mutex_create(&stBoot.pstMtx)) &&
-      (DM_SUCCESS == dm_cond_create(&stBoot.pstCond)) &&
-      (DM_SUCCESS == (iErr = dm_thread_create_ex(&stOpt, af__audio_tx_thread_entry, &stBoot,
-                                                 &g_stAfAud.pstThread))))
+  if (DM_SUCCESS == dm_mutex_init(&g_stAfAud.stMtx)) { g_stAfAud.bMtxInited = DM_TRUE; }
+  if (g_stAfAud.bMtxInited && (DM_SUCCESS == dm_mutex_init(&stBoot.stMtx)))
   {
-    dm_mutex_lock(stBoot.pstMtx);
+    stBoot.bMtxInited = DM_TRUE;
+  }
+  if (stBoot.bMtxInited && (DM_SUCCESS == dm_cond_init(&stBoot.stCond)))
+  {
+    stBoot.bCondInited = DM_TRUE;
+  }
+  if (stBoot.bCondInited &&
+      (DM_SUCCESS ==
+       (iErr = dm_thread_create(&g_stAfAud.stThread, af__audio_tx_thread_entry, &stBoot))))
+  {
+    g_stAfAud.bThreadStarted = DM_TRUE;
+    dm_mutex_lock(&stBoot.stMtx);
     while (!stBoot.bDone)
     {
-      dm_cond_wait(stBoot.pstCond, stBoot.pstMtx);
+      dm_cond_wait(&stBoot.stCond, &stBoot.stMtx);
     }
     iErr = stBoot.iErr;
     *pu16Port = stBoot.u16Port;
-    dm_mutex_unlock(stBoot.pstMtx);
+    dm_mutex_unlock(&stBoot.stMtx);
   }
-  if (NULL != stBoot.pstCond)
-  {
-    dm_cond_destroy(stBoot.pstCond);
-  }
-  if (NULL != stBoot.pstMtx)
-  {
-    dm_mutex_destroy(stBoot.pstMtx);
-  }
+  if (stBoot.bCondInited) { dm_cond_destroy(&stBoot.stCond); }
+  if (stBoot.bMtxInited) { dm_mutex_destroy(&stBoot.stMtx); }
   return iErr;
 }
 
 static void af__audio_stop_join(void)
 {
-  if (NULL != g_stAfAud.pstMtx)
+  if (g_stAfAud.bMtxInited)
   {
-    dm_mutex_lock(g_stAfAud.pstMtx);
+    dm_mutex_lock(&g_stAfAud.stMtx);
     g_stAfAud.bRunning = DM_FALSE;
     if (!g_stAfAud.bStop)
     {
       g_stAfAud.bStop = DM_TRUE;
-      if (NULL != g_stAfAud.pstAsync)
+      if (g_stAfAud.bAsyncArmed)
       {
-        (void)dm_async_send(g_stAfAud.pstAsync);
+        (void)dm_async_send(&g_stAfAud.stAsync);
       }
     }
-    dm_mutex_unlock(g_stAfAud.pstMtx);
+    dm_mutex_unlock(&g_stAfAud.stMtx);
   }
-  if (NULL != g_stAfAud.pstThread)
+  if (g_stAfAud.bThreadStarted)
   {
-    (void)dm_thread_join(g_stAfAud.pstThread);
-    g_stAfAud.pstThread = NULL;
+    (void)dm_thread_join(&g_stAfAud.stThread);
+    g_stAfAud.bThreadStarted = DM_FALSE;
   }
-  if (NULL != g_stAfAud.pstMtx)
+  if (g_stAfAud.bMtxInited)
   {
-    dm_mutex_destroy(g_stAfAud.pstMtx);
-    g_stAfAud.pstMtx = NULL;
+    dm_mutex_destroy(&g_stAfAud.stMtx);
+    g_stAfAud.bMtxInited = DM_FALSE;
   }
-  dm_secure_zero(g_stAfAud.au8SidBe, sizeof(g_stAfAud.au8SidBe));
-  dm_secure_zero(g_stAfAud.au8KeyM2I, sizeof(g_stAfAud.au8KeyM2I));
-  dm_secure_zero(g_stAfAud.au8KeyI2M, sizeof(g_stAfAud.au8KeyI2M));
+  dm_mem_zeroize(g_stAfAud.au8SidBe, sizeof(g_stAfAud.au8SidBe));
+  dm_mem_zeroize(g_stAfAud.au8KeyM2I, sizeof(g_stAfAud.au8KeyM2I));
+  dm_mem_zeroize(g_stAfAud.au8KeyI2M, sizeof(g_stAfAud.au8KeyI2M));
   atomic_store(&g_stAfAud.bActiveAtomic, DM_FALSE);
   atomic_store(&g_stAfAud.bPeerLockedAtomic, DM_FALSE);
   atomic_store(&g_stAfAud.bWantDownAtomic, DM_FALSE);
@@ -325,7 +323,7 @@ void af_audio_force_stop(void)
 {
   bool_t bWasActive = atomic_load(&g_stAfAud.bActiveAtomic);
 
-  if ((!bWasActive) && (NULL == g_stAfAud.pstThread) && (NULL == g_stAfAud.pstMtx))
+  if ((!bWasActive) && (!g_stAfAud.bThreadStarted) && (!g_stAfAud.bMtxInited))
   {
     return;
   }
@@ -405,7 +403,7 @@ static int af__audio_init(void)
   int iErr = DM_SUCCESS;
 
   dm_mem_tag_name(AF_TAG_AUDIO, "af_audio");
-  iErr = dm_link_register_handler(AF_LINK_AUDIO_STATE_CB, af__audio_on_state_cb, NULL, NULL);
+  iErr = af_rt_queue_reg(AF_LINK_AUDIO_STATE_CB, af__audio_on_state_cb);
   if (DM_SUCCESS != iErr)
   {
     return iErr;
@@ -414,7 +412,7 @@ static int af__audio_init(void)
   return DM_SUCCESS;
 }
 
-static void af__audio_drain(dm_io dm_drain_st *pstDrain)
+static void af__audio_drain(dm_io af_rt_drain_st *pstDrain)
 {
   (void)pstDrain;
   af_audio_force_stop();
@@ -426,22 +424,15 @@ static void af__audio_fini(void)
   atomic_store(&g_stAfAudMod.bInited, DM_FALSE);
 }
 
-static const dm_err_entry_st g_astAfAudioErrs[] = {
-    {AF_ERR_AUDIO_NO_DEV, "no audio output device available"},
-    {AF_ERR_AUDIO_BUSY, "audio service already active"},
-    {0, NULL},
-};
-
-const dm_module_st g_stAfAudioMod = {
+const af_rt_module_st g_stAfAudioMod = {
     .u16ModID = AF_MOD_AUDIO,
     .pcName = "af_audio",
     .pfInit = af__audio_init,
     .pfDrain = af__audio_drain,
     .pfFini = af__audio_fini,
-    .pastErrMap = g_astAfAudioErrs,
 };
 
-const dm_module_st *af_audio_module(void)
+const af_rt_module_st *af_audio_module(void)
 {
   return &g_stAfAudioMod;
 }

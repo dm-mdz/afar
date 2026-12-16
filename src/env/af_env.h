@@ -9,8 +9,7 @@
 #ifndef AF_ENV_H
 #define AF_ENV_H
 
-#include <dm/module.h>
-#include <dm/type.h>
+#include "base/af_rt.h"
 #include <stdatomic.h>
 
 #ifdef __cplusplus
@@ -37,8 +36,8 @@ typedef struct af_env_snap
   bool_t bPermAx;                                   /* 辅助功能权限 */
 } af_env_snap_st;
 
-extern const dm_module_st g_stAfEnvMod;
-const dm_module_st *af_env_module(void);
+extern const af_rt_module_st g_stAfEnvMod;
+const af_rt_module_st *af_env_module(void);
 
 void af_env_get_snapshot(dm_out af_env_snap_st *pstOut);
 void af_env_probe_now(void);

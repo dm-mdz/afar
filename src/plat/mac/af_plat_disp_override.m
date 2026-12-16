@@ -5,7 +5,7 @@
  *******************************************************************************
  */
 
-#include <dm.h>
+#include "base/af_rt.h"
 #include "plat/af_plat.h"
 #include "plat/af_objc_undef.h"
 
@@ -82,7 +82,7 @@ static int af__merge_override(NSData *oOld, uint32 u32Vendor, uint32 u32Model,
                                                   options:0 error:nil];
   if ((nil == *poNew) || ((*poNew).length > kAfOverrideMaxBytes))
   {
-    return DM_TOO_BIG;
+    return AF_ERR_TOO_BIG;
   }
   return DM_SUCCESS;
 }
@@ -131,7 +131,7 @@ static int af__authorize_override(NSString *oScript)
                                               oEscaped];
   if (atomic_load(&g_bAfQuitting))
   {
-    return DM_CANCELED;
+    return AF_ERR_CANCELED;
   }
   const char *apcArgv[] = {"/usr/bin/osascript", "-e", oExpr.UTF8String, NULL};
   char acOut[512];
@@ -148,9 +148,9 @@ static int af__authorize_override(NSString *oScript)
   }
   if (NULL != strstr(acOut, "(-128)"))
   {
-    return DM_CANCELED;
+    return AF_ERR_CANCELED;
   }
-  return (NULL != strstr(acOut, "AFAR_OVERRIDE_CHANGED")) ? DM_AGAIN : DM_IO;
+  return (NULL != strstr(acOut, "AFAR_OVERRIDE_CHANGED")) ? AF_ERR_AGAIN : DM_IO;
 }
 
 static NSData *af__read_override(uint32 u32Vendor, uint32 u32Model, int *piStatus)

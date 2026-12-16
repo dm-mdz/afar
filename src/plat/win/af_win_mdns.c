@@ -14,7 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define AF_WIN_MDNS_MEMTAG      DM_MEM_TAG_JSON
+#define AF_WIN_MDNS_MEMTAG      AF_TAG_JSON
 #define AF_WIN_MDNS_WAIT_MS     500u
 #define AF_WIN_MDNS_NAME_MAX    63u
 

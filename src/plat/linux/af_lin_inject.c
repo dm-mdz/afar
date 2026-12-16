@@ -11,6 +11,7 @@
 
 #include "af_lin_int.h"
 #include "af_direct_proto.h"
+#include <dm/diag.h>
 
 #include <libei.h>
 #include <linux/input-event-codes.h>
@@ -94,13 +95,8 @@ typedef struct af__lin_inj_state
 
 typedef struct af__lin_inj_diag
 {
-  _Atomic uint64 u64MouseEv;
-  _Atomic uint64 u64DragEv;
-  _Atomic uint64 u64ScrollEv;
-  _Atomic uint64 u64KeyEv;
-  _Atomic uint64 u64InjectFail;
-  _Atomic uint64 u64WarnNs;
-  _Atomic uint64 u64L3UntilNs;
+  dm_diag_u64_st u64MouseEv, u64DragEv, u64ScrollEv, u64KeyEv;
+  dm_diag_u64_st u64InjectFail, u64WarnNs, u64L3UntilNs;
 } af__lin_inj_diag_st;
 
 static af__lin_inj_state_st g_stInj = {
@@ -112,12 +108,9 @@ static af__lin_inj_diag_st g_stInjDiag;
 
 static void af__lin_inj_note_fail(dm_in const char *pcOp, dm_in bool_t bSessionActive)
 {
-  af_diag_inc(&g_stInjDiag.u64InjectFail);
-  if (bSessionActive && af_diag_warn_allow(&g_stInjDiag.u64WarnNs, AF_DIAG_SLOW_WARN_WIN_NS))
-  {
-    DM_LOG_WARN("lin_inject %s dropped (no active backend, fail=%llu)", pcOp,
-                (unsigned long long)af_diag_load(&g_stInjDiag.u64InjectFail));
-  }
+  dm_diag_inc(&g_stInjDiag.u64InjectFail);
+  if (bSessionActive && dm_diag_warn_allow(&g_stInjDiag.u64WarnNs, DM_DIAG_SLOW_WARN_WIN_NS))
+  { DM_LOG_WARN("lin_inject %s dropped (no active backend, fail=%llu)", pcOp, (unsigned long long)dm_diag_load(&g_stInjDiag.u64InjectFail)); }
 }
 
 /* ============================ libei 设备管理与事件泵线程 ============================ */
@@ -302,7 +295,7 @@ int af_lin_inject_bind_eis(dm_in int iEisFd, dm_in uint32 u32PwNodeId, dm_in boo
   {
     if (NULL != pstEi) { ei_unref(pstEi); }
     if (iDupFd >= 0) { (void)close(iDupFd); }
-    af_diag_inc(&g_stInjDiag.u64InjectFail);
+    dm_diag_inc(&g_stInjDiag.u64InjectFail);
     DM_LOG_WARN("lin_inject ei sender setup failed dup=%d", iDupFd);
     return (iDupFd < 0) ? DM_IO : ((NULL == pstEi) ? DM_ALLOC : DM_FAILD);
   }
@@ -319,13 +312,11 @@ int af_lin_inject_bind_eis(dm_in int iEisFd, dm_in uint32 u32PwNodeId, dm_in boo
     stTs.tv_sec += stTs.tv_nsec / 1000000000L;
     stTs.tv_nsec %= 1000000000L;
     if ((!g_stInj.bPtrAbsResumed) && (!g_stInj.bKbdResumed))
-    {
-      (void)pthread_cond_timedwait(&g_stInj.stReadyCond, &g_stInj.stEiLock, &stTs);
-    }
+    { (void)pthread_cond_timedwait(&g_stInj.stReadyCond, &g_stInj.stEiLock, &stTs); }
   }
   else
   {
-    af_diag_inc(&g_stInjDiag.u64InjectFail);
+    dm_diag_inc(&g_stInjDiag.u64InjectFail);
     DM_LOG_WARN("lin_inject pump thread create failed");
   }
   bAbsReady = g_stInj.bPtrAbsResumed;
@@ -393,9 +384,7 @@ void af_lin_inject_set_region(dm_in const af_rect_f_st *pstBounds)
   (void)pthread_mutex_lock(&g_stInj.stEiLock);
   g_stInj.stBounds = *pstBounds;
   if ((!g_stInj.bPumpStop) && g_stInj.bTouchResumed && (NULL != g_stInj.pstTouch))
-  {
-    pstTouch = ei_device_ref(g_stInj.pstTouch);
-  }
+  { pstTouch = ei_device_ref(g_stInj.pstTouch); }
   (void)pthread_mutex_unlock(&g_stInj.stEiLock);
   if (NULL != pstTouch) { (void)af_lin_touch_bind_device(pstTouch, pstBounds); ei_device_unref(pstTouch); }
 }
@@ -437,8 +426,8 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
   double dEiY = 0.0;
 
   if ((NULL == pstEv) || (pstEv->u8Kind > 3u)) { return; }
-  af_diag_inc(&g_stInjDiag.u64MouseEv);
-  if (3u == pstEv->u8Kind) { af_diag_inc(&g_stInjDiag.u64DragEv); }
+  dm_diag_inc(&g_stInjDiag.u64MouseEv);
+  if (3u == pstEv->u8Kind) { dm_diag_inc(&g_stInjDiag.u64DragEv); }
   u32Btn = (1u == pstEv->u8Btn) ? BTN_RIGHT : ((2u == pstEv->u8Btn) ? BTN_MIDDLE : BTN_LEFT);
   (void)pthread_mutex_lock(&g_stInj.stEiLock);
   bActive = g_stInj.bSessionActive;
@@ -482,18 +471,12 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
   {
     int iRc = af_lin_portal_notify_pointer_abs(u32NodeId, pstEv->dX, pstEv->dY);
     if ((DM_SUCCESS == iRc) && ((1u == pstEv->u8Kind) || (2u == pstEv->u8Kind)))
-    {
-      iRc = af_lin_portal_notify_pointer_btn((int32)u32Btn, (1u == pstEv->u8Kind) ? 1u : 0u);
-    }
+    { iRc = af_lin_portal_notify_pointer_btn((int32)u32Btn, (1u == pstEv->u8Kind) ? 1u : 0u); }
     bSent = (DM_SUCCESS == iRc) ? DM_TRUE : DM_FALSE;
   }
   if (!bSent) { af__lin_inj_note_fail("mouse", bActive); }
-  if (af_diag_l3_enabled(&g_stInjDiag.u64L3UntilNs) &&
-      ((1u == pstEv->u8Kind) || (2u == pstEv->u8Kind)))
-  {
-    DM_LOG_INFO("lin_inject L3 mouse kind=%u btn=%u pt=(%.1f,%.1f) sent=%d", (unsigned)pstEv->u8Kind,
-                (unsigned)pstEv->u8Btn, pstEv->dX, pstEv->dY, (int)bSent);
-  }
+  if (dm_diag_l3_enabled(&g_stInjDiag.u64L3UntilNs) && ((1u == pstEv->u8Kind) || (2u == pstEv->u8Kind)))
+  { DM_LOG_INFO("lin_inject L3 mouse kind=%u btn=%u pt=(%.1f,%.1f) sent=%d", (unsigned)pstEv->u8Kind, (unsigned)pstEv->u8Btn, pstEv->dX, pstEv->dY, (int)bSent); }
 }
 
 void af_plat_inject_scroll(dm_in int32 i32Dx, dm_in int32 i32Dy, dm_in uint64 u64Flags)
@@ -504,7 +487,7 @@ void af_plat_inject_scroll(dm_in int32 i32Dx, dm_in int32 i32Dy, dm_in uint64 u6
 
   (void)u64Flags;
   if ((0 == i32Dx) && (0 == i32Dy)) { return; }
-  af_diag_inc(&g_stInjDiag.u64ScrollEv);
+  dm_diag_inc(&g_stInjDiag.u64ScrollEv);
   (void)pthread_mutex_lock(&g_stInj.stEiLock);
   bActive = g_stInj.bSessionActive;
   if ((NULL != g_stInj.pstEi) && g_stInj.bScrollResumed && (NULL != g_stInj.pstScroll))
@@ -516,11 +499,7 @@ void af_plat_inject_scroll(dm_in int32 i32Dx, dm_in int32 i32Dy, dm_in uint64 u6
   else if (g_stInj.bFallbackDbus) { bUseDbus = DM_TRUE; }
   (void)pthread_mutex_unlock(&g_stInj.stEiLock);
   if (bUseDbus)
-  {
-    bSent = (DM_SUCCESS == af_lin_portal_notify_pointer_axis(-(double)i32Dx, -(double)i32Dy))
-                ? DM_TRUE
-                : DM_FALSE;
-  }
+  { bSent = (DM_SUCCESS == af_lin_portal_notify_pointer_axis(-(double)i32Dx, -(double)i32Dy)) ? DM_TRUE : DM_FALSE; }
   if (!bSent) { af__lin_inj_note_fail("scroll", bActive); }
 }
 
@@ -556,7 +535,7 @@ static void af__lin_send_key(dm_in int iEvKey, dm_in bool_t bDown)
   bool_t bActive = DM_FALSE;
 
   if (iEvKey <= 0) { return; }
-  af_diag_inc(&g_stInjDiag.u64KeyEv);
+  dm_diag_inc(&g_stInjDiag.u64KeyEv);
   (void)pthread_mutex_lock(&g_stInj.stEiLock);
   bActive = g_stInj.bSessionActive;
   if ((NULL != g_stInj.pstEi) && g_stInj.bKbdResumed && (NULL != g_stInj.pstKbd))
@@ -568,10 +547,7 @@ static void af__lin_send_key(dm_in int iEvKey, dm_in bool_t bDown)
   else if (g_stInj.bFallbackDbus) { bUseDbus = DM_TRUE; }
   (void)pthread_mutex_unlock(&g_stInj.stEiLock);
   if (bUseDbus)
-  {
-    bSent = (DM_SUCCESS == af_lin_portal_notify_keycode((int32)iEvKey, bDown ? 1u : 0u)) ? DM_TRUE
-                                                                                          : DM_FALSE;
-  }
+  { bSent = (DM_SUCCESS == af_lin_portal_notify_keycode((int32)iEvKey, bDown ? 1u : 0u)) ? DM_TRUE : DM_FALSE; }
   if (!bSent) { af__lin_inj_note_fail("key", bActive); }
 }
 
@@ -743,9 +719,7 @@ void af_plat_inject_unicode(dm_in const uint16 *pu16Units, dm_in size_t uCount)
 
     if ((u32Cp >= 0xD800u) && (u32Cp <= 0xDBFFu) && (i < uCount) &&
         (pu16Units[i] >= 0xDC00u) && (pu16Units[i] <= 0xDFFFu))
-    {
-      u32Cp = 0x10000u + (((u32Cp - 0xD800u) << 10) | ((uint32)pu16Units[i++] - 0xDC00u));
-    }
+    { u32Cp = 0x10000u + (((u32Cp - 0xD800u) << 10) | ((uint32)pu16Units[i++] - 0xDC00u)); }
     if ((u32Cp < 128u) && af__lin_ascii_to_evdev(u32Cp, &iKey, &bShift))
     {
       af__lin_tap_key(iKey, bShift);
@@ -755,7 +729,7 @@ void af_plat_inject_unicode(dm_in const uint16 *pu16Units, dm_in size_t uCount)
       xkb_keysym_t uSym = xkb_utf32_to_keysym(u32Cp);
       if ((XKB_KEY_NoSymbol != uSym) && (DM_SUCCESS == af_lin_portal_notify_keysym((int32)uSym, 1u)))
       {
-        af_diag_inc(&g_stInjDiag.u64KeyEv);
+        dm_diag_inc(&g_stInjDiag.u64KeyEv);
         (void)af_lin_portal_notify_keysym((int32)uSym, 0u);
         continue;
       }
@@ -772,29 +746,23 @@ void af_plat_input_diag_get(dm_out af_plat_input_diag_st *pstOut)
   if (NULL == pstOut) { return; }
   memset(pstOut, 0, sizeof(*pstOut));
   af_lin_touch_diag_get(&u64TouchEv, &u64TouchFail);
-  pstOut->u64MouseEv = af_diag_load(&g_stInjDiag.u64MouseEv);
-  pstOut->u64DragEv = af_diag_load(&g_stInjDiag.u64DragEv);
-  pstOut->u64ScrollEv = af_diag_load(&g_stInjDiag.u64ScrollEv);
-  pstOut->u64KeyEv = af_diag_load(&g_stInjDiag.u64KeyEv);
+  pstOut->u64MouseEv = dm_diag_load(&g_stInjDiag.u64MouseEv);
+  pstOut->u64DragEv = dm_diag_load(&g_stInjDiag.u64DragEv);
+  pstOut->u64ScrollEv = dm_diag_load(&g_stInjDiag.u64ScrollEv);
+  pstOut->u64KeyEv = dm_diag_load(&g_stInjDiag.u64KeyEv);
   pstOut->u64TouchEv = u64TouchEv;
-  pstOut->u64InjectFail = af_diag_load(&g_stInjDiag.u64InjectFail) + u64TouchFail;
-  pstOut->bTraceActive = af_diag_l3_enabled(&g_stInjDiag.u64L3UntilNs);
+  pstOut->u64InjectFail = dm_diag_load(&g_stInjDiag.u64InjectFail) + u64TouchFail;
+  pstOut->bTraceActive = dm_diag_l3_enabled(&g_stInjDiag.u64L3UntilNs);
 }
 
 int af_plat_trace_set(dm_in const char *pcTarget, dm_in uint32 u32Sec)
 {
-  uint32 u32Eff = (u32Sec > AF_DIAG_L3_MAX_SEC) ? AF_DIAG_L3_MAX_SEC : u32Sec;
-
-  if ((NULL == pcTarget) || (0 == strcmp(pcTarget, "off")))
-  {
-    u32Eff = 0u;
-  }
-  else if ((0 != strcmp(pcTarget, "all")) && (0 != strcmp(pcTarget, "input")) &&
-           (0 != strcmp(pcTarget, "lin_inject")))
-  {
-    return DM_INVALID;
-  }
-  af_diag_l3_arm(&g_stInjDiag.u64L3UntilNs, u32Eff);
+  bool_t bOff = ((NULL == pcTarget) || (0 == strcmp(pcTarget, "off"))) ? DM_TRUE : DM_FALSE;
+  uint32 u32Eff = bOff ? 0u : ((u32Sec > DM_DIAG_L3_MAX_SEC) ? DM_DIAG_L3_MAX_SEC : u32Sec);
+  if ((!bOff) && (0 != strcmp(pcTarget, "all")) && (0 != strcmp(pcTarget, "input")) &&
+      (0 != strcmp(pcTarget, "lin_inject")))
+  { return DM_INVALID; }
+  dm_diag_l3_arm(&g_stInjDiag.u64L3UntilNs, u32Eff);
   DM_LOG_INFO("lin_inject trace %s (%us)", (0u == u32Eff) ? "disabled" : "armed", (unsigned)u32Eff);
   return DM_SUCCESS;
 }

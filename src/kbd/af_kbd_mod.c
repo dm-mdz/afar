@@ -15,25 +15,21 @@
 #include "../af_store.h"
 #include "../auth/af_auth.h"
 
-#include <dm.h>
-#include <dm/event.h>
 #include "base/af_https_srv.h"
-#include <dm/json.h>
-#include <dm/link.h>
+#include "base/af_json.h"
+#include <dm.h>
 #include <dm/log.h>
-#include <dm/module.h>
-#include <dm/pool.h>
-#include <dm/timer.h>
+#include <dm/mem.h>
 #include <ctype.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define AF_KBD_LINK_TAKE_TMR DM_MOD_LINKID(AF_MOD_KBD, 0x02u)
-#define AF_KBD_LINK_TICK_TMR DM_MOD_LINKID(AF_MOD_KBD, 0x03u)
-#define AF_KBD_TAG_JOB       DM_MOD_MEMTAG(AF_MOD_KBD, 0u)
-#define AF_KBD_TAG_MAIN      DM_MOD_MEMTAG(AF_MOD_KBD, 1u)
+#define AF_KBD_LINK_TAKE_TMR AF_MOD_LINKID(AF_MOD_KBD, 0x02u)
+#define AF_KBD_LINK_TICK_TMR AF_MOD_LINKID(AF_MOD_KBD, 0x03u)
+#define AF_KBD_TAG_JOB       AF_MOD_MEMTAG(AF_MOD_KBD, 0u)
+#define AF_KBD_TAG_MAIN      AF_MOD_MEMTAG(AF_MOD_KBD, 1u)
 #define AF_KBD_TICK_MS       1000u
 #define AF_KBD_BT_SETTINGS   "x-apple.systempreferences:com.apple.BluetoothSettings"
 #define AF_KBD_DENIED_MSG    "请在系统设置 > 隐私与安全 > 蓝牙 中允许 Afar"
@@ -111,12 +107,6 @@ typedef struct af_kbd_ctx
 static af_kbd_ops_st g_stOps;
 static af_kbd_ctx_st g_stKbd;
 
-static const dm_err_entry_st g_astKbdErrs[] = {
-    {AF_ERR_BT_DENIED, "bluetooth permission denied"},
-    {AF_ERR_BT_BUSY, "bluetooth pairing already in progress"},
-    {0, NULL}
-};
-
 /* ============================ 平台钩子与通用辅助 ============================ */
 
 void af_kbd_set_ops(dm_in const af_kbd_ops_st *pstOps)
@@ -127,7 +117,7 @@ void af_kbd_set_ops(dm_in const af_kbd_ops_st *pstOps)
 
 static void af__kbd_stop_timer(dm_io uint32 *pu32Tmr)
 {
-  if (0u != *pu32Tmr) { (void)dm_timer_cancel(*pu32Tmr); *pu32Tmr = 0u; }
+  if (0u != *pu32Tmr) { (void)af_rt_timer_del(*pu32Tmr); *pu32Tmr = 0u; }
 }
 
 static void af__kbd_cancel_take(void)
@@ -140,7 +130,7 @@ static void af__kbd_cancel_take(void)
 
 static void af__kbd_emit_changed(void)
 {
-  if (!g_stKbd.bDraining) { (void)dm_event_publish(AF_EV_KBD_CHANGED, NULL, 0u); }
+  if (!g_stKbd.bDraining) { (void)af_rt_ev_pub(AF_EV_KBD_CHANGED, NULL, 0u); }
 }
 
 static af_bt_device_st *af__kbd_find_pair_found(dm_in const char *pcAddr)
@@ -209,7 +199,7 @@ static void af__kbd_drain_step(void)
   }
   iHold = g_stKbd.iDrainHold;
   g_stKbd.iDrainHold = 0;
-  if (iHold > 0) { dm_drain_release(iHold); }
+  if (iHold > 0) { af_rt_drain_release(iHold); }
 }
 
 static void af__kbd_on_drain_saved(dm_in int iErr, dm_io void *pvCtx)
@@ -252,7 +242,7 @@ static void af__kbd_on_connect_done(dm_in uint32 u32Gen, dm_in int iStatus, dm_i
   }
   if (AF_KBD_NOW_MS() >= g_stKbd.u64TakeDeadlineMs) { af__kbd_take_timeout(); return; }
   af__kbd_stop_timer(&g_stKbd.u32TakeTimer);
-  if (DM_SUCCESS != dm_timer_add(u32Step, 0u, AF_KBD_LINK_TAKE_TMR, (uint64)u32Gen, &g_stKbd.u32TakeTimer)) { g_stKbd.bTaking = DM_FALSE; }
+  if (DM_SUCCESS != af_rt_timer_add(u32Step, 0u, AF_KBD_LINK_TAKE_TMR, (uint64)u32Gen, &g_stKbd.u32TakeTimer)) { g_stKbd.bTaking = DM_FALSE; }
 }
 
 static void af__kbd_bt_after(dm_io void *pvArg, dm_in int iStatus)
@@ -310,7 +300,7 @@ static int af__kbd_submit_bt(dm_in bool_t bIsConnect, dm_in const char *pcAddr, 
   pstJ->stOps = g_stOps;
   AF_KBD_COPY(pstJ->acAddr, pcAddr);
   g_stKbd.u32InflightBt++;
-  iErr = dm_pool_submit(DM_LANE_HEAVY, af__kbd_bt_work, af__kbd_bt_after, pstJ);
+  iErr = af_rt_pool_submit(AF_LANE_HEAVY, af__kbd_bt_work, af__kbd_bt_after, pstJ);
   if (DM_SUCCESS != iErr) { g_stKbd.u32InflightBt--; dm_free_tag(pstJ); }
   return iErr;
 }
@@ -390,9 +380,8 @@ static void af__kbd_drive_tick(dm_in uint64 u64NowMs)
 
 /* ============================ 定时器、事件与配对回调 ============================ */
 
-static int af__kbd_on_take_timer(dm_io void *pvArg)
+static int af__kbd_on_take_timer(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
   g_stKbd.u32TakeTimer = 0u;
   if ((!g_stKbd.bTaking) || g_stKbd.bDraining || g_stKbd.bDirectActive ||
       atomic_load(&g_bAfQuitting) || (pstMsg->u64Tag != (uint64)g_stKbd.u32TakeGen)) { return DM_SUCCESS; }
@@ -401,12 +390,9 @@ static int af__kbd_on_take_timer(dm_io void *pvArg)
   else if (DM_SUCCESS != af__kbd_submit_bt(DM_TRUE, g_stKbd.acTakeAddr, g_stKbd.u32TakeGen)) { g_stKbd.bTaking = DM_FALSE; }
   return DM_SUCCESS;
 }
-
-static int af__kbd_on_tick_timer(dm_io void *pvArg) { (void)pvArg; if ((!g_stKbd.bDraining) && (!g_stKbd.bDirectActive)) { af__kbd_drive_tick(AF_KBD_NOW_MS()); } return DM_SUCCESS; }
-
-static int af__kbd_on_stream_ev(dm_io void *pvArg)
+static int af__kbd_on_tick_timer(dm_io af_rt_msg_st *pstMsg) { (void)pstMsg; if ((!g_stKbd.bDraining) && (!g_stKbd.bDirectActive)) { af__kbd_drive_tick(AF_KBD_NOW_MS()); } return DM_SUCCESS; }
+static int af__kbd_on_stream_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
   af_ev_stream_st stEv;
   if ((NULL == pstMsg) || (NULL == pstMsg->pu8Data) || (pstMsg->u32Len < sizeof(stEv))) { return DM_SUCCESS; }
   memcpy(&stEv, pstMsg->pu8Data, sizeof(stEv));
@@ -415,9 +401,8 @@ static int af__kbd_on_stream_ev(dm_io void *pvArg)
   return DM_SUCCESS;
 }
 
-static int af__kbd_on_sidecar_ev(dm_io void *pvArg)
+static int af__kbd_on_sidecar_ev(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
   af_ev_sidecar_st stEv;
   if (g_stKbd.bDraining || (NULL == pstMsg->pu8Data) || (pstMsg->u32Len < sizeof(stEv))) { return DM_SUCCESS; }
   memcpy(&stEv, pstMsg->pu8Data, sizeof(stEv));
@@ -455,9 +440,8 @@ static void af__kbd_pair_finish_done(dm_in const af_bt_pair_cb_msg_st *pstCb)
   (void)af_store_save_async(NULL, NULL);
 }
 
-static int af__kbd_on_pair_cb(dm_io void *pvArg)
+static int af__kbd_on_pair_cb(dm_io af_rt_msg_st *pstMsg)
 {
-  dm_link_msg_st *pstMsg = (dm_link_msg_st *)pvArg;
   af_bt_pair_cb_msg_st stCb;
   if ((NULL == pstMsg->pu8Data) || (pstMsg->u32Len < sizeof(stCb)) || (!g_stKbd.stPair.bActive)) { return DM_SUCCESS; }
   memcpy(&stCb, pstMsg->pu8Data, sizeof(stCb));
@@ -508,7 +492,7 @@ static void af__kbd_query_work(dm_io void *pvArg)
 
 static void af__kbd_reply_list(dm_in const af_kbd_query_job_st *pstJ)
 {
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc());
   yyjson_mut_val *pstArr = NULL;
   char *pcJson = NULL;
   size_t uLen = 0u;
@@ -529,9 +513,9 @@ static void af__kbd_reply_list(dm_in const af_kbd_query_job_st *pstJ)
     yyjson_mut_obj_add_bool(pstDoc, pstObj, "ble", pstD->bBle ? true : false);
     yyjson_mut_arr_add_val(pstArr, pstObj);
   }
-  pcJson = dm_json_write_mut(pstDoc, &uLen);
+  pcJson = af_json_write_mut(pstDoc, &uLen);
   yyjson_mut_doc_free(pstDoc);
-  if (NULL != pcJson) { af_https_send_ok(pstJ->u64ReplyId, pcJson); dm_json_free_str(pcJson); }
+  if (NULL != pcJson) { af_https_send_ok(pstJ->u64ReplyId, pcJson); af_json_free_str(pcJson); }
   else { af_https_send_err(pstJ->u64ReplyId, 500u, "internal", "序列化失败"); }
 }
 
@@ -575,7 +559,7 @@ static void af__kbd_submit_query(dm_in uint64 u64ReplyId, dm_in bool_t bIsSet, d
   pstJ->stOps = g_stOps;
   if (NULL != pcAddr) { AF_KBD_COPY(pstJ->acAddr, pcAddr); }
   g_stKbd.u32InflightQuery++;
-  if (DM_SUCCESS != dm_pool_submit(DM_LANE_DEFAULT, af__kbd_query_work, af__kbd_query_after, pstJ))
+  if (DM_SUCCESS != af_rt_pool_submit(AF_LANE_DEFAULT, af__kbd_query_work, af__kbd_query_after, pstJ))
   {
     g_stKbd.u32InflightQuery--;
     dm_free_tag(pstJ);
@@ -686,7 +670,7 @@ static void af__kbd_http_post_keyboard(dm_in const af_https_msg_st *pstMsg)
   int iErr = DM_SUCCESS;
   if (g_stKbd.bDraining) { af_https_send_err(pstMsg->u64ReplyId, 503u, "draining", "服务正在关闭"); return; }
   if (!af_auth_check_https(pstMsg, &stDev)) { return; }
-  pstDoc = dm_json_read((const char *)pstMsg->pu8Body, pstMsg->u32BodyLen, 65536u, &iErr);
+  pstDoc = af_json_read((const char *)pstMsg->pu8Body, pstMsg->u32BodyLen, 65536u, &iErr);
   if (NULL == pstDoc) { af_https_send_err(pstMsg->u64ReplyId, 400u, "bad_request", "请求 JSON 无效"); return; }
   pstRoot = yyjson_doc_get_root(pstDoc);
   pstAct = yyjson_is_obj(pstRoot) ? yyjson_obj_get(pstRoot, "action") : NULL;
@@ -734,17 +718,17 @@ static int af__kbd_init(void)
   dm_mem_tag_name(AF_KBD_TAG_JOB, "af_kbd_job");
   dm_mem_tag_name(AF_KBD_TAG_MAIN, "af_kbd_main");
   af_kbd_flow_init(&g_stKbd.stFlow, DM_FALSE, af_store_state()->bKeyboardTaken);
-  if (DM_SUCCESS != (iErr = dm_link_register_handler(AF_LINK_KBD_PAIR_CB, af__kbd_on_pair_cb, NULL, NULL))) { return iErr; }
-  if (DM_SUCCESS != (iErr = dm_link_register_handler(AF_KBD_LINK_TAKE_TMR, af__kbd_on_take_timer, NULL, NULL))) { return iErr; }
-  if (DM_SUCCESS != (iErr = dm_link_register_handler(AF_KBD_LINK_TICK_TMR, af__kbd_on_tick_timer, NULL, NULL))) { return iErr; }
-  if (DM_SUCCESS != (iErr = dm_event_subscribe(AF_EV_SIDECAR_CHANGED, af__kbd_on_sidecar_ev, NULL, NULL))) { return iErr; }
-  if (DM_SUCCESS != (iErr = dm_event_subscribe(AF_EV_STREAM_CHANGED, af__kbd_on_stream_ev, NULL, NULL))) { return iErr; }
+  if (DM_SUCCESS != (iErr = af_rt_queue_reg(AF_LINK_KBD_PAIR_CB, af__kbd_on_pair_cb))) { return iErr; }
+  if (DM_SUCCESS != (iErr = af_rt_queue_reg(AF_KBD_LINK_TAKE_TMR, af__kbd_on_take_timer))) { return iErr; }
+  if (DM_SUCCESS != (iErr = af_rt_queue_reg(AF_KBD_LINK_TICK_TMR, af__kbd_on_tick_timer))) { return iErr; }
+  if (DM_SUCCESS != (iErr = af_rt_ev_sub(AF_EV_SIDECAR_CHANGED, af__kbd_on_sidecar_ev))) { return iErr; }
+  if (DM_SUCCESS != (iErr = af_rt_ev_sub(AF_EV_STREAM_CHANGED, af__kbd_on_stream_ev))) { return iErr; }
   if (DM_SUCCESS != (iErr = af_https_route_exact("GET", "/keyboards", af__kbd_http_get_keyboards))) { return iErr; }
   if (DM_SUCCESS != (iErr = af_https_route_exact("POST", "/keyboard", af__kbd_http_post_keyboard))) { return iErr; }
-  return dm_timer_add(AF_KBD_TICK_MS, AF_KBD_TICK_MS, AF_KBD_LINK_TICK_TMR, 0u, &g_stKbd.u32TickTimer);
+  return af_rt_timer_add(AF_KBD_TICK_MS, AF_KBD_TICK_MS, AF_KBD_LINK_TICK_TMR, 0u, &g_stKbd.u32TickTimer);
 }
 
-static void af__kbd_drain(dm_io dm_drain_st *pstDrain)
+static void af__kbd_drain(dm_io af_rt_drain_st *pstDrain)
 {
   bool_t bNeedDisc = DM_FALSE;
   char acDiscAddr[32] = {0};
@@ -771,7 +755,7 @@ static void af__kbd_drain(dm_io dm_drain_st *pstDrain)
   }
   if ((g_stKbd.u32InflightBt > 0u) || (g_stKbd.u32InflightQuery > 0u) || bNeedDisc || g_stKbd.bDrainSaveInflight)
   {
-    int iHold = dm_drain_hold(pstDrain);
+    int iHold = af_rt_drain_hold(pstDrain);
     if (iHold > 0)
     {
       g_stKbd.iDrainHold = iHold;
@@ -785,10 +769,10 @@ static void af__kbd_drain(dm_io dm_drain_st *pstDrain)
 static void af__kbd_fini(void)
 {
   af__kbd_cancel_take(); af__kbd_stop_timer(&g_stKbd.u32TickTimer);
-  (void)dm_event_unsubscribe(AF_EV_STREAM_CHANGED, af__kbd_on_stream_ev);
-  (void)dm_event_unsubscribe(AF_EV_SIDECAR_CHANGED, af__kbd_on_sidecar_ev);
+  (void)af_rt_ev_unsub(AF_EV_STREAM_CHANGED, af__kbd_on_stream_ev);
+  (void)af_rt_ev_unsub(AF_EV_SIDECAR_CHANGED, af__kbd_on_sidecar_ev);
   memset(&g_stKbd, 0, sizeof(g_stKbd));
 }
-const dm_module_st g_stAfKbdMod = {.u16ModID = AF_MOD_KBD, .pcName = "af_kbd", .pfInit = af__kbd_init,
-                                   .pfDrain = af__kbd_drain, .pfFini = af__kbd_fini, .pastErrMap = g_astKbdErrs};
-const dm_module_st *af_kbd_module(void) { return &g_stAfKbdMod; }
+const af_rt_module_st g_stAfKbdMod = {.u16ModID = AF_MOD_KBD, .pcName = "af_kbd", .pfInit = af__kbd_init,
+                                      .pfDrain = af__kbd_drain, .pfFini = af__kbd_fini};
+const af_rt_module_st *af_kbd_module(void) { return &g_stAfKbdMod; }

@@ -79,7 +79,7 @@ int af_setup_sh_quote(dm_in const char *pcStr, dm_out char *pcBuf, dm_in size_t 
     {
       if ((uPos + 4u) >= uCap)
       {
-        return DM_TOO_BIG;
+        return AF_ERR_TOO_BIG;
       }
       pcBuf[uPos++] = '\'';
       pcBuf[uPos++] = '\\';
@@ -90,14 +90,14 @@ int af_setup_sh_quote(dm_in const char *pcStr, dm_out char *pcBuf, dm_in size_t 
     {
       if ((uPos + 1u) >= uCap)
       {
-        return DM_TOO_BIG;
+        return AF_ERR_TOO_BIG;
       }
       pcBuf[uPos++] = *pcP;
     }
   }
   if ((uPos + 1u) >= uCap)
   {
-    return DM_TOO_BIG;
+    return AF_ERR_TOO_BIG;
   }
   pcBuf[uPos++] = '\'';
   pcBuf[uPos] = '\0';
@@ -141,7 +141,7 @@ int af_setup_applescript_str(dm_in const char *pcStr, dm_out char *pcBuf, dm_in 
     {
       if ((uPos + 2u) >= uCap)
       {
-        return DM_TOO_BIG;
+        return AF_ERR_TOO_BIG;
       }
       pcBuf[uPos++] = '\\';
       pcBuf[uPos++] = cEsc;
@@ -150,14 +150,14 @@ int af_setup_applescript_str(dm_in const char *pcStr, dm_out char *pcBuf, dm_in 
     {
       if ((uPos + 1u) >= uCap)
       {
-        return DM_TOO_BIG;
+        return AF_ERR_TOO_BIG;
       }
       pcBuf[uPos++] = *pcP;
     }
   }
   if ((uPos + 1u) >= uCap)
   {
-    return DM_TOO_BIG;
+    return AF_ERR_TOO_BIG;
   }
   pcBuf[uPos++] = '"';
   pcBuf[uPos] = '\0';
@@ -175,7 +175,7 @@ int af_setup_build_one_script(dm_in const char *pcExePath, dm_out char *pcBuf, d
   }
   if (DM_SUCCESS != af_setup_sh_quote(pcExePath, acQuoted, sizeof(acQuoted)))
   {
-    return DM_TOO_BIG;
+    return AF_ERR_TOO_BIG;
   }
   iN = snprintf(
       pcBuf, uCap,
@@ -192,7 +192,7 @@ int af_setup_build_one_script(dm_in const char *pcExePath, dm_out char *pcBuf, d
       acQuoted, acQuoted);
   if ((iN <= 0) || ((size_t)iN >= uCap))
   {
-    return DM_TOO_BIG;
+    return AF_ERR_TOO_BIG;
   }
   return DM_SUCCESS;
 }
@@ -214,7 +214,7 @@ int af_setup_build_ssh_script(dm_out char *pcBuf, dm_in size_t uCap)
   }
   if (uLen >= uCap)
   {
-    return DM_TOO_BIG;
+    return AF_ERR_TOO_BIG;
   }
   memcpy(pcBuf, acScript, uLen + 1u);
   return DM_SUCCESS;

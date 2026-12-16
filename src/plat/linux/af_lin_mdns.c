@@ -277,7 +277,7 @@ int af_plat_bonjour_start(dm_in const char *pcName, dm_in uint16 u16Port)
   }
   af_plat_bonjour_stop();
 
-  pstCtx = (af__lin_mdns_ctx_st *)dm_calloc_tag(1u, sizeof(*pstCtx), DM_MEM_TAG_SOCK);
+  pstCtx = (af__lin_mdns_ctx_st *)dm_calloc_tag(1u, sizeof(*pstCtx), AF_TAG_SOCK);
   if (NULL == pstCtx)
   {
     return DM_ALLOC;

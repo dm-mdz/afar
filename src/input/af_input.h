@@ -9,8 +9,7 @@
 #ifndef AF_INPUT_H
 #define AF_INPUT_H
 
-#include <dm/module.h>
-#include <dm/type.h>
+#include "base/af_rt.h"
 #include "../af_events.h"
 #include "../plat/af_plat.h"
 
@@ -45,8 +44,8 @@ typedef struct af_input_ops
   uint32 u32SecPollMs;    /* 0 = 默认 500ms */
 } af_input_ops_st;
 
-extern const dm_module_st g_stAfInputMod;
-const dm_module_st *af_input_module(void);
+extern const af_rt_module_st g_stAfInputMod;
+const af_rt_module_st *af_input_module(void);
 
 void af_input_set_ops(dm_in const af_input_ops_st *pstOps);
 int af_input_start(dm_in const af_input_start_req_st *pstReq, dm_out uint16 *pu16InputPort);

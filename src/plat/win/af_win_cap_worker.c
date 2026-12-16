@@ -10,7 +10,6 @@
 #define DM_LOG_MOD "win_cap_worker"
 
 #include "af_win_int.h"
-#include <dm/module.h>
 #include "af_modules.h"
 
 #include <d3d11.h>

@@ -22,7 +22,7 @@ typedef struct af__ses_disp_ctx
 
 static char *af__disp_snap_to_http_json(dm_in const af_layout_snap_st *pstSnap)
 {
-  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(dm_json_alc());
+  yyjson_mut_doc *pstDoc = yyjson_mut_doc_new(af_json_alc());
   yyjson_mut_val *pstRoot = NULL;
   yyjson_mut_val *pstArr = NULL;
   char *pcJson = NULL;
@@ -55,7 +55,7 @@ static char *af__disp_snap_to_http_json(dm_in const af_layout_snap_st *pstSnap)
     yyjson_mut_arr_add_val(pstArr, pstO);
   }
   yyjson_mut_obj_add_val(pstDoc, pstRoot, "displays", pstArr);
-  pcJson = yyjson_mut_write_opts(pstDoc, 0, dm_json_alc(), NULL, NULL);
+  pcJson = af_json_write_mut(pstDoc, NULL);
   yyjson_mut_doc_free(pstDoc);
   return pcJson;
 }
@@ -74,7 +74,7 @@ static void af__ses_disp_send_err(dm_in uint64 u64ReplyId, dm_in int iStatus)
   {
     af_https_send_err(u64ReplyId, 409u, "layout_busy", "显示调整进行中，请稍候重试");
   }
-  else if (DM_SHUTTING_DOWN == iStatus)
+  else if (AF_ERR_SHUTTING_DOWN == iStatus)
   {
     af_https_send_err(u64ReplyId, 503u, "draining", "服务正在关闭");
   }
@@ -235,7 +235,7 @@ static void af__ses_disp_apply_cb(dm_in int iStatus, dm_in const af_layout_snap_
     if (NULL != pcJson)
     {
       af_https_send_ok(u64Rid, pcJson);
-      dm_free_tag(pcJson);
+      af_json_free_str(pcJson);
       return;
     }
     af_https_send_err(u64Rid, 500u, "internal", "序列化响应失败");
@@ -262,7 +262,7 @@ static void af__on_get_displays(dm_in const af_https_msg_st *pstMsg)
     return;
   }
   af_https_send_ok(pstMsg->u64ReplyId, pcJson);
-  dm_free_tag(pcJson);
+  af_json_free_str(pcJson);
 }
 
 static void af__on_post_displays_layout(dm_in const af_https_msg_st *pstMsg)

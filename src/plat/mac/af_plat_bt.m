@@ -7,8 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm.h>
-#include <dm/link.h>
+#include "base/af_rt.h"
 #include "plat/af_plat.h"
 #include "plat/af_objc_undef.h"
 
@@ -30,7 +29,7 @@
 {
   if (0u != self.cbLinkID)
   {
-    (void)dm_queue_post_async(self.cbLinkID, pstMsg, (uint32)sizeof(*pstMsg));
+    (void)af_rt_post_async(self.cbLinkID, pstMsg, (uint32)sizeof(*pstMsg));
   }
 }
 

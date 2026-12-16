@@ -7,8 +7,7 @@
  ******************************************************************************
  */
 
-#include <dm/link.h>
-#include <dm/module.h>
+#include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_ui_ipc.h"
 #include "plat/af_plat.h"
@@ -40,7 +39,7 @@ static void af__arr_post_cmd(dm_in const char *pcJson)
   {
     return;
   }
-  (void)dm_queue_post_async(AF_LINK_DISP_LAYOUT_MSG, pcJson, (uint32)strlen(pcJson));
+  (void)af_rt_post_async(AF_LINK_DISP_LAYOUT_MSG, pcJson, (uint32)strlen(pcJson));
 }
 
 static void af__arr_eval_js(dm_in const char *pcJs)

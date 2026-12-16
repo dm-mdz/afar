@@ -603,7 +603,7 @@ static int af__portal_open_xdg(dm_in GDBusConnection *pstBus, dm_io GMainContext
   iRc = af__xdg_prepare(pstBus, pstCtx, pstCancel, u32SrcTypes, bNoCursor, acSavedTok, acSess);
   if (DM_SUCCESS != iRc)
   {
-    dm_secure_zero(acSavedTok, sizeof(acSavedTok));
+    dm_mem_zeroize(acSavedTok, sizeof(acSavedTok));
     af__xdg_close_session(pstBus, acSess);
     DM_LOG_WARN("XDG portal prepare failed src=%u rc=%d", (unsigned)u32SrcTypes, iRc);
     return iRc;
@@ -615,13 +615,13 @@ static int af__portal_open_xdg(dm_in GDBusConnection *pstBus, dm_io GMainContext
   if ((DM_SUCCESS != iRc) || (0u != u32Code))
   {
     if (('\0' != acSavedTok[0]) && ('\0' != acTokPath[0])) { af_lin_portal_token_clear(acTokPath); }
-    dm_secure_zero(acSavedTok, sizeof(acSavedTok));
+    dm_mem_zeroize(acSavedTok, sizeof(acSavedTok));
     if (NULL != pstRes) { g_variant_unref(pstRes); }
     af__xdg_close_session(pstBus, acSess);
     DM_LOG_WARN("XDG portal Start failed rc=%d resp=%u", iRc, (unsigned)u32Code);
     return AF_ERR_PERM_SC;
   }
-  dm_secure_zero(acSavedTok, sizeof(acSavedTok));
+  dm_mem_zeroize(acSavedTok, sizeof(acSavedTok));
   if (bClipReq)
   {
     gboolean bEn = TRUE;

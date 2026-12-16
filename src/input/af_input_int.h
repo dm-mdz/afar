@@ -11,24 +11,16 @@
 
 #include <dm.h>
 #include <dm/crypto.h>
-#include <dm/event.h>
-#include <dm/fs.h>
-#include <dm/link.h>
+#include <dm/diag.h>
 #include <dm/log.h>
-#include <dm/loop.h>
 #include <dm/mem.h>
-#include <dm/module.h>
-#include <dm/sock.h>
-#include <dm/thread.h>
-#include <dm/timer.h>
 
 #include "af_direct_proto.h"
 #include "af_events.h"
 #include "af_modules.h"
-#include "base/af_diag.h"
+#include "base/af_rt.h"
 #include "input/af_input.h"
 
-#include <mbedtls/chachapoly.h>
 #include <stdatomic.h>
 
 #ifdef __cplusplus
@@ -132,10 +124,13 @@ typedef struct af_inj_ctx
   _Atomic uint32 u32Head;
   _Atomic uint32 u32Tail;
   _Atomic bool_t bPendingReleaseAll;
-  dm_mutex_st *pstWakeMtx;
-  dm_cond_st *pstWakeCond;
+  dm_mutex_t stWakeMtx;
+  dm_cond_t stWakeCond;
+  dm_thread_t stThread;
+  bool_t bWakeMtxInited;
+  bool_t bWakeCondInited;
+  bool_t bThreadStarted;
   bool_t bStop;
-  dm_thread_st *pstThread;
   /* T_core -> T_inject 同步屏障。0 拒收输入，每次恢复换代，丢弃环里的旧操作。 */
   _Atomic uint64 u64AcceptEpoch;
   uint64 u64NextEpoch;
@@ -155,9 +150,9 @@ typedef struct af_inj_ctx
   bool_t bPencilProx;
   uint64 u64ModFlags;
   uint64 u64LastScrollCheckNs;
-  _Atomic uint64 u64SpscFull;
-  _Atomic uint64 u64EpochDrop;
-  _Atomic uint64 u64DispatchEv;
+  dm_diag_u64_st u64SpscFull;
+  dm_diag_u64_st u64EpochDrop;
+  dm_diag_u64_st u64DispatchEv;
 } af_inj_ctx_st;
 
 struct af__in_boot;
@@ -177,28 +172,34 @@ typedef struct af_input_sess
   af_input_ops_st stOps;
 
   /* 密码学与协议状态（仅 T_input 独占访问） */
-  mbedtls_chachapoly_context stRxAead;
-  mbedtls_chachapoly_context stTxAead;
   bool_t bAeadReady;
   af_dp_replay_t stReplay;
   af_dp_cum_state_t stCum;
   af_dp_rx_dedup_t stDedup;
-  dm_sockaddr_st stPeerAddr;
+  struct sockaddr_storage stPeerAddr;
+  uint8 au8RxScratch[AF_DP_UDP_MTU_MAX + 64u];
   bool_t bHasPeer;
   uint64 u64M2iSeq;
   uint32 u32M2iEvSeq;
   uint64 u64LastIdrNs;
 
   /* T_input 独立循环与句柄（遵循 AUD-V21-P1-10） */
-  dm_thread_st *pstInputThread;
-  dm_loop_st *pstLoop;
-  dm_async_st *pstAsync;
-  dm_loop_timer_st *pstWdTmr;
-  dm_udp_st *pstUdp;
+  dm_thread_t stInputThread;
+  dm_loop_st stLoop;
+  dm_async_st stAsync;
+  dm_timer_st stWdTmr;
+  dm_udp_st stUdp;
+  bool_t bInputThreadStarted;
+  bool_t bLoopInited;
+  bool_t bAsyncInited;
+  bool_t bAsyncArmed;
+  bool_t bWdTmrInited;
+  bool_t bUdpInited;
   struct af__in_boot *pstBoot;
 
-  /* T_core -> T_input 控制信箱（pstCtlMtx 串行化 dm_async_send 与停机 close，UDP 热路径零锁） */
-  dm_mutex_st *pstCtlMtx;
+  /* T_core -> T_input 控制信箱（stCtlMtx 串行化 dm_async_send 与停机 close，UDP 热路径零锁） */
+  dm_mutex_t stCtlMtx;
+  bool_t bCtlMtxInited;
   bool_t bStopInput;
   _Atomic bool_t bDispUpdPending;
   _Atomic uint32 u32PendingDispId;
@@ -209,12 +210,12 @@ typedef struct af_input_sess
   bool_t bLastSecInput;
 
   /* AF-094 L1 无锁诊断计数与 L2 限流时间戳 */
-  _Atomic uint64 u64UdpRxPkts;
-  _Atomic uint64 u64AeadFail;
-  _Atomic uint64 u64ReplayDrop;
-  _Atomic uint64 u64IdrReq;
-  _Atomic uint64 u64WdTrig;
-  _Atomic uint64 u64WarnNs;
+  dm_diag_u64_st u64UdpRxPkts;
+  dm_diag_u64_st u64AeadFail;
+  dm_diag_u64_st u64ReplayDrop;
+  dm_diag_u64_st u64IdrReq;
+  dm_diag_u64_st u64WdTrig;
+  dm_diag_u64_st u64WarnNs;
 
   /* T_inject 无锁 SPSC 环与消费者 */
   af_inj_ctx_st stInj;
@@ -234,9 +235,10 @@ typedef struct af_input_diag_snap
   bool_t bTraceActive;
 } af_input_diag_snap_st;
 
-extern _Atomic uint64 g_u64AfInTraceUntilNs;
+extern dm_diag_u64_st g_u64AfInTraceUntilNs;
 
 /* T_input UDP 双栈绑定与加密下行辅函数（供 W1 拆入 af_input_udp.c） */
+void af__in_copy_addr(dm_out struct sockaddr_storage *pstDst, dm_in const struct sockaddr *pstSrc);
 void af__in_send_m2i_pkt(dm_io af_input_sess_st *pstS, dm_in const af_dp_in_pkt_t *pstPkt);
 void af__in_attach_sec_ev(dm_io af_input_sess_st *pstS, dm_io af_dp_in_pkt_t *pstPkt,
                           dm_in bool_t bActive);
