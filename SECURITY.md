@@ -1,6 +1,6 @@
 # 安全架构与漏洞报告 / Security Architecture & Vulnerability Reporting
 
-最后更新：2026 年 12 月 14 日（v0.6.3） · Last updated: December 14, 2026 (v0.6.3)
+最后更新：2026 年 12 月 15 日（v0.6.4） · Last updated: December 15, 2026 (v0.6.4)
 
 ## 报告安全问题 / Reporting Security Issues
 
@@ -12,9 +12,9 @@
 
 ---
 
-## v0.6.3 安全与加密模型（中文）
+## v0.6.4 安全与加密模型（中文）
 
-Afar 仅在本地局域网或 USB-C 直连内工作，零云端中转、零落盘录像与录音。v0.6.3 覆盖 **macOS、Windows 与 Linux 三端宿主机**，将 HTTPS 控制面、UDP 视频流、UDP 输入控制面与 UDP 双向音频通道按信道、方向与密钥严格隔离：
+Afar 仅在本地局域网或 USB-C 直连内工作，零云端中转、零落盘录像与录音。v0.6.4 覆盖 **macOS、Windows 与 Linux 三端宿主机**，将 HTTPS 控制面、UDP 视频流、UDP 输入控制面与 UDP 双向音频通道按信道、方向与密钥严格隔离：
 
 1. **HTTPS 控制面（独立线程 + 证书钉扎 + 内存擦零）**
    - 宿主端（macOS / Windows / Linux）由独立 `T_https` 线程运行内嵌 mbedTLS TLS 1.3（向下兼容已配对旧客户端的 TLS 1.2），仅使用本机生成的自签叶证书，通过局域网 Bonjour / mDNS `_afar._tcp`（或 USB-C 直连）发现。
@@ -58,9 +58,9 @@ Afar 仅在本地局域网或 USB-C 直连内工作，零云端中转、零落�
 
 ---
 
-## v0.6.3 Security & Encryption Model (English)
+## v0.6.4 Security & Encryption Model (English)
 
-Afar operates strictly over your local network or USB-C direct link with zero cloud relays and zero on-disk audio/video recording. In v0.6.3, **macOS, Windows, and Linux host agents** cryptographically isolate the HTTPS control plane, UDP video stream, UDP input/control channel, and UDP bidirectional audio channel:
+Afar operates strictly over your local network or USB-C direct link with zero cloud relays and zero on-disk audio/video recording. In v0.6.4, **macOS, Windows, and Linux host agents** cryptographically isolate the HTTPS control plane, UDP video stream, UDP input/control channel, and UDP bidirectional audio channel:
 
 1. **HTTPS Control Plane (Dedicated Thread + Cert Pinning + Zero-on-Free)**
    - Host agents (macOS, Windows & Linux) run an isolated `T_https` thread powered by vendored mbedTLS TLS 1.3 (preserving TLS 1.2 compatibility for already-paired legacy clients) with a local self-signed leaf certificate discovered via Bonjour / mDNS `_afar._tcp` (or USB-C direct).

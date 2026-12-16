@@ -16,7 +16,7 @@ extern "C"
 {
 #endif
 
-#define AF_VERSION             "0.6.3"
+#define AF_VERSION             "0.6.4"
 #define AF_DEFAULT_PORT        47911u
 #define AF_DEFAULT_BITRATE_BPS 12000000u
 

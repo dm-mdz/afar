@@ -1,4 +1,4 @@
-# Afar · Host 端（macOS / Windows / Linux · v0.6.3）
+# Afar · Host 端（macOS / Windows / Linux · v0.6.4）
 
 <p align="center">
   <strong>让吃灰的 iPad，1 分钟变成你的 Mac + Windows + Linux 超低延迟触控副屏与无线麦克风</strong><br>
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/showcase.png" alt="Afar 0.6.3 Real iPad UI — Wireless 60fps HEVC touch display & 48kHz wireless mic for macOS, Windows, and Linux" width="800">
+  <img src="assets/showcase.png" alt="Afar 0.6.4 Real iPad UI — Wireless 60fps HEVC touch display & 48kHz wireless mic for macOS, Windows, and Linux" width="800">
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@
 
 ### 3 步 1 分钟上手
 
-1. **装电脑端**：在 [Releases](../../releases) 下载对应的 **macOS 安装包（已公证 `Afar-0.6.3.dmg`）**、**Windows 安装包** 或 **Linux `.deb` 安装包（Ubuntu Wayland）** 并运行；
+1. **装电脑端**：在 [Releases](../../releases) 下载对应的 **macOS 安装包（Developer ID 签名 `Afar-0.6.4.dmg`）**、**Windows 安装包** 或 **Linux `.deb` 安装包（Ubuntu Wayland）** 并运行；
 2. **装 iPad 端**：在 [App Store](https://apps.apple.com/app/id6834720178) 免费下载 **Afar**；
 3. **点一下开用**：同一 Wi-Fi 或插一根 USB-C 线，在 iPad 上输入一次性配对码，**1 秒连接变成触控副屏**。
 
@@ -35,9 +35,9 @@
   <img src="assets/hero.jpg" alt="Steer your Mac, Windows, and Linux desktop wirelessly from bed with an iPad and voice input" width="760">
 </p>
 
-### 为什么选 Afar v0.6.3？（一表看懂差距）
+### 为什么选 Afar v0.6.4？（一表看懂差距）
 
-| 能力 | **Afar v0.6.3（完全免费）** | Apple 原生随航（Sidecar） | 商业副屏软件（Duet / Luna 等） |
+| 能力 | **Afar v0.6.4（完全免费）** | Apple 原生随航（Sidecar） | 商业副屏软件（Duet / Luna 等） |
 |---|---|---|---|
 | 费用与订阅 | **完全免费、无广告、无内购** | 免费（仅限苹果生态） | 买断昂贵或按年付费订阅 |
 | 支持电脑系统 | **macOS + Windows + Linux 三端通吃** | 仅 macOS | 部分跨平台（高阶功能多收费） |
@@ -47,25 +47,18 @@
 | 专业画板（原生随航） | **支持（Mac 端一键热切换原生随航）** | 原生支持 | 不支持 |
 | 开源与隐私透明 | **三端宿主与虚拟驱动 Apache-2.0 开源，零云端** | 闭源 | 闭源 |
 
-### v0.6.3 重磅升级亮点
+### v0.6.4 重磅升级亮点
 
-- **一台 iPad 同时掌控 Mac + Windows + Linux（三端多机秒切）**：
-  - 全面覆盖 **macOS**、**Windows 10/11** 与 **Linux（Ubuntu Wayland）** 原生宿主，统一交互体验；多台电脑在 iPad 首页一键直连、串流中 HUD 直接秒切，不用反复拔线配对。
-- **不接显示器也能直接当主屏（三端虚拟屏 + 可视化摆位）**：
-  - **macOS**：内置 HiDPI 虚拟屏、防休眠、镜像/扩展无缝切换与插回外接屏自动恢复。
-  - **Windows**：自研并开源纯用户态虚拟显示驱动 **`AfarVDD`**（`driver/win/AfarVDD/`，UMDF2 + IddCx），支持多分辨率/高刷扩展屏、跨显卡镜像与可视化拖拽排布屏幕位置。
-  - **Linux**：基于 Wayland（`xdg-desktop-portal` + PipeWire）原生提供虚拟扩展屏、镜像/扩展切换与可视化多屏排布，无需额外 HDMI 欺骗器。
-- **实测级低延迟 + 超轻资源开销**：
-  - `2360×1640@60fps` 原生 iPad 满屏硬件 HEVC 编码（macOS `ScreenCaptureKit + VideoToolbox` / Windows `DXGI + Media Foundation` / Linux `PipeWire + NVENC / VA-API`）。
-  - 实测主机编码延迟约 **`10–14 ms`**，USB-C 端到端约 **`20–30 ms`**（5GHz Wi-Fi 约 **`25–38 ms`**）；活跃串流下整机 CPU 占用不到 **`1%`**，静态画面 GPU 近乎 **`0%`**，笔记本不发热、风扇不狂转。
-- **双向 48kHz 加密音麦（iPad 变身电脑无线麦克风）**：
-  - **听电脑声音**：低延迟 Opus 加密推流 + 静音省带宽，看剧刷课不断音。
-  - **用 iPad 当麦克风（默认关闭、按需开启）**：开会、语音输入、和 AI 对话不用再戴领夹麦！macOS 走自研零 kext 纯用户态 `AfarMicDriver`；Windows 经 WASAPI 精准桥接官方虚拟声卡（如 VB-CABLE），绝不误走物理扬声器；Linux 原生通过 **PipeWire** 暴露虚拟麦克风节点，免装第三方声卡驱动。
-- **像原生平板一样好用的桌面触控体验**：
-  - **Windows & Linux 原生 10 指多点触控**：Windows 系统级多指注入 + Linux Wayland `libei` 原生多点触控与键鼠输入，支持任意上下左右多屏摆位坐标不偏移。
-  - **Mac 空间语义分流 + 拖动穿透与边框磁吸缩放**：独创窗口四边 `22pt` 外扩磁吸抓手与标题栏直拖，v0.6.3 进一步修复复杂应用窗口拖动穿透与缩放边界问题，连 Chrome / Electron 重型窗口也能像原生应用一样单指拉边调大小，正文滑屏自带 60Hz 丝滑惯性。
-  - **全仓 DFX 可观测诊断与三端稳定性加固**：统一 macOS / Windows / Linux 三端结构化运行诊断、链路丢包/延迟统计与异常自愈保护，长时串流与跨机切换更稳、排障更快。
-  - **全套高频办公细节**：iPad 悬浮快捷胶囊（`Cmd/Ctrl` 组合键 + 退格等）、截图与文字剪贴板互传、HUD 电量一键固定常显、Apple Pencil 压感悬停、零蓝牙全输入并发，以及 Mac 端一键切换原生随航「画板模式」。
+- **Mac 画质对标原生随航（HEVC 4:4:4 + Full Range sRGB）**：
+  - Apple Silicon 专属码率档（Wi-Fi 最高 36 Mbps、有线 40 Mbps）、静态低 QP 防掉帧策略、Full Range 4:2:0 + sRGB 色彩标记，并消除静态画面微脏区误触发（空载 CPU < 0.2%），文字锐利度与色彩观感全面逼近原生随航。
+- **Mac 触控零卡键与单指滑屏手感**：
+  - 彻底修复双指缩放连发偶发卡死 `Command` 键；恢复单指正文 60Hz 丝滑惯性滚动，并兼顾标题栏直拖、`22pt` 窗口边框磁吸缩放、三击选段与双击拖选词。
+- **底层统一升级至 DM v3.5.1 & 统一 CMake 构建**：
+  - 三端宿主统一切换 `DM v3.5.1` 跨平台基础库与统一 CMake 工程，移除历史 Makefile 与冗余平台封装，代码更精简、构建更一致。
+- **一台 iPad 同时掌控 Mac + Windows + Linux（三端多机秒切 + 虚拟屏）**：
+  - 全面覆盖 **macOS**、**Windows 10/11** 与 **Linux（Ubuntu Wayland）** 原生宿主，支持内置 HiDPI 虚拟屏、Windows 开源用户态驱动 **`AfarVDD`**（`driver/win/AfarVDD/`，UMDF2 + IddCx）及 Linux Wayland 虚拟扩展屏，不接显示器也能直接当主屏并可视化摆位。
+- **双向 48kHz 加密音麦 + 全套高频办公细节**：
+  - 低延迟 Opus 双向加密音频（支持把 iPad 变身 Mac `AfarMicDriver` / Windows WASAPI 虚拟声卡 / Linux PipeWire 无线麦克风）；Windows & Linux 原生 10 指多点触控、iPad 悬浮快捷胶囊、图文剪贴板互传、Apple Pencil 压感悬停，以及 Mac 端一键热切原生随航「画板模式」。
 
 ### 适合哪些人立刻用起来？
 
@@ -76,7 +69,7 @@
 
 ### 仓库内容与设备要求
 
-本仓库包含 Afar `0.6.3` 的 **macOS + Windows + Linux 三端被控宿主常驻程序**（纯 C11 核心 + 轻量原生平台层，Apache-2.0 开源）、配套开源虚拟驱动（`driver/mac/AfarMicDriver/`、`driver/win/AfarVDD/`）、Linux `.deb` 与 `systemd --user` 打包脚本（`packaging/linux/`），以及 **零依赖 Apache-2.0 独立协议库**（`public/proto/af_direct_proto/`）。配套的 iPad 客户端以免费软件形式发布于 [App Store](https://apps.apple.com/app/id6834720178)（不开源，不在此仓库）。
+本仓库包含 Afar `0.6.4` 的 **macOS + Windows + Linux 三端被控宿主常驻程序**（纯 C11 核心 + 轻量原生平台层，Apache-2.0 开源）、配套开源虚拟驱动（`driver/mac/AfarMicDriver/`、`driver/win/AfarVDD/`）、Linux `.deb` 与 `systemd --user` 打包脚本（`packaging/linux/`），以及 **零依赖 Apache-2.0 独立协议库**（`public/proto/af_direct_proto/`）。配套的 iPad 客户端以免费软件形式发布于 [App Store](https://apps.apple.com/app/id6834720178)（不开源，不在此仓库）。
 
 | 设备 | 最低要求 |
 |---|---|
@@ -102,7 +95,7 @@
 ```bash
 python3 build.py check          # L0 静态门禁检查
 python3 build.py build release  # 编译 Release 二进制（含 libuv / mbedTLS / opus）
-./script/make-app.sh            # 生成 build/dist/Afar.app 和 Afar-0.6.3.dmg
+./script/make-app.sh            # 生成 build/dist/Afar.app 和 Afar-0.6.4.dmg
 ```
 
 - 无 Developer ID 证书时默认临时签名（ad-hoc）；有证书时支持 `./script/make-app.sh --sign "Developer ID Application: …" --notarize <keychain-profile>`（凭据不入仓）。
@@ -136,8 +129,8 @@ sudo apt install build-essential cmake ninja-build pkg-config python3 \
 
 python3 build.py check                    # L0 静态门禁检查
 python3 build.py build release            # 编译 build/linux-release/afar-agent
-./packaging/linux/build_deb.sh            # 打包 dist/afar-agent_0.6.3_amd64.deb
-sudo apt install ./dist/afar-agent_0.6.3_amd64.deb
+./packaging/linux/build_deb.sh            # 打包 dist/afar-agent_0.6.4_amd64.deb
+sudo apt install ./dist/afar-agent_0.6.4_amd64.deb
 systemctl --user enable --now afar-agent.service
 ```
 
@@ -157,7 +150,7 @@ systemctl --user enable --now afar-agent.service
 纯 C11、零外部依赖，完整定义 24B 视频帧头、HEVC `CONFIG`/HVCC、UDP 视频分片与 XOR FEC、32B 输入头与离散键鼠/触控/Pencil TLV，以及双向 Opus 音频帧，第三方客户端可按 Apache-2.0 直接复用。
 
 ### 关于 macOS 私有接口与许可证
-- macOS 端随航、虚拟屏与部分显示模式使用了 Apple 未公开接口，集中隔离在 `src/plat/private/`，因此 Mac 端通过已公证 dmg 分发。
+- macOS 端随航、虚拟屏与部分显示模式使用了 Apple 未公开接口，集中隔离在 `src/plat/private/`，因此 Mac 端通过 Developer ID 签名 dmg 分发。
 - Copyright 2026 MDZ。macOS、Windows 与 Linux 宿主程序、虚拟驱动与 `public/proto/af_direct_proto/` 统一采用 [Apache License 2.0](LICENSE)（第三方归属见 [NOTICE](NOTICE)）；「Afar」名称与图标为 MDZ 商标，修改后再发布请更换名称与图标。
 
 ---
@@ -168,13 +161,13 @@ systemctl --user enable --now afar-agent.service
 
 ### Up and Running in 1 Minute
 
-1. **Install the Host**: Grab the notarized macOS build (`Afar-0.6.3.dmg`), Windows installer, or Linux `.deb` package (Ubuntu Wayland) from [Releases](../../releases).
+1. **Install the Host**: Grab the Developer ID signed macOS build (`Afar-0.6.4.dmg`), Windows installer, or Linux `.deb` package (Ubuntu Wayland) from [Releases](../../releases).
 2. **Install the iPad App**: Download **Afar** free on the [App Store](https://apps.apple.com/app/id6834720178).
 3. **Pair & Go**: Connect over the same Wi-Fi or a USB-C cable, enter the one-time pairing code, and tap to start.
 
-### Why Afar v0.6.3?
+### Why Afar v0.6.4?
 
-| Feature | **Afar v0.6.3 (Free)** | Apple Sidecar | Paid Apps (Duet / Luna) |
+| Feature | **Afar v0.6.4 (Free)** | Apple Sidecar | Paid Apps (Duet / Luna) |
 |---|---|---|---|
 | Price | **100% Free, no subscriptions** | Free (Apple-only) | Paid / Yearly subscription |
 | Host OS | **macOS + Windows + Linux** | macOS only | Varies (often paywalled) |
@@ -184,15 +177,13 @@ systemctl --user enable --now afar-agent.service
 | Native Sidecar Mode | **One-tap switch on macOS** | Native | No |
 | Open Source & Privacy | **Apache-2.0 hosts & drivers (macOS/Win/Linux), zero cloud** | Closed | Closed |
 
-### What's New & Highlights in v0.6.3
+### What's New & Highlights in v0.6.4
 
-- **One iPad for macOS, Windows & Linux**: Native host agents for macOS, Windows 10/11, and Linux (Ubuntu Wayland + PipeWire) with one-tap host switching right from the iPad HUD.
-- **Headless Virtual Displays Out of the Box**: Built-in HiDPI virtual display on macOS, our open-source pure-C11 user-mode UMDF2/IddCx driver **`AfarVDD`** (`driver/win/AfarVDD/`) on Windows, and native Wayland (`xdg-desktop-portal` + PipeWire) virtual displays on Linux—complete with visual multi-monitor arrangement and mirror/extend switching.
-- **Ultra-Low Latency, Featherweight Overhead**: Hardware HEVC at native iPad resolution (`2360×1640@60fps`) via `ScreenCaptureKit + VideoToolbox` (macOS), `DXGI + Media Foundation` (Windows), and `PipeWire + NVENC / VA-API` (Linux)—~`10–14 ms` measured host encode latency (~`20–30 ms` glass-to-glass over USB-C, ~`25–38 ms` over 5GHz Wi-Fi), `< 1%` host CPU while streaming, and near-`0%` GPU on idle frames.
-- **48kHz Encrypted 2-Way Audio & Wireless Mic (vendored `opus 1.5.2`)**: Stream system audio to your iPad and optionally turn your iPad into a wireless system microphone for Mac (`AfarMicDriver`, zero-kext CoreAudio plugin), Windows (WASAPI bridge to signed virtual audio cables like VB-CABLE), or Linux (native PipeWire virtual microphone node with no extra driver needed).
-- **Desktop Touch That Actually Feels Good**: Native 10-finger multi-touch on Windows and Linux Wayland (`libei`), handling arbitrary multi-monitor coordinates cleanly; spatial touch engine on macOS with `22pt` magnetic window-edge resize handles, titlebar drag, v0.6.3 drag pass-through & edge-stability fixes, and 60Hz inertial scrolling; plus clipboard sync (text & screenshots), floating shortcut bar, pinned HUD battery pill, Apple Pencil hover/pressure, and one-tap macOS Sidecar ("Pro Draw").
-- **Cross-Platform DFX Diagnostics & Stability**: Unified structured diagnostics, stream health telemetry, and recovery hardening across macOS, Windows, and Linux hosts for rock-solid long sessions and rapid troubleshooting.
-- **Zero-Cloud Security**: Pure C11 core, zero telemetry, 10-minute opt-in EC-JPAKE pairing, TLS 1.3 leaf-cert pinning, and 5 per-session HKDF-SHA256 keys encrypting video, input, control, and bidirectional audio with ChaCha20-Poly1305 AEAD.
+- **Sidecar-Grade macOS Visual Quality (HEVC 4:4:4 + Full Range sRGB)**: Apple silicon bitrate tiers (up to 36 Mbps over Wi-Fi, 40 Mbps over wired USB-C), static low-QP anti-drop tuning, Full Range 4:2:0 + sRGB color signaling, and elimination of static-frame micro-dirty false triggers (`< 0.2%` idle CPU).
+- **Zero-Stuck-Key macOS Touch & Smooth Single-Finger Scrolling**: Permanently fixes occasional stuck `Command` keys during back-to-back pinch-zoom gestures; restores smooth 60Hz inertial single-finger scrolling while preserving titlebar drag, `22pt` magnetic window-edge resize handles, triple-tap paragraph selection, and double-tap-and-drag word selection.
+- **Unified DM v3.5.1 Foundation & CMake Build**: All three host agents (macOS, Windows, and Linux) now share the vendored `DM v3.5.1` cross-platform runtime and a unified CMake build system—removing legacy Makefiles and redundant platform wrappers for a leaner, more consistent codebase.
+- **One iPad for macOS, Windows & Linux + Headless Virtual Displays**: Native host agents with one-tap HUD host switching, built-in HiDPI virtual display on macOS, open-source pure-C11 UMDF2/IddCx driver **`AfarVDD`** (`driver/win/AfarVDD/`) on Windows, and native Wayland (`xdg-desktop-portal` + PipeWire) virtual displays on Linux—complete with visual multi-monitor arrangement.
+- **48kHz Encrypted 2-Way Audio, Wireless Mic & Zero-Cloud Security**: Stream system audio and optionally use your iPad as a wireless microphone (`AfarMicDriver` on macOS, WASAPI virtual cable bridge on Windows, native PipeWire node on Linux), native 10-finger multi-touch on Windows & Linux (`libei`), clipboard sync, floating shortcut bar, Apple Pencil hover/pressure, one-tap macOS Sidecar ("Pro Draw"), and end-to-end ChaCha20-Poly1305 AEAD encryption with 5 per-session HKDF-SHA256 keys.
 
 ### Requirements & Build from Source
 
@@ -222,7 +213,7 @@ All C dependencies (`DM v3.5.1` with deduplicated `libuv 1.52.2`, `mbedTLS 3.6.8
   python3 build.py check
   python3 build.py build release
   ./packaging/linux/build_deb.sh
-  sudo apt install ./dist/afar-agent_0.6.3_amd64.deb
+  sudo apt install ./dist/afar-agent_0.6.4_amd64.deb
   systemctl --user enable --now afar-agent.service
   ```
 - **Windows Virtual Display Driver (`AfarVDD`, optional, WDK required)**:

@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
-AF_DEB_VER_FALLBACK="0.6.3"
+AF_DEB_VER_FALLBACK="0.6.4"
 AF_VER=""
 if [ -f "${ROOT_DIR}/src/af_modules.h" ]; then
   AF_VER="$(sed -n 's/^#define[[:space:]]\+AF_VERSION[[:space:]]\+"\([0-9]\+\.[0-9]\+\.[0-9]\+\)".*/\1/p' "${ROOT_DIR}/src/af_modules.h" | head -n 1)"

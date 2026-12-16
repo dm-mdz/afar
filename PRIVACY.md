@@ -1,6 +1,6 @@
 # Afar 隐私政策 / Privacy Policy
 
-最后更新：2026 年 12 月 14 日（v0.6.3） · Last updated: December 14, 2026 (v0.6.3)
+最后更新：2026 年 12 月 15 日（v0.6.4） · Last updated: December 15, 2026 (v0.6.4)
 
 ## 中文
 
