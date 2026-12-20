@@ -19,15 +19,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define AF_SNI_OBJ_PATH  "/StatusNotifierItem"
 #define AF_MENU_OBJ_PATH "/MenuBar"
 
-#define AF_MID_ROOT      0
-#define AF_MID_STATUS    1
-#define AF_MID_SEP1      2
-#define AF_MID_SETUP     10
+#define AF_MID_ROOT       0
+#define AF_MID_STATUS     1
+#define AF_MID_SEP1       2
+#define AF_MID_CONTROLLER 9
+#define AF_MID_SETUP      10
 #define AF_MID_PAIR      11
 #define AF_MID_ARRANGE   12
 #define AF_MID_DISCONN   13
@@ -305,6 +307,11 @@ static GVariant *af__menu_item_dict(dm_in gint32 iId, dm_in const af_menu_snap_s
     g_variant_builder_add(&stB, "{sv}", "label", g_variant_new_string(acBuf));
     g_variant_builder_add(&stB, "{sv}", "enabled", g_variant_new_boolean(FALSE));
   }
+  else if (AF_MID_CONTROLLER == iId)
+  {
+    g_variant_builder_add(&stB, "{sv}", "label",
+                          g_variant_new_string(bZh ? "打开主控台" : "Open Controller"));
+  }
   else if (AF_MID_SETUP == iId)
   {
     g_variant_builder_add(&stB, "{sv}", "label",
@@ -368,10 +375,11 @@ static GVariant *af__menu_build_node(dm_in gint32 iId, dm_in gint32 iDepth,
   g_variant_builder_init(&stKids, G_VARIANT_TYPE("av"));
   if ((0 != iDepth) && (AF_MID_ROOT == iId))
   {
-    static const gint32 k_aiTop[] = {AF_MID_STATUS,   AF_MID_SEP1,      AF_MID_SETUP,
-                                     AF_MID_PAIR,     AF_MID_ARRANGE,   AF_MID_DISCONN,
-                                     AF_MID_SEP2,     AF_MID_AUTOSTART, AF_MID_LANG,
-                                     AF_MID_SEP3,     AF_MID_VERSION,   AF_MID_QUIT};
+    static const gint32 k_aiTop[] = {AF_MID_STATUS,   AF_MID_SEP1,      AF_MID_CONTROLLER,
+                                     AF_MID_SETUP,    AF_MID_PAIR,      AF_MID_ARRANGE,
+                                     AF_MID_DISCONN,  AF_MID_SEP2,      AF_MID_AUTOSTART,
+                                     AF_MID_LANG,     AF_MID_SEP3,      AF_MID_VERSION,
+                                     AF_MID_QUIT};
     size_t i = 0u;
     for (i = 0u; i < (sizeof(k_aiTop) / sizeof(k_aiTop[0])); i++)
     {
@@ -389,9 +397,63 @@ static GVariant *af__menu_build_node(dm_in gint32 iId, dm_in gint32 iDepth,
   return g_variant_new("(i@a{sv}@av)", iId, pProps, g_variant_builder_end(&stKids));
 }
 
+static void af__lin_open_controller(void)
+{
+  char acDataDir[AF_PATH_MAX];
+  char acExe[AF_PATH_MAX];
+  char acBin[AF_PATH_MAX];
+  char acResp[128];
+  char acBody[64];
+  char *apcArgv[2];
+  af_rt_ipc_req_st stReq;
+  GSpawnFlags uFlags = G_SPAWN_DEFAULT;
+
+  memset(acDataDir, 0, sizeof(acDataDir));
+  if (DM_SUCCESS == af_plat_default_data_dir(acDataDir, sizeof(acDataDir)))
+  {
+    struct timespec stTs;
+    uint64 u64Ms = (0 == clock_gettime(CLOCK_MONOTONIC, &stTs))
+                       ? (((uint64)stTs.tv_sec * 1000ULL) + ((uint64)stTs.tv_nsec / 1000000ULL))
+                       : 0ULL;
+    (void)snprintf(acBody, sizeof(acBody), "{\"wake_tick_ms\":%llu}", (unsigned long long)u64Ms);
+    memset(&stReq, 0, sizeof(stReq));
+    stReq.pcDataDir = acDataDir;
+    stReq.pcIpcName = "viewer";
+    stReq.pcIface = "viewer.window_wake";
+    stReq.u16OpID = AF_IPC_OP_VIEWER_WAKE;
+    stReq.pcJsonBody = acBody;
+    stReq.u32TimeoutMs = 800u;
+    if (DM_SUCCESS == af_rt_ipc_call(&stReq, acResp, sizeof(acResp))) { return; }
+  }
+  acBin[0] = '\0';
+  if (DM_SUCCESS == af_plat_exe_path(acExe, sizeof(acExe)))
+  {
+    char *pcSlash = strrchr(acExe, '/');
+    if (NULL != pcSlash)
+    {
+      *pcSlash = '\0';
+      (void)snprintf(acBin, sizeof(acBin), "%s/afar-viewer", acExe);
+      if (0 != access(acBin, X_OK)) { acBin[0] = '\0'; }
+    }
+  }
+  if (('\0' == acBin[0]) && (0 == access("/usr/bin/afar-viewer", X_OK)))
+  {
+    (void)snprintf(acBin, sizeof(acBin), "/usr/bin/afar-viewer");
+  }
+  if ('\0' == acBin[0])
+  {
+    (void)snprintf(acBin, sizeof(acBin), "afar-viewer");
+    uFlags = G_SPAWN_SEARCH_PATH;
+  }
+  apcArgv[0] = acBin;
+  apcArgv[1] = NULL;
+  (void)g_spawn_async(NULL, apcArgv, NULL, uFlags, NULL, NULL, NULL, NULL);
+}
+
 static void af__menu_dispatch_click(dm_in gint32 iId)
 {
-  if (AF_MID_SETUP == iId) { af_lin_shell_post_action(AF_MENU_OPEN_SETUP, DM_FALSE, 0u); }
+  if (AF_MID_CONTROLLER == iId) { af__lin_open_controller(); }
+  else if (AF_MID_SETUP == iId) { af_lin_shell_post_action(AF_MENU_OPEN_SETUP, DM_FALSE, 0u); }
   else if (AF_MID_PAIR == iId) { af_lin_shell_post_action(AF_MENU_PAIR_NEW, DM_FALSE, 0u); }
   else if (AF_MID_ARRANGE == iId) { af_shell_arrange_show(DM_TRUE); }
   else if (AF_MID_DISCONN == iId) { af_lin_shell_post_action(AF_MENU_DISCONNECT, DM_FALSE, 0u); }
@@ -412,7 +474,7 @@ static void af__sni_method_call(GDBusConnection *pConn, const gchar *pcSender,
   (void)pConn; (void)pcSender; (void)pcPath; (void)pcIface; (void)pParams; (void)pvUser;
   if (0 == strcmp(pcMethod, "Activate"))
   {
-    af_lin_shell_post_action(AF_MENU_OPEN_SETUP, DM_FALSE, 0u);
+    af__lin_open_controller();
   }
   g_dbus_method_invocation_return_value(pInv, NULL);
 }

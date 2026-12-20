@@ -190,6 +190,24 @@ static gboolean af__lin_quit_loop_idle(gpointer pvData)
   return G_SOURCE_REMOVE;
 }
 
+static void af__lin_quit_viewer(void)
+{
+  char acDataDir[AF_PATH_MAX];
+  char acResp[128];
+  af_rt_ipc_req_st stReq;
+
+  memset(acDataDir, 0, sizeof(acDataDir));
+  if (DM_SUCCESS != af_plat_default_data_dir(acDataDir, sizeof(acDataDir))) { return; }
+  memset(&stReq, 0, sizeof(stReq));
+  stReq.pcDataDir = acDataDir;
+  stReq.pcIpcName = "viewer";
+  stReq.pcIface = "viewer.quit";
+  stReq.u16OpID = AF_IPC_OP_VIEWER_QUIT;
+  stReq.pcJsonBody = "{}";
+  stReq.u32TimeoutMs = 300u;
+  (void)af_rt_ipc_call(&stReq, acResp, sizeof(acResp));
+}
+
 void af_lin_app_request_quit(void)
 {
   if (atomic_exchange(&g_bTerminating, DM_TRUE))
@@ -197,6 +215,7 @@ void af_lin_app_request_quit(void)
     return;
   }
   atomic_store(&g_bAfQuitRequested, DM_TRUE);
+  af__lin_quit_viewer();
   if (atomic_load(&g_bCoreRunning))
   {
     (void)af_rt_post_async(AF_LINK_QUIT, NULL, 0u);

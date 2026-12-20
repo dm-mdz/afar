@@ -143,6 +143,15 @@ extern bool_t af_win_tray_is_autostart(void);
 extern void af_win_tray_toggle_autostart(void);
 extern bool_t af_win_tray_relaunch_elevated(void);
 extern void af_win_tray_get_snap(af_menu_snap_st *pstOut);
+extern void af_win_tray_quit_viewer(void);
+
+/* 控端启动降权与用户目录辅助（由 af_win_app.c 提供） */
+bool_t af_win_path_is_systemprofile(dm_in const char *pcPath);
+int af_win_format_viewer_cmd(dm_in const char *pcViewerExe, dm_in const char *pcDataDir,
+                             dm_out wchar_t *pwcOut, dm_in size_t uCap);
+int af_win_resolve_viewer_data_dir(dm_in const char *pcConfigured, dm_in HANDLE hUserTok,
+                                   dm_out char *pcOut, dm_in size_t uCap);
+bool_t af_win_query_session_user_token(dm_out HANDLE *phTokOut);
 
 /* 模型解析、真实系统状态探针与纯逻辑排版（af_win_wnd_model.c） */
 void af_win_ui_parse_view(dm_in const char *pcJson, dm_out af_win_view_st *pstOut);

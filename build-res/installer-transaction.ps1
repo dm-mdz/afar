@@ -15,6 +15,7 @@ $script:txn = $null
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $appKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\com.afar.host'
 $app = 'afar-agent.exe'
+$viewer = 'afar-viewer.exe'
 $uninstaller = 'Uninstall Afar.exe'
 $own = '.afar-install.json'
 $svcName = 'AfarService'
@@ -445,6 +446,33 @@ function CheckIdle([string]$root, [bool]$forceStop) {
         if ($svcReg -and $svcReg.ImagePath -and $svcReg.ImagePath.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
             Write-Host "Stopping running $svcName before file operation..."
             [void](RunElevatedAction @{ action = 'StopService'; appFile = $appPath; svcName = $svcName })
+        }
+    }
+
+    $viewerPath = Under $root $viewer
+    $viewerProcs = @()
+    foreach ($row in (Get-CimInstance Win32_Process -Filter "Name='$viewer'")) {
+        if (!$row.ExecutablePath -or $row.ExecutablePath -ne $viewerPath) { continue }
+        $proc = Get-Process -Id $row.ProcessId -ErrorAction SilentlyContinue
+        if ($proc -and $proc.Path -eq $viewerPath) { $viewerProcs += $proc }
+    }
+    if ($viewerProcs.Count -gt 0 -and [IO.File]::Exists($viewerPath)) {
+        try {
+            $qProc = Start-Process -FilePath $viewerPath -ArgumentList 'quit' -WindowStyle Hidden -PassThru -ErrorAction SilentlyContinue
+            if ($qProc) { [void]$qProc.WaitForExit(1500) }
+        } catch {}
+    }
+    foreach ($proc in $viewerProcs) {
+        if ($proc.HasExited) { continue }
+        if (!$proc.WaitForExit(1500)) {
+            if ($forceStop) {
+                try {
+                    $proc.Kill()
+                    [void]$proc.WaitForExit(3000)
+                } catch {}
+            } else {
+                throw 'Installation in use; close Afar Viewer and retry'
+            }
         }
     }
 

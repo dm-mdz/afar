@@ -1,0 +1,159 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-host:
+    name: macOS Host (ARM64)
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run L0 static gate
+        run: python3 build.py check
+
+      - name: Build macOS host agent (Release)
+        run: python3 build.py build release
+
+      - name: Package & verify Afar.app (ad-hoc, no DMG)
+        run: ./script/make-app.sh --bin build/darwin-release/bin/afar-agent --no-dmg
+
+      - name: Run headless-safe macOS CTest suite (when test/ is present)
+        run: |
+          if [ ! -d test ]; then
+            echo "test/ directory not present in this checkout; skipping CTest."
+            exit 0
+          fi
+          python3 build.py test test_af_rt
+          EXCLUDE='^(test_aqua_|test_stress$|test_mac_stream$'
+          if ! python3 -c "import paramiko" >/dev/null 2>&1; then
+            echo "paramiko unavailable; excluding test_ipad_core."
+            EXCLUDE="${EXCLUDE}|test_ipad_core\$"
+          fi
+          EXCLUDE="${EXCLUDE})"
+          ctest --test-dir build/darwin-debug --output-on-failure --timeout 180 -E "${EXCLUDE}"
+
+  ipad-client:
+    name: iPad Client (Unsigned iOS Release)
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve iOS deployment target clamped to installed Xcode SDK
+        id: sdk
+        run: |
+          SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
+          SDK_MAJOR="${SDK_VER%%.*}"
+          if [ "${SDK_MAJOR}" -lt 27 ]; then
+            DEPLOY_TARGET="${SDK_MAJOR}.0"
+          else
+            DEPLOY_TARGET="27.0"
+          fi
+          echo "iphoneos SDK=${SDK_VER} -> DEPLOY_TARGET=${DEPLOY_TARGET}"
+          echo "deploy_target=${DEPLOY_TARGET}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build vendored iPad static C dependencies
+        run: ./script/build-ipad-deps.sh --sdk iphoneos --deploy-target "${{ steps.sdk.outputs.deploy_target }}"
+
+      - name: Unsigned Release build for iPad target Afar
+        run: |
+          xcodebuild -project ipad/Afar.xcodeproj -scheme Afar \
+            -configuration Release -sdk iphoneos \
+            IPHONEOS_DEPLOYMENT_TARGET="${{ steps.sdk.outputs.deploy_target }}" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            VALIDATE_PRODUCT=NO \
+            OBJROOT="${PWD}/build/ipad-ci/obj" \
+            SYMROOT="${PWD}/build/ipad-ci/sym" \
+            CONFIGURATION_BUILD_DIR="${PWD}/build/ipad-ci/out" \
+            build
+          test -d build/ipad-ci/out/Afar.app
+
+  linux-host:
+    name: Linux Host (Ubuntu x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config python3 \
+            libgtk-4-dev libwebkitgtk-6.0-dev libpipewire-0.3-dev \
+            libavahi-client-dev libei-dev libxkbcommon-dev \
+            libva-dev libdrm-dev libegl-dev
+
+      - name: Run L0 static gate
+        run: python3 build.py check
+
+      - name: Build Linux host agent (Release)
+        run: |
+          python3 build.py build release
+          ./build/linux-release/bin/afar-agent --version
+
+      - name: Build & inspect Debian package
+        run: |
+          ./packaging/linux/build_deb.sh build/linux-release/bin/afar-agent dist
+          dpkg-deb --info dist/afar-agent_*_amd64.deb
+
+      - name: Run headless-safe Linux CTest suite (when test/ is present)
+        run: |
+          if [ ! -d test ]; then
+            echo "test/ directory not present in this checkout; skipping CTest."
+            exit 0
+          fi
+          python3 build.py test test_af_rt
+          env -u DBUS_SESSION_BUS_ADDRESS -u WAYLAND_DISPLAY -u DISPLAY \
+            ctest --test-dir build/linux-debug --output-on-failure --timeout 180 \
+            -E '^(test_aqua_|test_stress$|test_lin_stream$)'
+
+  windows-host:
+    name: Windows Host (x64 MSVC)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run L0 static gate
+        run: python build.py check
+
+      - name: Build Windows host agent (Release)
+        run: |
+          python build.py build release
+          & .\build\release\bin\afar-agent.exe --version
+
+      - name: Dry-run Windows installer staging & metadata check
+        run: node tool/build_win_installer.mjs --dry-run --exe build/release/bin/afar-agent.exe
+
+      - name: Run headless-safe Windows CTest suite (when test/ is present)
+        run: |
+          if (-not (Test-Path test)) {
+            Write-Host "test/ directory not present in this checkout; skipping CTest."
+            exit 0
+          }
+          python build.py test test_af_rt
+          ctest --test-dir build/debug --output-on-failure --timeout 180 `
+            -E '^(test_aqua_|test_stress$|test_win_stream$)'

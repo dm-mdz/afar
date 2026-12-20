@@ -425,10 +425,14 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
   double dEiX = 0.0;
   double dEiY = 0.0;
 
-  if ((NULL == pstEv) || (pstEv->u8Kind > 3u)) { return; }
+  if ((NULL == pstEv) || (pstEv->u8Kind > 3u) || (pstEv->u8Btn >= 5u)) { return; }
   dm_diag_inc(&g_stInjDiag.u64MouseEv);
   if (3u == pstEv->u8Kind) { dm_diag_inc(&g_stInjDiag.u64DragEv); }
-  u32Btn = (1u == pstEv->u8Btn) ? BTN_RIGHT : ((2u == pstEv->u8Btn) ? BTN_MIDDLE : BTN_LEFT);
+  if (1u == pstEv->u8Btn) { u32Btn = BTN_RIGHT; }
+  else if (2u == pstEv->u8Btn) { u32Btn = BTN_MIDDLE; }
+  else if (3u == pstEv->u8Btn) { u32Btn = BTN_SIDE; }
+  else if (4u == pstEv->u8Btn) { u32Btn = BTN_EXTRA; }
+  else { u32Btn = BTN_LEFT; }
   (void)pthread_mutex_lock(&g_stInj.stEiLock);
   bActive = g_stInj.bSessionActive;
   if (isfinite(pstEv->dX) && isfinite(pstEv->dY))
@@ -437,8 +441,8 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
     g_stInj.dCursorX = pstEv->dX;
     g_stInj.dCursorY = pstEv->dY;
   }
-  if ((1u == pstEv->u8Kind) && (pstEv->u8Btn < 3u)) { g_stInj.u8HeldBtnMask |= (uint8)(1u << pstEv->u8Btn); }
-  else if ((2u == pstEv->u8Kind) && (pstEv->u8Btn < 3u)) { g_stInj.u8HeldBtnMask &= (uint8)(~(1u << pstEv->u8Btn)); }
+  if ((1u == pstEv->u8Kind) && (pstEv->u8Btn < 5u)) { g_stInj.u8HeldBtnMask |= (uint8)(1u << pstEv->u8Btn); }
+  else if ((2u == pstEv->u8Kind) && (pstEv->u8Btn < 5u)) { g_stInj.u8HeldBtnMask &= (uint8)(~(1u << pstEv->u8Btn)); }
 
   if ((NULL != g_stInj.pstEi) && (g_stInj.bPtrAbsResumed || g_stInj.bPtrRelResumed))
   {
@@ -642,7 +646,7 @@ void af_lin_inject_release_all(void)
   (void)pthread_mutex_unlock(&g_stInj.stEiLock);
 
   for (i = 0u; i < u32KeyCnt; i++) { af__lin_send_key(aiKeys[i], DM_FALSE); }
-  for (i = 0u; i < 3u; i++)
+  for (i = 0u; i < 5u; i++)
   {
     if (0u != (u8Btns & (uint8)(1u << i)))
     {

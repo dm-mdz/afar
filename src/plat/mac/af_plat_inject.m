@@ -331,10 +331,10 @@ static CGEventType af__mouse_event_type(dm_in uint8 u8Kind, dm_in uint8 u8Btn,
       {kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventOtherMouseDown},
       {kCGEventLeftMouseUp, kCGEventRightMouseUp, kCGEventOtherMouseUp},
       {kCGEventLeftMouseDragged, kCGEventRightMouseDragged, kCGEventOtherMouseDragged}};
-  uint8 u8Col = (1u == u8Btn) ? 1u : ((2u == u8Btn) ? 2u : 0u);
+  uint8 u8Col = (1u == u8Btn) ? 1u : ((u8Btn >= 2u) ? 2u : 0u);
 
   *peBtn = (1u == u8Btn) ? kCGMouseButtonRight
-                         : ((2u == u8Btn) ? kCGMouseButtonCenter : kCGMouseButtonLeft);
+                         : ((u8Btn >= 2u) ? (CGMouseButton)u8Btn : kCGMouseButtonLeft);
   return (u8Kind <= 3u) ? kMap[u8Kind][u8Col] : kCGEventMouseMoved;
 }
 
@@ -394,7 +394,7 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
   CGEventSourceRef pSrc = NULL;
   CGEventRef pEv = NULL;
 
-  if (NULL == pstEv) { return; }
+  if ((NULL == pstEv) || (pstEv->u8Btn >= 5u)) { return; }
   dm_diag_inc(&g_stAfMacInjDiag.u64MouseEv);
   if (1u == pstEv->u8Kind)
   {
@@ -409,6 +409,10 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
   if ((pstEv->u8Kind >= 1u) && (pstEv->u8Kind <= 3u))
   {
     int64 i64Click = af__mac_mouse_update_click(pstEv);
+    if (pstEv->u8Btn >= 2u)
+    {
+      CGEventSetIntegerValueField(pEv, kCGMouseEventButtonNumber, (int64_t)pstEv->u8Btn);
+    }
     CGEventSetIntegerValueField(pEv, kCGMouseEventClickState, (int64_t)i64Click);
     CGEventSetIntegerValueField(pEv, kCGMouseEventNumber, (int64_t)g_stAfMacClick.i64EventNum);
   }

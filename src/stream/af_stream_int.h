@@ -34,10 +34,10 @@ extern "C"
 #define AF_STREAM_PEER_TIMEOUT_MS 5000u
 #define AF_STREAM_REQ_IDR_MIN_MS 200u
 #define AF_STREAM_PENDING_SLOTS 8u
-#define AF_STREAM_TX_BURST_MAX 48u
-#define AF_STREAM_TX_BATCH_CAP 64u
-/* Target socket buffer sizes; awaiting dm_udp buffer-size API in locked public/dm/ */
-#define AF_STREAM_UDP_SNDBUF (1024u * 1024u)
+#define AF_STREAM_TX_BURST_MAX 32u
+#define AF_STREAM_TX_BATCH_CAP 32u
+/* UDP socket buffer targets applied via dm_send_buffer_size / dm_recv_buffer_size */
+#define AF_STREAM_UDP_SNDBUF (4u * 1024u * 1024u)
 #define AF_STREAM_UDP_RCVBUF (256u * 1024u)
 #define AF_STREAM_CTL_WIRE_LEN (AF_DP_UDP_OUTER_LEN + AF_DP_VID_CTL_LEN + AF_DP_AEAD_TAG_LEN)
 
@@ -93,6 +93,7 @@ typedef struct af__stream_tx_stats
   bool_t bCurActive;
   bool_t bHasPeer;
   bool_t bKeysZeroed;
+  int32 i32UdpSndBuf, i32UdpRcvBuf;
 } af__stream_tx_stats_st;
 
 typedef struct af__tx_frame
@@ -175,6 +176,7 @@ typedef struct af__stream_tx
   _Atomic bool_t bLoopAlive;
   _Atomic bool_t bCurActive;
   _Atomic bool_t bHasPeerAtomic;
+  _Atomic int32 i32UdpSndBuf, i32UdpRcvBuf;
 } af__stream_tx_st;
 
 typedef struct af_stream_diag_snap
@@ -202,6 +204,7 @@ void af__stream_tx_invalidate_gen(void);
 void af__stream_tx_stop_join(void);
 void af__stream_tx_submit(dm_in const af_stream_enc_frame_st *pstFrame);
 void af__stream_tx_get_stats(dm_out af__stream_tx_stats_st *pstOut);
+uint16 af__tx_calc_batch(dm_in uint16 u16Total);
 void af__tx_post_core(dm_in af__stream_cb_kind_et eKind, dm_in int iReason);
 void af__tx_br_fill_ladder(dm_in uint16 u16EffFps, dm_in bool_t bChroma444,
                            dm_out uint32 au32Out[AF_STREAM_BR_LADDER_LEN]);

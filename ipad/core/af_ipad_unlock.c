@@ -493,7 +493,7 @@ static af_unlock_err_et af__ssh_auth_kbdint(io LIBSSH2_SESSION *pstSess, io af_s
   if (af__is_drop_err(iRc)) { *pstCtx->peStage = AF_UNLOCK_DROPPED; return AF_UNLOCK_OK; }
   if ((LIBSSH2_ERROR_AUTHENTICATION_FAILED == iRc) || ((LIBSSH2_ERROR_METHOD_NOT_SUPPORTED == iRc) && bPwDenied))
   {
-    af__set_err(pstCtx->pcErrMsg, pstCtx->uErrCap, "密码不对，请输入这台 Mac 现在的登录密码");
+    af__set_err(pstCtx->pcErrMsg, pstCtx->uErrCap, "密码不对，请输入这台电脑现在的登录密码");
     return AF_UNLOCK_ERR_WRONG_PW;
   }
   af__set_err(pstCtx->pcErrMsg, pstCtx->uErrCap, "SSH 交互认证出错");
@@ -576,7 +576,7 @@ static af_unlock_err_et af__probe_open_fail(io af_ssh_ctx_st *pstCtx, in int iRc
 {
   if (af__is_timeout_err(iRc))
   {
-    af__set_err(pstCtx->pcErrMsg, pstCtx->uErrCap, "Mac 已开机，但检查 Afar 状态超时");
+    af__set_err(pstCtx->pcErrMsg, pstCtx->uErrCap, "电脑已开机，但检查 Afar 状态超时");
     return AF_UNLOCK_ERR_OTHER;
   }
   *pstCtx->peStage = AF_UNLOCK_UNLOCKED;
@@ -614,7 +614,7 @@ static af_unlock_err_et af__ssh_run_probe(io LIBSSH2_SESSION *pstSess, io af_ssh
   libssh2_channel_free(pstChan);
   if (bTimedOut)
   {
-    af__set_err(pstCtx->pcErrMsg, pstCtx->uErrCap, "Mac 已开机，但检查 Afar 状态超时");
+    af__set_err(pstCtx->pcErrMsg, pstCtx->uErrCap, "电脑已开机，但检查 Afar 状态超时");
     return AF_UNLOCK_ERR_OTHER;
   }
   iRc = af_ipad_ssh_parse_probe(acOut, pstCtx->peStage);
@@ -625,7 +625,7 @@ static af_unlock_err_et af__ssh_run_probe(io LIBSSH2_SESSION *pstSess, io af_ssh
   if (AF_PROBE_FAILED == iRc)
   {
     af__set_err(pstCtx->pcErrMsg, pstCtx->uErrCap,
-                "Mac 已开机，但没能拉起 Afar（launchctl kickstart 失败）");
+                "电脑已开机，但没能拉起 Afar（launchctl kickstart 失败）");
     return AF_UNLOCK_ERR_OTHER;
   }
   if (!bCleanClose)
@@ -633,7 +633,7 @@ static af_unlock_err_et af__ssh_run_probe(io LIBSSH2_SESSION *pstSess, io af_ssh
     *pstCtx->peStage = AF_UNLOCK_UNLOCKED;
     return AF_UNLOCK_OK;
   }
-  af__set_err(pstCtx->pcErrMsg, pstCtx->uErrCap, "Mac 已开机，但检查脚本没有返回结果");
+  af__set_err(pstCtx->pcErrMsg, pstCtx->uErrCap, "电脑已开机，但检查脚本没有返回结果");
   return AF_UNLOCK_ERR_OTHER;
 }
 
@@ -672,7 +672,7 @@ static af_unlock_err_et af__ssh_run_session(in int iSock, io af_ssh_ctx_st *pstC
                                   pstCtx->ppcPinned, pstCtx->uKeyCnt))
   {
     af__set_err(pstCtx->pcErrMsg, pstCtx->uErrCap,
-                "这个地址上不是你的 Mac（身份对不上），为安全没有发送密码");
+                "这个地址上不是你的电脑（身份对不上），为安全没有发送密码");
     eErr = AF_UNLOCK_ERR_HOST_KEY;
     goto cleanup;
   }
@@ -719,7 +719,7 @@ af_unlock_err_et af_ipad_ssh_unlock_ex(in const char *pcHost, in uint16_t u16Por
   }
   if ((NULL == ppcPinnedKeys) || (0u == uKeyCnt))
   {
-    af__set_err(pcErrMsg, uErrCap, "这个地址上不是你的 Mac（身份对不上），为安全没有发送密码");
+    af__set_err(pcErrMsg, uErrCap, "这个地址上不是你的电脑（身份对不上），为安全没有发送密码");
     return AF_UNLOCK_ERR_HOST_KEY;
   }
   if ((NULL == pcHost) || ('\0' == pcHost[0]) || (0u == u16Port) ||

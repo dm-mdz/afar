@@ -35,6 +35,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+extern void af_win_open_controller(void);
+#endif
 
 static char g_acMainDataDir[512];
 
@@ -128,7 +131,12 @@ static void af__on_https_drain(void)
 
 static void af__on_wake_existing(void)
 {
-  (void)af_cli_wake_existing(g_acMainDataDir);
+  if (DM_SUCCESS != af_cli_wake_existing(g_acMainDataDir))
+  {
+#ifdef _WIN32
+    af_win_open_controller();
+#endif
+  }
 }
 
 static void af__setup_lanes(dm_in const af_https_cfg_st *pstHttps)
@@ -178,6 +186,13 @@ static int af__run_daemon(dm_in int argc, dm_io char **argv)
   (void)af_store_load(g_acMainDataDir);
   if (DM_SUCCESS != af_auth_ensure_tls_cert(g_acMainDataDir, au8CertFp))
   {
+    fprintf(stderr, "afar-agent: ensure TLS cert failed in %s\n", g_acMainDataDir);
+    {
+      char acDbg[640];
+      (void)snprintf(acDbg, sizeof(acDbg), "[afar-agent] ensure TLS cert failed in %s\n",
+                     g_acMainDataDir);
+      af_rt_debug_output(acDbg);
+    }
     return 1;
   }
   af_session_set_menu_cb(af_shell_menu_update);

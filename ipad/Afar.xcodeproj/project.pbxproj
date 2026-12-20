@@ -117,7 +117,7 @@
 		AF0100010001000100000053 /* AFReviewTracker.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFReviewTracker.m; sourceTree = "<group>"; };
 		AF0100010001000100000009 /* AFShim.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = ios/AFShim.js; sourceTree = "<group>"; };
 		AF010001000100010000000A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = ios/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		AF010001000100010000000B /* ui */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ui; sourceTree = "<group>"; };
+		AF010001000100010000000B /* ui */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ui; path = ../ui; sourceTree = SOURCE_ROOT; };
 		AF010001000100010000000C /* Info.ios.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = ios/Info.ios.plist; sourceTree = "<group>"; };
 		AF010001000100010000000D /* af_ipad_core.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = core/af_ipad_core.h; sourceTree = "<group>"; };
 		AF010001000100010000000E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = ios/Assets.xcassets; sourceTree = "<group>"; };

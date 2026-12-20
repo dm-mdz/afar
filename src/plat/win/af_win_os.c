@@ -9,6 +9,7 @@
 
 #include "af_win_int.h"
 
+#include <aclapi.h>
 #include <objbase.h>
 #include <sddl.h>
 #include <shellapi.h>
@@ -504,7 +505,80 @@ static bool_t af__win_get_console_user_sid_str(dm_out wchar_t *pwcOut, dm_in siz
   return bOk;
 }
 
-static bool_t af__win_create_system_sd(dm_in bool_t bDir, dm_out PSECURITY_DESCRIPTOR *ppSd)
+static bool_t af__win_enable_priv(dm_in const wchar_t *pwcPriv)
+{
+  HANDLE hTok = NULL;
+  TOKEN_PRIVILEGES stTp;
+  BOOL bOk = FALSE;
+
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &hTok) ||
+      (NULL == hTok))
+  {
+    return DM_FALSE;
+  }
+  memset(&stTp, 0, sizeof(stTp));
+  if (LookupPrivilegeValueW(NULL, pwcPriv, &stTp.Privileges[0].Luid))
+  {
+    stTp.PrivilegeCount = 1u;
+    stTp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    bOk = AdjustTokenPrivileges(hTok, FALSE, &stTp, (DWORD)sizeof(stTp), NULL, NULL);
+    if (bOk && (ERROR_NOT_ALL_ASSIGNED == GetLastError()))
+    {
+      bOk = FALSE;
+    }
+  }
+  (void)CloseHandle(hTok);
+  return bOk ? DM_TRUE : DM_FALSE;
+}
+
+static bool_t af__win_path_owner_sid_str(dm_in const wchar_t *pwcPath, dm_out wchar_t *pwcOut,
+                                         dm_in size_t uCap)
+{
+  PSID pOwner = NULL;
+  PSECURITY_DESCRIPTOR pSd = NULL;
+  DWORD dwRc = ERROR_SUCCESS;
+  bool_t bOk = DM_FALSE;
+
+  if ((NULL == pwcPath) || (L'\0' == pwcPath[0]) || (NULL == pwcOut) || (0u == uCap))
+  {
+    return DM_FALSE;
+  }
+  pwcOut[0] = L'\0';
+  dwRc = GetNamedSecurityInfoW(pwcPath, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
+                               &pOwner, NULL, NULL, NULL, &pSd);
+  if ((ERROR_ACCESS_DENIED == dwRc) && af_win_is_local_system())
+  {
+    HANDLE hObj = INVALID_HANDLE_VALUE;
+    (void)af__win_enable_priv(L"SeBackupPrivilege");
+    hObj = CreateFileW(pwcPath, READ_CONTROL,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                       OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (INVALID_HANDLE_VALUE != hObj)
+    {
+      dwRc = GetSecurityInfo(hObj, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
+                             &pOwner, NULL, NULL, NULL, &pSd);
+      (void)CloseHandle(hObj);
+    }
+  }
+  if ((ERROR_SUCCESS == dwRc) && (NULL != pOwner) &&
+      !IsWellKnownSid(pOwner, WinLocalSystemSid) &&
+      !IsWellKnownSid(pOwner, WinBuiltinAdministratorsSid))
+  {
+    LPWSTR pwcSid = NULL;
+    if (ConvertSidToStringSidW(pOwner, &pwcSid) && (NULL != pwcSid))
+    {
+      _snwprintf(pwcOut, uCap, L"%ls", pwcSid);
+      pwcOut[uCap - 1u] = L'\0';
+      LocalFree(pwcSid);
+      bOk = (L'\0' != pwcOut[0]) ? DM_TRUE : DM_FALSE;
+    }
+  }
+  if (NULL != pSd) { LocalFree(pSd); }
+  return bOk;
+}
+
+static bool_t af__win_create_system_sd(dm_in const wchar_t *pwcPath, dm_in bool_t bDir,
+                                       dm_out PSECURITY_DESCRIPTOR *ppSd)
 {
   wchar_t awcConSid[128];
   wchar_t awcSddl[320];
@@ -512,8 +586,13 @@ static bool_t af__win_create_system_sd(dm_in bool_t bDir, dm_out PSECURITY_DESCR
                                    : L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;%ls)";
   const wchar_t *pwcBase = bDir ? L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
                                 : L"D:P(A;;FA;;;SY)(A;;FA;;;BA)";
+  bool_t bHasUsr = af__win_get_console_user_sid_str(awcConSid, sizeof(awcConSid) / sizeof(awcConSid[0]));
 
-  if (af__win_get_console_user_sid_str(awcConSid, sizeof(awcConSid) / sizeof(awcConSid[0])))
+  if (!bHasUsr && (NULL != pwcPath))
+  {
+    bHasUsr = af__win_path_owner_sid_str(pwcPath, awcConSid, sizeof(awcConSid) / sizeof(awcConSid[0]));
+  }
+  if (bHasUsr)
   {
     int iN = _snwprintf(awcSddl, sizeof(awcSddl) / sizeof(awcSddl[0]), pwcWithUsr, awcConSid);
     if ((iN > 0) && ((size_t)iN < (sizeof(awcSddl) / sizeof(awcSddl[0]))) &&
@@ -530,7 +609,8 @@ static bool_t af__win_create_system_sd(dm_in bool_t bDir, dm_out PSECURITY_DESCR
              : DM_FALSE;
 }
 
-static bool_t af__win_create_private_sd(dm_in bool_t bDir, dm_out PSECURITY_DESCRIPTOR *ppSd)
+static bool_t af__win_create_private_sd(dm_in const wchar_t *pwcPath, dm_in bool_t bDir,
+                                        dm_out PSECURITY_DESCRIPTOR *ppSd)
 {
   wchar_t awcSid[128];
   wchar_t awcSddl[256];
@@ -542,7 +622,7 @@ static bool_t af__win_create_private_sd(dm_in bool_t bDir, dm_out PSECURITY_DESC
   *ppSd = NULL;
   if (af_win_is_local_system())
   {
-    return af__win_create_system_sd(bDir, ppSd);
+    return af__win_create_system_sd(pwcPath, bDir, ppSd);
   }
   if (af__win_get_user_sid_str(awcSid, sizeof(awcSid) / sizeof(awcSid[0])))
   {
@@ -560,16 +640,48 @@ static bool_t af__win_create_private_sd(dm_in bool_t bDir, dm_out PSECURITY_DESC
              : DM_FALSE;
 }
 
-static void af__win_apply_private_sd(dm_in const wchar_t *pwcPath, dm_in bool_t bDir)
+static bool_t af__win_apply_private_sd(dm_in const wchar_t *pwcPath, dm_in bool_t bDir)
 {
   PSECURITY_DESCRIPTOR pSd = NULL;
+  bool_t bOk = DM_FALSE;
 
-  if (af__win_create_private_sd(bDir, &pSd))
+  if (!af__win_create_private_sd(pwcPath, bDir, &pSd) || (NULL == pSd))
   {
-    (void)SetFileSecurityW(pwcPath,
-                           DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, pSd);
-    LocalFree(pSd);
+    return DM_FALSE;
   }
+  if (SetFileSecurityW(pwcPath,
+                       DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, pSd))
+  {
+    bOk = DM_TRUE;
+  }
+  else if ((ERROR_ACCESS_DENIED == GetLastError()) && af_win_is_local_system())
+  {
+    HANDLE hObj = INVALID_HANDLE_VALUE;
+    (void)af__win_enable_priv(L"SeRestorePrivilege");
+    hObj = CreateFileW(pwcPath, WRITE_DAC,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                       OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (INVALID_HANDLE_VALUE != hObj)
+    {
+      if (SetKernelObjectSecurity(
+              hObj, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, pSd))
+      {
+        bOk = DM_TRUE;
+      }
+      (void)CloseHandle(hObj);
+    }
+  }
+  LocalFree(pSd);
+  return bOk;
+}
+
+bool_t af_win_repair_private_acl(dm_in const char *pcPath, dm_in bool_t bDir)
+{
+  wchar_t awcPath[AF_PATH_MAX];
+
+  if ((NULL == pcPath) || ('\0' == pcPath[0])) { return DM_FALSE; }
+  if (DM_SUCCESS != af_win_utf8_to_wide(pcPath, awcPath, AF_PATH_MAX)) { return DM_FALSE; }
+  return af__win_apply_private_sd(awcPath, bDir);
 }
 
 static bool_t af__win_utf8_valid(dm_in const char *pcStr)
@@ -587,9 +699,10 @@ int af_plat_mkdir_private(const char *pcDir)
   if ((NULL == pcDir) || ('\0' == pcDir[0])) { return DM_INVALID; }
   iRc = af_win_utf8_to_wide(pcDir, awcDir, AF_PATH_MAX);
   if (DM_SUCCESS != iRc) { return iRc; }
-  iRc = dm_fs_mkdir_p(pcDir, 0700);
+  /* 传 0755 给 dm_fs_mkdir_p，避免 DM 用单用户 DACL 抹掉 SY/交互用户或在已损坏目录上提前返 DM_PERM */
+  iRc = dm_fs_mkdir_p(pcDir, 0755);
   if (DM_SUCCESS != iRc) { return iRc; }
-  af__win_apply_private_sd(awcDir, DM_TRUE);
+  (void)af__win_apply_private_sd(awcDir, DM_TRUE);
   return DM_SUCCESS;
 }
 
@@ -604,9 +717,9 @@ int af_plat_write_atomic(const char *pcPath, const void *pvData, size_t uLen)
   }
   iRc = af_win_utf8_to_wide(pcPath, awcDst, AF_PATH_MAX);
   if (DM_SUCCESS != iRc) { return iRc; }
-  iRc = dm_fs_write_atomic(pcPath, pvData, uLen, 0600);
+  iRc = dm_fs_write_atomic(pcPath, pvData, uLen, 0644);
   if (DM_SUCCESS != iRc) { return iRc; }
-  af__win_apply_private_sd(awcDst, DM_FALSE);
+  (void)af__win_apply_private_sd(awcDst, DM_FALSE);
   return DM_SUCCESS;
 }
 

@@ -18,7 +18,7 @@ extern "C" {
 #define AF_MOD_LINKID(mod_id, sub_id) \
   ((uint16)(((uint16)(mod_id) << 8u) | ((uint16)(sub_id) & 0xFFu)))
 #define AF_MOD_MEMTAG(mod_id, sub_idx) \
-  ((int)(400u + (((uint)(mod_id) - 16u) * 8u) + ((uint)(sub_idx) & 0x07u)))
+  ((int)(400u + (((uint)(mod_id) - 16u) * 4u) + ((uint)(sub_idx) & 0x03u)))
 #define AF_MOD_ERR(mod_id, sub_err) \
   (-(200000 + (((int)(mod_id) - 16) * 1000) + (int)(sub_err)))
 
@@ -44,6 +44,11 @@ extern "C" {
 #define AF_RT_IPC_PATH_MAX   256u
 #define AF_RT_TLV_TAG_JSON   0x0001u
 
+#ifndef __cplusplus
+_Static_assert(AF_MOD_MEMTAG(16u + AF_RT_MOD_MAX, 0u) <= AF_TAG_RT, "mod tag overlap");
+_Static_assert(AF_TAG_FS < DM_MEM_TAG_COUNT, "rt tag overflow");
+#endif
+
 /* ---- 2. 固定本机 CLI IPC OpID 表（与 af_cli.c / 集成测试 1:1 对齐） ---- */
 #define AF_IPC_OP_DIAG_SNAP  0x0001u /* "dm.diag.snapshot"  (status / diag) */
 #define AF_IPC_OP_IFACE_LIST 0x0002u /* "dm.iface.list"     (接口自省列表) */
@@ -52,6 +57,11 @@ extern "C" {
 #define AF_IPC_OP_SES_DISC   0x0301u /* "session.disconnect"(disconnect) */
 #define AF_IPC_OP_SES_DIAG   0x0302u /* "session.diag"      (diag session) */
 #define AF_IPC_OP_SES_TRACE  0x0303u /* "session.trace"     (diag trace <mod> [sec]) */
+#define AF_IPC_OP_VIEWER_WAKE   0x0401u /* "viewer.window_wake" */
+#define AF_IPC_OP_VIEWER_STATUS 0x0402u /* "viewer.status" */
+#define AF_IPC_OP_VIEWER_DIAG   0x0403u /* "viewer.diag" */
+#define AF_IPC_OP_VIEWER_TRACE  0x0404u /* "viewer.trace" */
+#define AF_IPC_OP_VIEWER_QUIT   0x0405u /* "viewer.quit" */
 
 /* ---- 3. 生命周期、消息与扩展钩子结构体 ---- */
 typedef struct af_rt_drain af_rt_drain_st;
@@ -103,6 +113,7 @@ typedef struct af_rt_cfg
   uint16 u16LogKeep;        /* 0 = 5 */
   uint32 u32DrainMs;        /* 0 = 5000ms */
   bool_t bDisableIpc;       /* DM_TRUE = 跳过本机 IPC 监听（纯单测用） */
+  const char *pcIpcName;    /* NULL 默认 "agent"，控端传 "viewer" */
 } af_rt_cfg_st;
 
 typedef struct af_rt_ext_hooks
@@ -161,6 +172,7 @@ typedef struct af_rt_ipc_req
   uint16 u16OpID;          /* 非 0 时直接使用，忽略 pcIface */
   const char *pcJsonBody;  /* NULL 默认 "{}" */
   uint32 u32TimeoutMs;     /* 0 默认 5000ms */
+  const char *pcIpcName;   /* NULL 默认 "agent"，唤醒或诊断控端传 "viewer" */
 } af_rt_ipc_req_st;
 
 /* ---- 6. 主控生命周期 API ---- */
@@ -174,6 +186,12 @@ bool_t af_rt_is_quitting(void);
 int af_rt_drain_hold(dm_io af_rt_drain_st *pstDrain);
 void af_rt_drain_release(dm_in int iHold);
 dm_loop_st *af_rt_loop(void);
+int af_rt_mkdir_private(dm_in const char *pcDir);
+int af_rt_write_atomic_private(dm_in const char *pcPath, dm_in const void *pvData,
+                               dm_in size_t uLen);
+void af_rt_debug_output(dm_in const char *pcMsg);
+bool_t af_rt_any_host_is_local(dm_in const char *const *ppcHosts, dm_in uint32 u32Cnt);
+bool_t af_rt_local_hostname(dm_out char *pcOut, dm_in size_t uCap);
 
 /* ---- 7. MPSC 异步队列与事件总线 API ---- */
 int af_rt_queue_reg(dm_in uint uiLinkID, dm_in af_rt_msg_cb pfCb);
@@ -198,6 +216,8 @@ int af_rt_pool_stat(dm_in af_rt_lane_et eLane, dm_out af_rt_lane_stat_st *pstOut
 
 /* ---- 10. 本机 CLI IPC 服务端与客户端 API ---- */
 int af_rt_ipc_path(dm_in const char *pcDataDir, dm_out char *pcOut, dm_in size_t uCap);
+int af_rt_ipc_path_named(dm_in const char *pcDataDir, dm_in const char *pcIpcName,
+                         dm_out char *pcOut, dm_in size_t uCap);
 int af_rt_ipc_register(dm_in const af_rt_ipc_iface_st *pstIface);
 int af_rt_ipc_reply_take(dm_in const af_rt_msg_st *pstMsg, dm_out af_rt_ipc_reply_st *pstReply);
 int af_rt_ipc_reply_send(dm_in const af_rt_ipc_reply_st *pstReply, dm_in int iStatus,

@@ -18,6 +18,7 @@
 
 #define AF_RT_IPC_IFACE_MAX 32u
 #define AF_RT_IPC_DIAG_BUF 1024u
+#define AF_RT_IPC_NAME_MAX 16u
 
 typedef struct af__rt_ipc_name_map {
   const char *pcName;
@@ -37,8 +38,13 @@ static const af__rt_ipc_name_map_st g_astStdIfaces[] = {
   { "auth.pair_code",     AF_IPC_OP_PAIR_CODE  },
   { "setup.window_open",  AF_IPC_OP_SETUP_OPEN },
   { "session.disconnect", AF_IPC_OP_SES_DISC   },
-  { "session.diag",       AF_IPC_OP_SES_DIAG   },
-  { "session.trace",      AF_IPC_OP_SES_TRACE  }
+  { "session.diag",       AF_IPC_OP_SES_DIAG      },
+  { "session.trace",      AF_IPC_OP_SES_TRACE     },
+  { "viewer.window_wake", AF_IPC_OP_VIEWER_WAKE   },
+  { "viewer.status",      AF_IPC_OP_VIEWER_STATUS },
+  { "viewer.diag",        AF_IPC_OP_VIEWER_DIAG   },
+  { "viewer.trace",       AF_IPC_OP_VIEWER_TRACE  },
+  { "viewer.quit",        AF_IPC_OP_VIEWER_QUIT   }
 };
 
 static af__rt_ipc_state_st g_stIpc;
@@ -217,7 +223,9 @@ int af_rt__ipc_start(dm_in const af_rt_cfg_st *pstCfg) {
   if (DM_SUCCESS == iRc) {
     iRc = dm_link_request_register(AF_IPC_OP_IFACE_LIST, af__ipc_on_req, NULL, NULL);
   }
-  if (DM_SUCCESS == iRc) { iRc = af_rt_ipc_path(pstCfg->pcDataDir, acPath, sizeof(acPath)); }
+  if (DM_SUCCESS == iRc) {
+    iRc = af_rt_ipc_path_named(pstCfg->pcDataDir, pstCfg->pcIpcName, acPath, sizeof(acPath));
+  }
   if (DM_SUCCESS == iRc) { iRc = dm_link_listen(DM_LINK_PROTO_IPC, acPath, 0u); }
   if (DM_SUCCESS == iRc) { g_stIpc.bListening = DM_TRUE; }
   return iRc;
@@ -233,32 +241,55 @@ void af_rt__ipc_stop(void) {
 
 void af_rt__ipc_fini(void) { memset(&g_stIpc, 0, sizeof(g_stIpc)); }
 
-int af_rt_ipc_path(dm_in const char *pcDataDir, dm_out char *pcOut, dm_in size_t uCap) {
+static bool_t af__ipc_name_valid(const char *pcName) {
+  size_t uLen = 0u;
+
+  if ((NULL == pcName) || ('\0' == pcName[0])) { return DM_FALSE; }
+  while ('\0' != pcName[uLen]) {
+    char c = pcName[uLen];
+    bool_t bOk = ((c >= 'a') && (c <= 'z')) || ((c >= '0') && (c <= '9')) ||
+                 ('_' == c) || ('-' == c);
+    if (!bOk) { return DM_FALSE; }
+    uLen++;
+    if (uLen > AF_RT_IPC_NAME_MAX) { return DM_FALSE; }
+  }
+  return DM_TRUE;
+}
+
+int af_rt_ipc_path_named(dm_in const char *pcDataDir, dm_in const char *pcIpcName,
+                         dm_out char *pcOut, dm_in size_t uCap) {
   uint8 auDigest[DM_SHA256_DIGEST_SIZE];
   char acHex[DM_SHA256_HEX_SIZE];
+  const char *pcName = NULL;
   size_t uDirLen = 0u;
   int iW = 0;
 
   if ((NULL == pcDataDir) || ('\0' == pcDataDir[0]) || (NULL == pcOut) || (0u == uCap)) {
     return DM_INVALID;
   }
+  pcName = ((NULL != pcIpcName) && ('\0' != pcIpcName[0])) ? pcIpcName : "agent";
+  if (!af__ipc_name_valid(pcName)) { return DM_INVALID; }
   uDirLen = strlen(pcDataDir);
 #ifdef _WIN32
   (void)dm_sha256_buf(pcDataDir, uDirLen, auDigest);
   (void)dm_sha256_to_hex(auDigest, acHex, sizeof(acHex));
-  iW = snprintf(pcOut, uCap, "\\\\.\\pipe\\afar-agent-%.16s", acHex);
+  iW = snprintf(pcOut, uCap, "\\\\.\\pipe\\afar-%s-%.16s", pcName, acHex);
 #else
   while ((uDirLen > 1u) && ('/' == pcDataDir[uDirLen - 1u])) { uDirLen--; }
-  if ((uDirLen + 12u) < 100u) {
-    iW = snprintf(pcOut, uCap, "%.*s/agent.sock", (int)uDirLen, pcDataDir);
+  if ((uDirLen + strlen(pcName) + 7u) < 100u) {
+    iW = snprintf(pcOut, uCap, "%.*s/%s.sock", (int)uDirLen, pcDataDir, pcName);
   } else {
     (void)dm_sha256_buf(pcDataDir, strlen(pcDataDir), auDigest);
     (void)dm_sha256_to_hex(auDigest, acHex, sizeof(acHex));
-    iW = snprintf(pcOut, uCap, "/tmp/afar-%.16s.sock", acHex);
+    iW = snprintf(pcOut, uCap, "/tmp/afar-%s-%.16s.sock", pcName, acHex);
   }
 #endif
   if ((iW <= 0) || ((size_t)iW >= uCap)) { return DM_OVERFLOW; }
   return DM_SUCCESS;
+}
+
+int af_rt_ipc_path(dm_in const char *pcDataDir, dm_out char *pcOut, dm_in size_t uCap) {
+  return af_rt_ipc_path_named(pcDataDir, NULL, pcOut, uCap);
 }
 
 int af_rt_ipc_register(dm_in const af_rt_ipc_iface_st *pstIface) {
@@ -331,7 +362,7 @@ int af_rt_ipc_call(dm_in const af_rt_ipc_req_st *pstReq, dm_out char *pcOut, dm_
   pcOut[0] = '\0';
   u16OpID = (0u != pstReq->u16OpID) ? pstReq->u16OpID : af__ipc_lookup_op(pstReq->pcIface);
   if (0u == u16OpID) { return DM_NOT_FOUND; }
-  iRc = af_rt_ipc_path(pstReq->pcDataDir, acPath, sizeof(acPath));
+  iRc = af_rt_ipc_path_named(pstReq->pcDataDir, pstReq->pcIpcName, acPath, sizeof(acPath));
   if (DM_SUCCESS != iRc) { return iRc; }
   pcJson = (NULL != pstReq->pcJsonBody) ? pstReq->pcJsonBody : "{}";
   uJsonLen = strlen(pcJson);

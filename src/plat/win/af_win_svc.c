@@ -7,26 +7,23 @@
  ******************************************************************************
  */
 
+#define DM_LOG_MOD "win_svc"
+
 #include "af_win_int.h"
 
 #include <shlobj.h>
 #include <userenv.h>
 #include <wtsapi32.h>
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define AF_WIN_SVC_NAME       L"AfarService"
-#define AF_WIN_SVC_DISP_NAME  L"Afar Remote Display Service"
-#define AF_WIN_SVC_DESC       L"Provides persistent remote display streaming and UAC/Lockscreen input support for Afar."
 #define AF_WIN_SVC_REG_KEY    L"SOFTWARE\\Afar"
 #define AF_WIN_SVC_REG_VAL    L"DataDir"
-#define AF_WIN_SVC_NO_SESSION 0xFFFFFFFFu
 #define AF_WIN_SVC_STABLE_MS  30000ULL
-
-typedef enum af_win_svc_act { AF_WIN_SVC_ACT_NONE = 0, AF_WIN_SVC_ACT_INSTALL, AF_WIN_SVC_ACT_UNINSTALL,
-  AF_WIN_SVC_ACT_START, AF_WIN_SVC_ACT_STOP, AF_WIN_SVC_ACT_STATUS, AF_WIN_SVC_ACT_RUN } af_win_svc_act_et;
+#define AF_WIN_SVC_LOG_MAX    (2u * 1024u * 1024u)
 
 typedef struct af_win_svc_child
 {
@@ -116,7 +113,7 @@ int af_win_svc_parse_args(dm_in int argc, dm_in char **argv, dm_out int *piActio
   return DM_SUCCESS;
 }
 
-static void af__svc_sanitize_path(dm_in const char *pcIn, dm_out char *pcOut, dm_in size_t uCap)
+void af_win_svc_sanitize_path(dm_in const char *pcIn, dm_out char *pcOut, dm_in size_t uCap)
 {
   size_t uLen = 0u;
   if ((NULL == pcOut) || (0u == uCap)) { return; }
@@ -148,8 +145,8 @@ int af_win_svc_format_child_cmd(dm_in const char *pcExe, dm_in const char *pcDat
   {
     return DM_INVALID;
   }
-  af__svc_sanitize_path(pcExe, acExe, sizeof(acExe));
-  af__svc_sanitize_path(pcDataDir, acDir, sizeof(acDir));
+  af_win_svc_sanitize_path(pcExe, acExe, sizeof(acExe));
+  af_win_svc_sanitize_path(pcDataDir, acDir, sizeof(acDir));
   iN = snprintf(acCmd, sizeof(acCmd),
                 "\"%s\" run --service-child --data-dir \"%s\" --stop-event %llu",
                 acExe, acDir, (unsigned long long)uStopHandle);
@@ -157,7 +154,7 @@ int af_win_svc_format_child_cmd(dm_in const char *pcExe, dm_in const char *pcDat
   return af_win_utf8_to_wide(acCmd, pwcOut, uCap);
 }
 
-static int af__svc_read_reg_dir_real(dm_out char *pcOut, dm_in size_t uCap)
+int af_win_svc_read_reg_dir(dm_out char *pcOut, dm_in size_t uCap)
 {
   HKEY hKey = NULL;
   wchar_t awcVal[AF_PATH_MAX];
@@ -175,7 +172,7 @@ static int af__svc_read_reg_dir_real(dm_out char *pcOut, dm_in size_t uCap)
   return af_win_wide_to_utf8(awcVal, pcOut, uCap);
 }
 
-static int af__svc_write_reg_dir_real(dm_in const char *pcDir)
+int af_win_svc_write_reg_dir(dm_in const char *pcDir)
 {
   HKEY hKey = NULL;
   wchar_t awcVal[AF_PATH_MAX];
@@ -226,12 +223,12 @@ int af_win_svc_resolve_data_dir(dm_in const char *pcExplicit, dm_in uint32 u32Se
     if ((DM_SUCCESS == iRc) && ('\0' != pcOut[0]))
     {
       if (NULL != g_stSvcOps.pfWriteRegDataDir) { (void)g_stSvcOps.pfWriteRegDataDir(pcOut, g_stSvcOps.pvCtx); }
-      else { (void)af__svc_write_reg_dir_real(pcOut); }
+      else { (void)af_win_svc_write_reg_dir(pcOut); }
       return DM_SUCCESS;
     }
   }
   iRc = (NULL != g_stSvcOps.pfReadRegDataDir) ? g_stSvcOps.pfReadRegDataDir(pcOut, uCap, g_stSvcOps.pvCtx)
-                                              : af__svc_read_reg_dir_real(pcOut, uCap);
+                                              : af_win_svc_read_reg_dir(pcOut, uCap);
   if ((DM_SUCCESS == iRc) && ('\0' != pcOut[0])) { return DM_SUCCESS; }
   if (NULL != g_stSvcOps.pfGetProgramDataDir) { return g_stSvcOps.pfGetProgramDataDir(pcOut, uCap, g_stSvcOps.pvCtx); }
   if (DM_SUCCESS == af__svc_known_folder_afar(&FOLDERID_ProgramData, NULL, pcOut, uCap)) { return DM_SUCCESS; }
@@ -241,52 +238,155 @@ int af_win_svc_resolve_data_dir(dm_in const char *pcExplicit, dm_in uint32 u32Se
 
 /* ============================ Session-N 子进程托管与监督状态机 ============================ */
 
+static void af__svc_append_log_file(dm_in const char *pcDir, dm_in const char *pcLine,
+                                    dm_in size_t uLen)
+{
+  char acPath[AF_PATH_MAX];
+  wchar_t awcPath[AF_PATH_MAX];
+  HANDLE hFile = INVALID_HANDLE_VALUE;
+  LARGE_INTEGER stSz;
+  DWORD dwWr = 0u;
+
+  if ((NULL == pcDir) || ('\0' == pcDir[0]) || (NULL == pcLine) || (0u == uLen)) { return; }
+  snprintf(acPath, sizeof(acPath), "%s\\service.log", pcDir);
+  if (DM_SUCCESS != af_win_utf8_to_wide(acPath, awcPath, sizeof(awcPath) / sizeof(awcPath[0])))
+  {
+    return;
+  }
+  hFile = CreateFileW(awcPath, FILE_APPEND_DATA | FILE_READ_ATTRIBUTES,
+                      FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
+                      FILE_ATTRIBUTE_NORMAL, NULL);
+  if (INVALID_HANDLE_VALUE == hFile) { return; }
+  if (GetFileSizeEx(hFile, &stSz) && (stSz.QuadPart >= (LONGLONG)AF_WIN_SVC_LOG_MAX))
+  {
+    (void)CloseHandle(hFile);
+    hFile = CreateFileW(awcPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (INVALID_HANDLE_VALUE == hFile) { return; }
+  }
+  (void)WriteFile(hFile, pcLine, (DWORD)uLen, &dwWr, NULL);
+  (void)CloseHandle(hFile);
+}
+
+static void af__svc_log(dm_in const char *pcDirHint, dm_in const char *pcFmt, ...)
+{
+  char acMsg[768];
+  char acLine[896];
+  wchar_t awcLine[896];
+  SYSTEMTIME stTm;
+  va_list stAp;
+  int iN = 0;
+
+  if (NULL == pcFmt) { return; }
+  va_start(stAp, pcFmt);
+  (void)vsnprintf(acMsg, sizeof(acMsg), pcFmt, stAp);
+  va_end(stAp);
+  GetLocalTime(&stTm);
+  iN = snprintf(acLine, sizeof(acLine), "%04u-%02u-%02u %02u:%02u:%02u.%03u [AfarService] %s\r\n",
+                (unsigned)stTm.wYear, (unsigned)stTm.wMonth, (unsigned)stTm.wDay,
+                (unsigned)stTm.wHour, (unsigned)stTm.wMinute, (unsigned)stTm.wSecond,
+                (unsigned)stTm.wMilliseconds, acMsg);
+  if (DM_SUCCESS == af_win_utf8_to_wide(acLine, awcLine, sizeof(awcLine) / sizeof(awcLine[0])))
+  {
+    OutputDebugStringW(awcLine);
+  }
+  else
+  {
+    OutputDebugStringA(acLine);
+  }
+  DM_LOG_WARN("%s", acMsg);
+  if ((NULL != g_hSvcStatus) && (iN > 0))
+  {
+    size_t uLen = ((size_t)iN < sizeof(acLine)) ? (size_t)iN : (sizeof(acLine) - 1u);
+    if ((NULL != pcDirHint) && ('\0' != pcDirHint[0]))
+    {
+      af__svc_append_log_file(pcDirHint, acLine, uLen);
+    }
+    else
+    {
+      char acProg[AF_PATH_MAX];
+      if (DM_SUCCESS != af__svc_known_folder_afar(&FOLDERID_ProgramData, NULL, acProg, sizeof(acProg)))
+      {
+        snprintf(acProg, sizeof(acProg), "C:\\ProgramData\\Afar");
+      }
+      (void)af_plat_mkdir_private(acProg);
+      af__svc_append_log_file(acProg, acLine, uLen);
+    }
+  }
+}
+
+static void af__svc_prepare_data_dir(dm_in const char *pcDataDir)
+{
+  static const char *const s_apcFiles[] = {
+      "agent.lock", "agent.log", "config.json", "state.json",
+      "devices.json", "tls-cert.der", "tls-key.der"
+  };
+  char acFile[AF_PATH_MAX];
+  size_t i = 0u;
+  int iRc = DM_SUCCESS;
+
+  if ((NULL == pcDataDir) || ('\0' == pcDataDir[0])) { return; }
+  iRc = af_plat_mkdir_private(pcDataDir);
+  if (DM_SUCCESS != iRc)
+  {
+    af__svc_log(NULL, "prepare data_dir mkdir failed dir=%s rc=%d err=%lu", pcDataDir, iRc,
+                (unsigned long)GetLastError());
+  }
+  if (!af_win_repair_private_acl(pcDataDir, DM_TRUE))
+  {
+    af__svc_log(NULL, "prepare data_dir ACL repair failed dir=%s err=%lu", pcDataDir,
+                (unsigned long)GetLastError());
+  }
+  for (i = 0u; i < (sizeof(s_apcFiles) / sizeof(s_apcFiles[0])); i++)
+  {
+    snprintf(acFile, sizeof(acFile), "%s\\%s", pcDataDir, s_apcFiles[i]);
+    if (af_plat_file_exists(acFile))
+    {
+      (void)af_win_repair_private_acl(acFile, DM_FALSE);
+    }
+  }
+}
+
 static int af__svc_dup_session_token(dm_in uint32 u32SessionId, dm_out HANDLE *phTokOut)
 {
   HANDLE hSelf = NULL;
   HANDLE hDup = NULL;
   DWORD dwSess = u32SessionId;
   *phTokOut = NULL;
-  if (!OpenProcessToken(GetCurrentProcess(), MAXIMUM_ALLOWED, &hSelf) || (NULL == hSelf)) { return DM_IO; }
+  if (!OpenProcessToken(GetCurrentProcess(), MAXIMUM_ALLOWED, &hSelf) || (NULL == hSelf))
+  {
+    af__svc_log(NULL, "OpenProcessToken failed err=%lu", (unsigned long)GetLastError());
+    return DM_IO;
+  }
   if (!DuplicateTokenEx(hSelf, MAXIMUM_ALLOWED, NULL, SecurityIdentification, TokenPrimary, &hDup) || (NULL == hDup))
-  { (void)CloseHandle(hSelf); return DM_IO; }
+  {
+    af__svc_log(NULL, "DuplicateTokenEx failed err=%lu", (unsigned long)GetLastError());
+    (void)CloseHandle(hSelf);
+    return DM_IO;
+  }
   (void)CloseHandle(hSelf);
-  if (!SetTokenInformation(hDup, TokenSessionId, &dwSess, (DWORD)sizeof(dwSess))) { (void)CloseHandle(hDup); return DM_IO; }
+  if (!SetTokenInformation(hDup, TokenSessionId, &dwSess, (DWORD)sizeof(dwSess)))
+  {
+    af__svc_log(NULL, "SetTokenInformation(TokenSessionId=%u) failed err=%lu", (unsigned)u32SessionId,
+                (unsigned long)GetLastError());
+    (void)CloseHandle(hDup);
+    return DM_IO;
+  }
   {
     DWORD dwUiAccess = 1u;
-    (void)SetTokenInformation(hDup, TokenUIAccess, &dwUiAccess, (DWORD)sizeof(dwUiAccess));
+    if (!SetTokenInformation(hDup, TokenUIAccess, &dwUiAccess, (DWORD)sizeof(dwUiAccess)))
+    {
+      af__svc_log(NULL, "SetTokenInformation(TokenUIAccess) failed sess=%u err=%lu",
+                  (unsigned)u32SessionId, (unsigned long)GetLastError());
+    }
   }
   *phTokOut = hDup;
   return DM_SUCCESS;
 }
 
-static int af__svc_spawn_child_real(dm_in uint32 u32SessionId, dm_in const char *pcDataDir,
-                                    dm_out af_win_svc_child_st *pstChild)
+static HANDLE af__svc_create_kill_job(void)
 {
-  HANDLE hTok = NULL;
-  HANDLE hStopEv = NULL;
-  HANDLE hJob = NULL;
-  LPVOID pvEnv = NULL;
-  char acExe[AF_PATH_MAX];
-  wchar_t awcCmd[2560];
-  wchar_t awcDesk[] = L"winsta0\\default";
-  SECURITY_ATTRIBUTES stEvSa = {(DWORD)sizeof(SECURITY_ATTRIBUTES), NULL, TRUE};
-  STARTUPINFOW stSi;
-  PROCESS_INFORMATION stPi;
-  DWORD dwFlags = CREATE_NO_WINDOW | CREATE_SUSPENDED;
-  BOOL bOk = FALSE;
-
-  memset(pstChild, 0, sizeof(*pstChild));
-  if ((DM_SUCCESS != af_plat_exe_path(acExe, sizeof(acExe))) || (DM_SUCCESS != af__svc_dup_session_token(u32SessionId, &hTok))) { return DM_IO; }
-  hStopEv = CreateEventW(&stEvSa, TRUE, FALSE, NULL);
-  if ((NULL == hStopEv) || (DM_SUCCESS != af_win_svc_format_child_cmd(acExe, pcDataDir, (uintptr_t)hStopEv, awcCmd, sizeof(awcCmd) / sizeof(awcCmd[0]))))
-  {
-    if (NULL != hStopEv) { (void)CloseHandle(hStopEv); }
-    (void)CloseHandle(hTok);
-    return DM_IO;
-  }
-  if (CreateEnvironmentBlock(&pvEnv, hTok, FALSE) && (NULL != pvEnv)) { dwFlags |= CREATE_UNICODE_ENVIRONMENT; }
-  hJob = CreateJobObjectW(NULL, NULL);
+  HANDLE hJob = CreateJobObjectW(NULL, NULL);
   if (NULL != hJob)
   {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION stLim;
@@ -294,17 +394,82 @@ static int af__svc_spawn_child_real(dm_in uint32 u32SessionId, dm_in const char 
     stLim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     (void)SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, &stLim, (DWORD)sizeof(stLim));
   }
+  return hJob;
+}
+
+static void af__svc_attach_resume_child(dm_in const char *pcDataDir, dm_in HANDLE hJob,
+                                        dm_in const PROCESS_INFORMATION *pstPi)
+{
+  if ((NULL != hJob) && !AssignProcessToJobObject(hJob, pstPi->hProcess))
+  {
+    af__svc_log(pcDataDir, "AssignProcessToJobObject failed pid=%lu err=%lu",
+                (unsigned long)pstPi->dwProcessId, (unsigned long)GetLastError());
+  }
+  if ((DWORD)-1 == ResumeThread(pstPi->hThread))
+  {
+    af__svc_log(pcDataDir, "ResumeThread failed pid=%lu err=%lu",
+                (unsigned long)pstPi->dwProcessId, (unsigned long)GetLastError());
+  }
+  (void)CloseHandle(pstPi->hThread);
+}
+
+static int af__svc_spawn_child_real(dm_in uint32 u32SessionId, dm_in const char *pcDataDir,
+                                    dm_out af_win_svc_child_st *pstChild)
+{
+  HANDLE hTok = NULL, hStopEv = NULL, hJob = NULL;
+  LPVOID pvEnv = NULL;
+  char acExe[AF_PATH_MAX];
+  wchar_t awcCmd[2560], awcDesk[] = L"winsta0\\default";
+  SECURITY_ATTRIBUTES stEvSa = {(DWORD)sizeof(SECURITY_ATTRIBUTES), NULL, TRUE};
+  STARTUPINFOW stSi;
+  PROCESS_INFORMATION stPi;
+  DWORD dwFlags = CREATE_NO_WINDOW | CREATE_SUSPENDED;
+  int iRc = DM_SUCCESS;
+
+  memset(pstChild, 0, sizeof(*pstChild));
+  af__svc_prepare_data_dir(pcDataDir);
+  iRc = af_plat_exe_path(acExe, sizeof(acExe));
+  if (DM_SUCCESS != iRc)
+  {
+    af__svc_log(pcDataDir, "af_plat_exe_path failed rc=%d err=%lu", iRc, (unsigned long)GetLastError());
+    return DM_IO;
+  }
+  if (DM_SUCCESS != af__svc_dup_session_token(u32SessionId, &hTok)) { return DM_IO; }
+  hStopEv = CreateEventW(&stEvSa, TRUE, FALSE, NULL);
+  if (NULL == hStopEv)
+  {
+    af__svc_log(pcDataDir, "CreateEventW(stop) failed err=%lu", (unsigned long)GetLastError());
+    (void)CloseHandle(hTok);
+    return DM_IO;
+  }
+  iRc = af_win_svc_format_child_cmd(acExe, pcDataDir, (uintptr_t)hStopEv, awcCmd,
+                                    sizeof(awcCmd) / sizeof(awcCmd[0]));
+  if (DM_SUCCESS != iRc)
+  {
+    af__svc_log(pcDataDir, "format_child_cmd failed rc=%d exe=%s dir=%s", iRc, acExe, pcDataDir);
+    (void)CloseHandle(hStopEv);
+    (void)CloseHandle(hTok);
+    return DM_IO;
+  }
+  if (CreateEnvironmentBlock(&pvEnv, hTok, FALSE) && (NULL != pvEnv)) { dwFlags |= CREATE_UNICODE_ENVIRONMENT; }
+  hJob = af__svc_create_kill_job();
   memset(&stSi, 0, sizeof(stSi));
   stSi.cb = (DWORD)sizeof(stSi);
   stSi.lpDesktop = awcDesk;
   memset(&stPi, 0, sizeof(stPi));
-  bOk = CreateProcessAsUserW(hTok, NULL, awcCmd, NULL, NULL, TRUE, dwFlags, pvEnv, NULL, &stSi, &stPi);
+  if (!CreateProcessAsUserW(hTok, NULL, awcCmd, NULL, NULL, TRUE, dwFlags, pvEnv, NULL, &stSi, &stPi))
+  {
+    af__svc_log(pcDataDir, "CreateProcessAsUserW failed sess=%u dir=%s err=%lu",
+                (unsigned)u32SessionId, pcDataDir, (unsigned long)GetLastError());
+    if (NULL != pvEnv) { (void)DestroyEnvironmentBlock(pvEnv); }
+    (void)CloseHandle(hTok);
+    if (NULL != hJob) { (void)CloseHandle(hJob); }
+    (void)CloseHandle(hStopEv);
+    return DM_IO;
+  }
   if (NULL != pvEnv) { (void)DestroyEnvironmentBlock(pvEnv); }
   (void)CloseHandle(hTok);
-  if (!bOk) { if (NULL != hJob) { (void)CloseHandle(hJob); } (void)CloseHandle(hStopEv); return DM_IO; }
-  if (NULL != hJob) { (void)AssignProcessToJobObject(hJob, stPi.hProcess); }
-  (void)ResumeThread(stPi.hThread);
-  (void)CloseHandle(stPi.hThread);
+  af__svc_attach_resume_child(pcDataDir, hJob, &stPi);
   pstChild->hProcess = stPi.hProcess;
   pstChild->hJob = hJob;
   pstChild->hStopEv = hStopEv;
@@ -312,6 +477,8 @@ static int af__svc_spawn_child_real(dm_in uint32 u32SessionId, dm_in const char 
   pstChild->dwPid = stPi.dwProcessId;
   pstChild->u64StartMs = GetTickCount64();
   pstChild->bActive = DM_TRUE;
+  af__svc_log(pcDataDir, "spawned child pid=%lu sess=%u data_dir=%s",
+              (unsigned long)pstChild->dwPid, (unsigned)u32SessionId, pcDataDir);
   return DM_SUCCESS;
 }
 
@@ -348,22 +515,58 @@ static int af__svc_wait_ev(dm_in HANDLE hStopEv, dm_in HANDLE hWakeEv, dm_in HAN
   return (WAIT_TIMEOUT == dwW) ? 3 : 0;
 }
 
+static uint32 af__svc_active_sess(void)
+{
+  return (NULL != g_stSvcOps.pfGetActiveSession)
+             ? g_stSvcOps.pfGetActiveSession(g_stSvcOps.pvCtx)
+             : (uint32)WTSGetActiveConsoleSessionId();
+}
+
+static void af__svc_on_child_exit(dm_io af_win_svc_child_st *pstChild, dm_in const char *pcLastDir,
+                                  dm_io uint32 *pu32Crashes, dm_out uint32 *pu32BackoffMs)
+{
+  uint64 u64Now = (NULL != g_stSvcOps.pfNowMs) ? g_stSvcOps.pfNowMs(g_stSvcOps.pvCtx) : GetTickCount64();
+  uint64 u64RunMs = u64Now - pstChild->u64StartMs;
+  DWORD dwExit = 0u;
+  DWORD dwPid = pstChild->dwPid;
+  uint32 u32ChildSess = pstChild->u32SessionId;
+
+  if ((NULL == g_stSvcOps.pfStopChild) && (NULL != pstChild->hProcess))
+  {
+    (void)GetExitCodeProcess(pstChild->hProcess, &dwExit);
+  }
+  af__svc_stop_child(pstChild, 0u);
+  *pu32Crashes = (u64RunMs >= AF_WIN_SVC_STABLE_MS) ? 1u : (*pu32Crashes + 1u);
+  *pu32BackoffMs = af_win_svc_backoff_ms(*pu32Crashes);
+  if (NULL == g_stSvcOps.pfStopChild)
+  {
+    af__svc_log(pcLastDir,
+                "child exited pid=%lu sess=%u exit_code=%lu run_ms=%llu crashes=%u backoff_ms=%u",
+                (unsigned long)dwPid, (unsigned)u32ChildSess, (unsigned long)dwExit,
+                (unsigned long long)u64RunMs, (unsigned)*pu32Crashes, (unsigned)*pu32BackoffMs);
+  }
+}
+
 int af_win_svc_run_loop(dm_in const char *pcExplicitDataDir, dm_in HANDLE hStopEv, dm_in HANDLE hWakeEv)
 {
   af_win_svc_child_st stChild;
-  uint32 u32Crashes = 0u;
-  uint32 u32BackoffMs = 0u;
+  char acLastDir[AF_PATH_MAX];
+  uint32 u32Crashes = 0u, u32BackoffMs = 0u;
 
   memset(&stChild, 0, sizeof(stChild));
+  acLastDir[0] = '\0';
   for (;;)
   {
-    uint32 u32Sess = (NULL != g_stSvcOps.pfGetActiveSession)
-                         ? g_stSvcOps.pfGetActiveSession(g_stSvcOps.pvCtx)
-                         : (uint32)WTSGetActiveConsoleSessionId();
+    uint32 u32Sess = af__svc_active_sess();
     int iW = 0;
 
     if (stChild.bActive && (stChild.u32SessionId != u32Sess))
     {
+      if (NULL == g_stSvcOps.pfStopChild)
+      {
+        af__svc_log(acLastDir, "session changed old=%u new=%u stopping pid=%lu",
+                    (unsigned)stChild.u32SessionId, (unsigned)u32Sess, (unsigned long)stChild.dwPid);
+      }
       af__svc_stop_child(&stChild, 4000u);
       u32Crashes = 0u;
       u32BackoffMs = 0u;
@@ -378,27 +581,29 @@ int af_win_svc_run_loop(dm_in const char *pcExplicitDataDir, dm_in HANDLE hStopE
         u32BackoffMs = 0u;
         if (0 == iW) { break; }
         if (1 == iW) { continue; }
-        u32Sess = (NULL != g_stSvcOps.pfGetActiveSession)
-                      ? g_stSvcOps.pfGetActiveSession(g_stSvcOps.pvCtx)
-                      : (uint32)WTSGetActiveConsoleSessionId();
+        u32Sess = af__svc_active_sess();
         if (AF_WIN_SVC_NO_SESSION == u32Sess) { continue; }
       }
       (void)af_win_svc_resolve_data_dir(pcExplicitDataDir, u32Sess, acDir, sizeof(acDir));
+      snprintf(acLastDir, sizeof(acLastDir), "%s", acDir);
       iSpawn = (NULL != g_stSvcOps.pfSpawnChild)
                    ? g_stSvcOps.pfSpawnChild(u32Sess, acDir, &stChild, g_stSvcOps.pvCtx)
                    : af__svc_spawn_child_real(u32Sess, acDir, &stChild);
-      if (DM_SUCCESS != iSpawn) { u32Crashes++; u32BackoffMs = af_win_svc_backoff_ms(u32Crashes); continue; }
+      if (DM_SUCCESS != iSpawn)
+      {
+        u32Crashes++;
+        u32BackoffMs = af_win_svc_backoff_ms(u32Crashes);
+        if (NULL == g_stSvcOps.pfSpawnChild)
+        {
+          af__svc_log(acDir, "spawn child failed sess=%u dir=%s rc=%d crashes=%u backoff_ms=%u",
+                      (unsigned)u32Sess, acDir, iSpawn, (unsigned)u32Crashes, (unsigned)u32BackoffMs);
+        }
+        continue;
+      }
     }
     iW = af__svc_wait_ev(hStopEv, hWakeEv, stChild.bActive ? stChild.hProcess : NULL, INFINITE);
     if (0 == iW) { break; }
-    if (2 == iW)
-    {
-      uint64 u64Now = (NULL != g_stSvcOps.pfNowMs) ? g_stSvcOps.pfNowMs(g_stSvcOps.pvCtx) : GetTickCount64();
-      uint64 u64RunMs = u64Now - stChild.u64StartMs;
-      af__svc_stop_child(&stChild, 0u);
-      u32Crashes = (u64RunMs >= AF_WIN_SVC_STABLE_MS) ? 1u : (u32Crashes + 1u);
-      u32BackoffMs = af_win_svc_backoff_ms(u32Crashes);
-    }
+    if (2 == iW) { af__svc_on_child_exit(&stChild, acLastDir, &u32Crashes, &u32BackoffMs); }
   }
   if (stChild.bActive) { af__svc_stop_child(&stChild, 5000u); }
   return DM_SUCCESS;
@@ -480,7 +685,11 @@ static void WINAPI af__svc_main(DWORD dwArgc, LPWSTR *ppwcArgv)
   (void)InterlockedExchangePointer((PVOID volatile *)&g_hSvcWakeEv, hWake);
   ReleaseSRWLockExclusive(&g_stSvcEvLock);
   af__svc_report_state(SERVICE_RUNNING, NO_ERROR, 0u);
+  af__svc_log(('\0' != g_acSvcRunDataDir[0]) ? g_acSvcRunDataDir : NULL,
+              "service running version=%s explicit_dir=%s", AF_VERSION,
+              ('\0' != g_acSvcRunDataDir[0]) ? g_acSvcRunDataDir : "(auto)");
   (void)af_win_svc_run_loop(g_acSvcRunDataDir, hStop, hWake);
+  af__svc_log(('\0' != g_acSvcRunDataDir[0]) ? g_acSvcRunDataDir : NULL, "service stopping");
   AcquireSRWLockExclusive(&g_stSvcEvLock);
   hStop = (HANDLE)InterlockedExchangePointer((PVOID volatile *)&g_hSvcStopEv, NULL);
   hWake = (HANDLE)InterlockedExchangePointer((PVOID volatile *)&g_hSvcWakeEv, NULL);
@@ -490,150 +699,7 @@ static void WINAPI af__svc_main(DWORD dwArgc, LPWSTR *ppwcArgv)
   af__svc_report_state(SERVICE_STOPPED, NO_ERROR, 0u);
 }
 
-/* ============================ SCM 管理子命令 ============================ */
-
-static const char *af__svc_state_str(dm_in DWORD dwState)
-{
-  static const char *const apcSt[8] = {"unknown", "stopped", "start_pending", "stop_pending",
-                                       "running", "continue_pending", "pause_pending", "paused"};
-  return (dwState <= 7u) ? apcSt[dwState] : "unknown";
-}
-
-static bool_t af__svc_wait_state(dm_in SC_HANDLE hSvc, dm_in DWORD dwWant, dm_in uint32 u32MaxMs)
-{
-  uint64 u64End = GetTickCount64() + (uint64)u32MaxMs;
-  SERVICE_STATUS_PROCESS stSsp;
-  DWORD dwNeed = 0u;
-  for (;;)
-  {
-    memset(&stSsp, 0, sizeof(stSsp));
-    if (!QueryServiceStatusEx(hSvc, SC_STATUS_PROCESS_INFO, (LPBYTE)&stSsp, (DWORD)sizeof(stSsp), &dwNeed)) { return DM_FALSE; }
-    if (dwWant == stSsp.dwCurrentState) { return DM_TRUE; }
-    if (GetTickCount64() >= u64End) { return DM_FALSE; }
-    Sleep(100u);
-  }
-}
-
-static int af__svc_cmd_install(dm_in const char *pcExplicitDir)
-{
-  char acExe[AF_PATH_MAX], acExeC[AF_PATH_MAX], acDir[AF_PATH_MAX], acDirC[AF_PATH_MAX], acBin[2560];
-  wchar_t awcBin[2560];
-  SC_HANDLE hScm = NULL, hSvc = NULL;
-  SERVICE_DESCRIPTIONW stDesc = {(LPWSTR)AF_WIN_SVC_DESC};
-  SC_ACTION astAct[3] = {{SC_ACTION_RESTART, 1000u}, {SC_ACTION_RESTART, 2000u}, {SC_ACTION_RESTART, 5000u}};
-  SERVICE_FAILURE_ACTIONSW stFail;
-
-  if (DM_SUCCESS != af_plat_exe_path(acExe, sizeof(acExe))) { return DM_IO; }
-  af__svc_sanitize_path(acExe, acExeC, sizeof(acExeC));
-  if ((NULL != pcExplicitDir) && ('\0' != pcExplicitDir[0]))
-  {
-    snprintf(acDir, sizeof(acDir), "%s", pcExplicitDir);
-    af__svc_sanitize_path(acDir, acDirC, sizeof(acDirC));
-    snprintf(acBin, sizeof(acBin), "\"%s\" service run --data-dir \"%s\"", acExeC, acDirC);
-  }
-  else
-  {
-    (void)af_plat_default_data_dir(acDir, sizeof(acDir));
-    snprintf(acBin, sizeof(acBin), "\"%s\" service run", acExeC);
-  }
-  if (DM_SUCCESS != af_win_utf8_to_wide(acBin, awcBin, sizeof(awcBin) / sizeof(awcBin[0]))) { return DM_INVALID; }
-  hScm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CREATE_SERVICE | SC_MANAGER_CONNECT);
-  if (NULL == hScm) { fprintf(stderr, "service install failed: SCM err=%lu (Admin required)\n", (unsigned long)GetLastError()); return DM_FAILD; }
-  (void)af__svc_write_reg_dir_real(acDir);
-  hSvc = CreateServiceW(hScm, AF_WIN_SVC_NAME, AF_WIN_SVC_DISP_NAME, SERVICE_ALL_ACCESS,
-                        SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, awcBin,
-                        NULL, NULL, NULL, NULL, NULL);
-  if ((NULL == hSvc) && (ERROR_SERVICE_EXISTS == GetLastError()))
-  {
-    hSvc = OpenServiceW(hScm, AF_WIN_SVC_NAME, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_STATUS);
-    if ((NULL != hSvc) && !ChangeServiceConfigW(hSvc, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
-                                                SERVICE_ERROR_NORMAL, awcBin, NULL, NULL, NULL,
-                                                NULL, NULL, AF_WIN_SVC_DISP_NAME))
-    { (void)CloseServiceHandle(hSvc); hSvc = NULL; }
-  }
-  if (NULL == hSvc) { fprintf(stderr, "service install failed: err=%lu\n", (unsigned long)GetLastError()); (void)CloseServiceHandle(hScm); return DM_FAILD; }
-  (void)ChangeServiceConfig2W(hSvc, SERVICE_CONFIG_DESCRIPTION, &stDesc);
-  memset(&stFail, 0, sizeof(stFail));
-  stFail.dwResetPeriod = 60u;
-  stFail.cActions = 3u;
-  stFail.lpsaActions = astAct;
-  (void)ChangeServiceConfig2W(hSvc, SERVICE_CONFIG_FAILURE_ACTIONS, &stFail);
-  (void)CloseServiceHandle(hSvc);
-  (void)CloseServiceHandle(hScm);
-  printf("service AfarService installed (data_dir=%s)\n", acDir);
-  return DM_SUCCESS;
-}
-
-static int af__svc_cmd_uninstall(void)
-{
-  SC_HANDLE hScm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), hSvc = NULL;
-  SERVICE_STATUS stStat;
-  BOOL bDel = FALSE;
-  if (NULL == hScm) { fprintf(stderr, "service uninstall failed: SCM err=%lu\n", (unsigned long)GetLastError()); return DM_FAILD; }
-  hSvc = OpenServiceW(hScm, AF_WIN_SVC_NAME, DELETE | SERVICE_STOP | SERVICE_QUERY_STATUS);
-  if (NULL == hSvc)
-  {
-    DWORD dwErr = GetLastError();
-    (void)CloseServiceHandle(hScm);
-    if (ERROR_SERVICE_DOES_NOT_EXIST == dwErr) { printf("service AfarService not installed\n"); return DM_SUCCESS; }
-    fprintf(stderr, "service uninstall failed: OpenService err=%lu\n", (unsigned long)dwErr);
-    return DM_FAILD;
-  }
-  if (ControlService(hSvc, SERVICE_CONTROL_STOP, &stStat)) { (void)af__svc_wait_state(hSvc, SERVICE_STOPPED, 5000u); }
-  bDel = DeleteService(hSvc);
-  (void)CloseServiceHandle(hSvc);
-  (void)CloseServiceHandle(hScm);
-  if (!bDel) { fprintf(stderr, "service uninstall failed: DeleteService err=%lu\n", (unsigned long)GetLastError()); return DM_FAILD; }
-  printf("service AfarService uninstalled\n");
-  return DM_SUCCESS;
-}
-
-static int af__svc_cmd_start_stop(dm_in bool_t bStart)
-{
-  SC_HANDLE hScm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), hSvc = NULL;
-  SERVICE_STATUS stStat;
-  bool_t bOk = DM_FALSE;
-  if (NULL == hScm) { return DM_FAILD; }
-  hSvc = OpenServiceW(hScm, AF_WIN_SVC_NAME, (bStart ? SERVICE_START : SERVICE_STOP) | SERVICE_QUERY_STATUS);
-  if (NULL == hSvc) { fprintf(stderr, "service %s failed: OpenService err=%lu\n", bStart ? "start" : "stop", (unsigned long)GetLastError()); (void)CloseServiceHandle(hScm); return DM_FAILD; }
-  if (bStart && (StartServiceW(hSvc, 0u, NULL) || (ERROR_SERVICE_ALREADY_RUNNING == GetLastError()))) { bOk = af__svc_wait_state(hSvc, SERVICE_RUNNING, 10000u); }
-  else if ((!bStart) && (ControlService(hSvc, SERVICE_CONTROL_STOP, &stStat) || (ERROR_SERVICE_NOT_ACTIVE == GetLastError()))) { bOk = af__svc_wait_state(hSvc, SERVICE_STOPPED, 10000u); }
-  (void)CloseServiceHandle(hSvc);
-  (void)CloseServiceHandle(hScm);
-  if (!bOk) { fprintf(stderr, "service %s failed (err=%lu)\n", bStart ? "start" : "stop", (unsigned long)GetLastError()); return DM_FAILD; }
-  printf("service AfarService %s\n", bStart ? "running" : "stopped");
-  return DM_SUCCESS;
-}
-
-static int af__svc_cmd_status(void)
-{
-  SC_HANDLE hScm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
-  const char *pcState = "not_installed";
-  DWORD dwPid = 0u;
-  uint32 u32Sess = (uint32)WTSGetActiveConsoleSessionId();
-  char acRegDir[AF_PATH_MAX], acSess[32];
-
-  acRegDir[0] = '\0';
-  (void)af__svc_read_reg_dir_real(acRegDir, sizeof(acRegDir));
-  if (NULL != hScm)
-  {
-    SC_HANDLE hSvc = OpenServiceW(hScm, AF_WIN_SVC_NAME, SERVICE_QUERY_STATUS);
-    if (NULL != hSvc)
-    {
-      SERVICE_STATUS_PROCESS stSsp;
-      DWORD dwNeed = 0u;
-      memset(&stSsp, 0, sizeof(stSsp));
-      if (QueryServiceStatusEx(hSvc, SC_STATUS_PROCESS_INFO, (LPBYTE)&stSsp, (DWORD)sizeof(stSsp), &dwNeed)) { pcState = af__svc_state_str(stSsp.dwCurrentState); dwPid = stSsp.dwProcessId; }
-      (void)CloseServiceHandle(hSvc);
-    }
-    (void)CloseServiceHandle(hScm);
-  }
-  if (AF_WIN_SVC_NO_SESSION == u32Sess) { snprintf(acSess, sizeof(acSess), "none"); }
-  else { snprintf(acSess, sizeof(acSess), "%u", (unsigned)u32Sess); }
-  printf("service: AfarService\nstatus: %s\npid: %lu\nconsole_session: %s\ndata_dir: %s\n",
-         pcState, (unsigned long)dwPid, acSess, ('\0' != acRegDir[0]) ? acRegDir : "(default)");
-  return DM_SUCCESS;
-}
+/* ============================ 服务子命令分发入口 ============================ */
 
 int af_plat_service_cmd(dm_in int argc, dm_in char **argv)
 {
@@ -646,11 +712,7 @@ int af_plat_service_cmd(dm_in int argc, dm_in char **argv)
     fprintf(stderr, "usage: afar-agent service <install|uninstall|start|stop|status|run> [--data-dir <dir>]\n");
     return DM_INVALID;
   }
-  if (AF_WIN_SVC_ACT_INSTALL == iAct) { return af__svc_cmd_install(acDataDir); }
-  if (AF_WIN_SVC_ACT_UNINSTALL == iAct) { return af__svc_cmd_uninstall(); }
-  if (AF_WIN_SVC_ACT_START == iAct) { return af__svc_cmd_start_stop(DM_TRUE); }
-  if (AF_WIN_SVC_ACT_STOP == iAct) { return af__svc_cmd_start_stop(DM_FALSE); }
-  if (AF_WIN_SVC_ACT_STATUS == iAct) { return af__svc_cmd_status(); }
+  if (AF_WIN_SVC_ACT_RUN != iAct) { return af_win_svc_cmd_exec(iAct, acDataDir); }
   snprintf(g_acSvcRunDataDir, sizeof(g_acSvcRunDataDir), "%s", acDataDir);
   if (!StartServiceCtrlDispatcherW(astTbl))
   {

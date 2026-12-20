@@ -99,6 +99,8 @@ static uint8 af__inj_active_drag_btn(dm_in uint8 u8Mask, dm_out uint8 *pu8Kind)
   if (0u != (u8Mask & 0x01u)) { *pu8Kind = 3u; return 0u; }
   if (0u != (u8Mask & 0x02u)) { *pu8Kind = 3u; return 1u; }
   if (0u != (u8Mask & 0x04u)) { *pu8Kind = 3u; return 2u; }
+  if (0u != (u8Mask & 0x08u)) { *pu8Kind = 3u; return 3u; }
+  if (0u != (u8Mask & 0x10u)) { *pu8Kind = 3u; return 4u; }
   *pu8Kind = 0u;
   return 0u;
 }
@@ -201,7 +203,7 @@ static void af__inj_handle_mouse_btn(dm_io af_inj_ctx_st *pstInj, dm_in const af
   af_inject_mouse_st stEv;
   uint8 u8Btn = pstIt->u.stBtn.u8Btn;
 
-  if (u8Btn > 2u)
+  if (u8Btn >= 5u)
   {
     return;
   }
@@ -365,7 +367,7 @@ static void af__inj_release_all(dm_io af_inj_ctx_st *pstInj)
       pstInj->stOps.pfInjectKey((uint16)i, DM_FALSE, &pstInj->u64ModFlags);
     }
   }
-  for (u8Btn = 0u; u8Btn < 3u; u8Btn++)
+  for (u8Btn = 0u; u8Btn < 5u; u8Btn++)
   {
     if (0u != (pstInj->u8BtnMask & (1u << u8Btn)))
     {

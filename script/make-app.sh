@@ -7,6 +7,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 OUT_DIR="${ROOT_DIR}/build/dist"
 BIN_PATH=""
+VIEWER_BIN_PATH=""
 VERSION=""
 SIGN_IDENTITY=""
 NOTARIZE_PROFILE=""
@@ -21,6 +22,7 @@ Package Afar.app (and optionally Afar-<version>.dmg) for macOS.
 Options:
   --out-dir <dir>              Output directory (default: <repo>/build/dist)
   --bin <path>                 Prebuilt afar-agent binary (default: builds release via build.py)
+  --viewer-bin <path>          Prebuilt afar-viewer binary (default: auto-detected next to afar-agent)
   --version <ver>              Bundle version (default: read from shell/Info.mac.plist, verified against src/af_modules.h)
   --sign <identity>            Developer ID / signing identity for codesign (default: ad-hoc '-')
   --notarize <keychain-profile>
@@ -55,6 +57,11 @@ while [[ $# -gt 0 ]]; do
     --bin)
       require_arg "$@"
       BIN_PATH="$2"
+      shift 2
+      ;;
+    --viewer-bin)
+      require_arg "$@"
+      VIEWER_BIN_PATH="$2"
       shift 2
       ;;
     --version)
@@ -138,19 +145,38 @@ else
   [[ -f "${BIN_PATH}" ]] || die "expected release binary not found: ${BIN_PATH}"
 fi
 
-# 2b. Verify no local machine paths leaked into the shipped binary
-for p in "${HOME}" "${ROOT_DIR}"; do
-  if [[ -n "${p}" ]] && strings -a "${BIN_PATH}" | grep -qF "${p}"; then
-    die "local path '${p}' found embedded in ${BIN_PATH}; rebuild cleanly with -ffile-prefix-map"
+# 2a. Resolve optional afar-viewer binary (co-located in MacOS/ when built)
+if [[ -n "${VIEWER_BIN_PATH}" ]]; then
+  if [[ ! -f "${VIEWER_BIN_PATH}" ]]; then
+    die "specified viewer binary not found: ${VIEWER_BIN_PATH}"
   fi
+  VIEWER_BIN_PATH="$(cd "$(dirname "${VIEWER_BIN_PATH}")" && pwd)/$(basename "${VIEWER_BIN_PATH}")"
+else
+  AUTO_VIEWER_BIN="$(dirname "${BIN_PATH}")/afar-viewer"
+  if [[ -f "${AUTO_VIEWER_BIN}" ]]; then
+    VIEWER_BIN_PATH="${AUTO_VIEWER_BIN}"
+  fi
+fi
+
+# 2b. Verify no local machine paths leaked into the shipped binary
+for bin_chk in "${BIN_PATH}" "${VIEWER_BIN_PATH}"; do
+  [[ -n "${bin_chk}" ]] || continue
+  for p in "${HOME}" "${ROOT_DIR}"; do
+    if [[ -n "${p}" ]] && strings -a "${bin_chk}" | grep -qF "${p}"; then
+      die "local path '${p}' found embedded in ${bin_chk}; rebuild cleanly with -ffile-prefix-map"
+    fi
+  done
 done
 
 # 2c. Verify binary only dynamically links Apple system frameworks/libs (all C deps statically linked)
-BAD_DYLIBS="$(otool -L "${BIN_PATH}" | tail -n +2 | awk '{print $1}' | grep -vE '^(/System/Library/|/usr/lib/)' || true)"
-if [[ -n "${BAD_DYLIBS}" ]]; then
-  printf '%s\n' "${BAD_DYLIBS}" >&2
-  die "unexpected non-system dynamic library dependency in ${BIN_PATH}"
-fi
+for bin_chk in "${BIN_PATH}" "${VIEWER_BIN_PATH}"; do
+  [[ -n "${bin_chk}" ]] || continue
+  BAD_DYLIBS="$(otool -L "${bin_chk}" | tail -n +2 | awk '{print $1}' | grep -vE '^(/System/Library/|/usr/lib/)' || true)"
+  if [[ -n "${BAD_DYLIBS}" ]]; then
+    printf '%s\n' "${BAD_DYLIBS}" >&2
+    die "unexpected non-system dynamic library dependency in ${bin_chk}"
+  fi
+done
 
 mkdir -p "${OUT_DIR}"
 OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
@@ -161,9 +187,12 @@ MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RES_DIR="${CONTENTS_DIR}/Resources"
 INFO_PLIST="${CONTENTS_DIR}/Info.plist"
 APP_BIN="${MACOS_DIR}/afar-agent"
+APP_VIEWER_BIN="${MACOS_DIR}/afar-viewer"
 APP_SETUP_HTML="${RES_DIR}/setup.html"
 APP_ARRANGE_HTML="${RES_DIR}/arrange.html"
 APP_ICON_DST="${RES_DIR}/AppIcon.icns"
+APP_UI_DIR="${RES_DIR}/ui"
+SHARED_UI_SRC="${ROOT_DIR}/ui"
 
 # 3. Assemble Afar.app bundle
 say "assembling ${APP_DIR} (version ${VERSION})..."
@@ -172,6 +201,16 @@ mkdir -p "${MACOS_DIR}" "${RES_DIR}"
 
 cp "${BIN_PATH}" "${APP_BIN}"
 chmod 0755 "${APP_BIN}"
+
+if [[ -n "${VIEWER_BIN_PATH}" ]]; then
+  cp "${VIEWER_BIN_PATH}" "${APP_VIEWER_BIN}"
+  chmod 0755 "${APP_VIEWER_BIN}"
+fi
+
+if [[ -d "${SHARED_UI_SRC}" && -f "${SHARED_UI_SRC}/index.html" ]]; then
+  cp -R "${SHARED_UI_SRC}" "${APP_UI_DIR}"
+  find "${APP_UI_DIR}" -type f -exec chmod 0644 {} +
+fi
 
 cp "${SETUP_HTML_SRC}" "${APP_SETUP_HTML}"
 chmod 0644 "${APP_SETUP_HTML}"
@@ -212,14 +251,27 @@ fi
 if ! cmp -s "${APP_ICON_SRC}" "${APP_ICON_DST}"; then
   die "bundled AppIcon.icns does not match ${APP_ICON_SRC}"
 fi
+if [[ -d "${SHARED_UI_SRC}" && -f "${SHARED_UI_SRC}/index.html" ]]; then
+  for ui_f in index.html style.css i18n.js arrange.js app.js hud.html hud_arrange.css hud_arrange.js shim_desktop.js; do
+    if [[ -f "${SHARED_UI_SRC}/${ui_f}" ]] && ! cmp -s "${SHARED_UI_SRC}/${ui_f}" "${APP_UI_DIR}/${ui_f}"; then
+      die "bundled ui/${ui_f} does not match ${SHARED_UI_SRC}/${ui_f}"
+    fi
+  done
+fi
 
 # 6. Codesign Afar.app (Developer ID + Hardened Runtime + Apple Events entitlement, or ad-hoc)
 if [[ -n "${SIGN_IDENTITY}" && "${SIGN_IDENTITY}" != "-" ]]; then
   say "signing Afar.app with identity '${SIGN_IDENTITY}'..."
+  if [[ -f "${APP_VIEWER_BIN}" ]]; then
+    codesign --force --options runtime --timestamp --entitlements "${ENTITLEMENTS_SRC}" --sign "${SIGN_IDENTITY}" "${APP_VIEWER_BIN}"
+  fi
   codesign --force --options runtime --timestamp --deep --entitlements "${ENTITLEMENTS_SRC}" --sign "${SIGN_IDENTITY}" "${APP_DIR}"
   codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 else
   say "ad-hoc signing Afar.app..."
+  if [[ -f "${APP_VIEWER_BIN}" ]]; then
+    codesign --force --sign - "${APP_VIEWER_BIN}"
+  fi
   codesign --force --sign - "${APP_DIR}"
   codesign --verify --deep --strict "${APP_DIR}"
 fi

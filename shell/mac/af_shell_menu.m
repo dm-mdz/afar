@@ -7,6 +7,8 @@
  ******************************************************************************
  */
 
+#define DM_LOG_MOD "shell_menu"
+
 #include "base/af_rt.h"
 #include "af_modules.h"
 #include "af_ui_ipc.h"
@@ -14,12 +16,54 @@
 #include "af_shell_arrange.h"
 #include "af_shell_menu.h"
 #include "af_shell_win.h"
+#include <dm/log.h>
 #include "plat/af_objc_undef.h"
 
 #import <Cocoa/Cocoa.h>
 
+#include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+extern char **environ;
+
+static void af__reap_spawned_child(dm_in pid_t tPid)
+{
+  if (tPid <= 0)
+  {
+    return;
+  }
+  dispatch_queue_t oQ = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+  dispatch_source_t oSrc = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)tPid,
+                                                  DISPATCH_PROC_EXIT, oQ);
+  if (NULL == oSrc)
+  {
+    return;
+  }
+  __block dispatch_source_t oHold = oSrc;
+  dispatch_source_set_event_handler(oSrc, ^{
+    (void)waitpid(tPid, NULL, WNOHANG);
+    if (NULL != oHold)
+    {
+      dispatch_source_cancel(oHold);
+    }
+  });
+  dispatch_source_set_registration_handler(oSrc, ^{
+    if ((waitpid(tPid, NULL, WNOHANG) > 0) && (NULL != oHold))
+    {
+      dispatch_source_cancel(oHold);
+    }
+  });
+  dispatch_source_set_cancel_handler(oSrc, ^{
+    oHold = NULL;
+  });
+  dispatch_resume(oSrc);
+}
 
 static NSString *const kAfLangDefaultsKey = @"AfarLang";
 
@@ -131,6 +175,7 @@ static NSString *af__menu_tr_status(const char *pcLine, BOOL bZh)
 @property(nonatomic, strong) NSMenu *menu;
 @property(nonatomic, strong) NSMenuItem *statusLineItem;
 @property(nonatomic, strong) NSMenuItem *permWarnItem;
+@property(nonatomic, strong) NSMenuItem *controllerItem;
 @property(nonatomic, strong) NSMenuItem *connItem;
 @property(nonatomic, strong) NSMenuItem *bootAutoItem;
 @property(nonatomic, strong) NSMenuItem *antiUnplugItem;
@@ -218,6 +263,8 @@ static AFMenuController *g_oMenuCtrl = nil;
   [self.menu addItem:self.permWarnItem];
   [self.menu addItem:[NSMenuItem separatorItem]];
 
+  self.controllerItem = [self makeItem:@"" action:@selector(onOpenController:) key:@""];
+  [self.menu addItem:self.controllerItem];
   self.connItem = [self makeItem:@"" action:@selector(onToggleConnect:) key:@""];
   [self.menu addItem:self.connItem];
   [self.menu addItem:[NSMenuItem separatorItem]];
@@ -345,6 +392,7 @@ static AFMenuController *g_oMenuCtrl = nil;
   NSString *oPref = af__lang_pref();
   self.statusLineItem.title = af__menu_tr_status(self.snap.acStatusLine, bZh);
   [self applyPermWarn:bZh];
+  self.controllerItem.title = bZh ? @"打开主控台" : @"Open Controller";
   self.connItem.title = self.snap.bShowing ? (bZh ? @"断开 iPad" : @"Disconnect iPad")
                                            : (bZh ? @"立即连接" : @"Connect Now");
   self.bootAutoItem.title = bZh ? @"开机自动连接" : @"Connect at Startup";
@@ -444,6 +492,12 @@ static AFMenuController *g_oMenuCtrl = nil;
   }
 }
 
+- (void)onOpenController:(id)oSender
+{
+  (void)oSender;
+  af_shell_open_controller();
+}
+
 - (void)onToggleConnect:(id)oSender
 {
   (void)oSender;
@@ -539,6 +593,106 @@ static void af__run_main_sync_or_async(void (^oBlock)(void))
   {
     dispatch_async(dispatch_get_main_queue(), oBlock);
   }
+}
+
+static const char *af__fmt_wake_body(dm_out char *pcOut, dm_in size_t uCap)
+{
+  struct timespec stTs;
+  uint64 u64Ms = (0 == clock_gettime(CLOCK_UPTIME_RAW, &stTs))
+                     ? (((uint64)stTs.tv_sec * 1000ULL) + ((uint64)stTs.tv_nsec / 1000000ULL))
+                     : 0ULL;
+  (void)snprintf(pcOut, uCap, "{\"wake_tick_ms\":%llu}", (unsigned long long)u64Ms);
+  return pcOut;
+}
+
+static void af__spawn_viewer_exec(dm_io char *pcViewer)
+{
+  posix_spawnattr_t stAttr;
+  posix_spawn_file_actions_t stAct;
+  pid_t tPid = -1;
+  char *apcArgv[2] = {pcViewer, NULL};
+  int iActRc = posix_spawn_file_actions_init(&stAct);
+  if (0 == iActRc)
+  {
+    (void)posix_spawn_file_actions_addopen(&stAct, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    (void)posix_spawn_file_actions_addopen(&stAct, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    (void)posix_spawn_file_actions_addopen(&stAct, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+  }
+  else
+  {
+    DM_LOG_WARN("open_controller: posix_spawn_file_actions_init failed err=%d (%s)", iActRc,
+                strerror(iActRc));
+  }
+  int iAttrRc = posix_spawnattr_init(&stAttr);
+  if (0 != iAttrRc)
+  {
+    DM_LOG_WARN("open_controller: posix_spawnattr_init failed err=%d (%s)", iAttrRc,
+                strerror(iAttrRc));
+    if (0 == iActRc) { (void)posix_spawn_file_actions_destroy(&stAct); }
+    return;
+  }
+  (void)posix_spawnattr_setflags(&stAttr, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT);
+  (void)posix_spawnattr_setpgroup(&stAttr, 0);
+  int iSpawnRc =
+      posix_spawn(&tPid, pcViewer, (0 == iActRc) ? &stAct : NULL, &stAttr, apcArgv, environ);
+  (void)posix_spawnattr_destroy(&stAttr);
+  if (0 == iActRc) { (void)posix_spawn_file_actions_destroy(&stAct); }
+  if (0 != iSpawnRc)
+  {
+    DM_LOG_WARN("open_controller: posix_spawn failed path=%s err=%d (%s)", pcViewer, iSpawnRc,
+                strerror(iSpawnRc));
+    return;
+  }
+  if (tPid > 0)
+  {
+    DM_LOG_INFO("open_controller: spawned viewer pid=%d path=%s", (int)tPid, pcViewer);
+    af__reap_spawned_child(tPid);
+  }
+}
+
+void af_shell_open_controller(void)
+{
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    char acDataDir[AF_PATH_MAX], acResp[256], acBody[64];
+    char acExe[AF_PATH_MAX], acViewer[AF_PATH_MAX];
+    af_rt_ipc_req_st stReq;
+
+    memset(acDataDir, 0, sizeof(acDataDir));
+    memset(acResp, 0, sizeof(acResp));
+    memset(&stReq, 0, sizeof(stReq));
+    (void)af_plat_default_data_dir(acDataDir, sizeof(acDataDir));
+    stReq.pcDataDir = acDataDir;
+    stReq.pcIpcName = "viewer";
+    stReq.pcIface = "viewer.window_wake";
+    stReq.u16OpID = AF_IPC_OP_VIEWER_WAKE;
+    stReq.pcJsonBody = af__fmt_wake_body(acBody, sizeof(acBody));
+    stReq.u32TimeoutMs = 800u;
+    if (DM_SUCCESS == af_rt_ipc_call(&stReq, acResp, sizeof(acResp))) { return; }
+    memset(acExe, 0, sizeof(acExe));
+    memset(acViewer, 0, sizeof(acViewer));
+    if (DM_SUCCESS != af_plat_exe_path(acExe, sizeof(acExe)))
+    {
+      int iErr = errno;
+      DM_LOG_WARN("open_controller: af_plat_exe_path failed errno=%d (%s)", iErr, strerror(iErr));
+      return;
+    }
+    char *pcSlash = strrchr(acExe, '/');
+    if (NULL == pcSlash) { DM_LOG_WARN("open_controller: invalid exe path=%s", acExe); return; }
+    *pcSlash = '\0';
+    if (snprintf(acViewer, sizeof(acViewer), "%s/afar-viewer", acExe) >= (int)sizeof(acViewer))
+    {
+      DM_LOG_WARN("open_controller: viewer path truncated dir=%s", acExe);
+      return;
+    }
+    if (0 != access(acViewer, X_OK))
+    {
+      int iErr = errno;
+      DM_LOG_WARN("open_controller: viewer not executable path=%s errno=%d (%s)", acViewer, iErr,
+                  strerror(iErr));
+      return;
+    }
+    af__spawn_viewer_exec(acViewer);
+  });
 }
 
 void af_shell_menu_init(void)

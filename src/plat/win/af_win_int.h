@@ -341,6 +341,7 @@ uint32 af_win_mf_cqp_for_bps(dm_in uint32 u32BaseAvgBps);
 uint64 af_win_mf_pack_qp(dm_in uint32 u32Qp);
 void af_win_disable_power_throttling(void);
 bool_t af_win_is_local_system(void);
+bool_t af_win_repair_private_acl(dm_in const char *pcPath, dm_in bool_t bDir);
 bool_t af_win_attach_input_desktop_ex(dm_out bool_t *pbIsDefaultOut, dm_out wchar_t *pwcNameOut,
                                       dm_in size_t uNameCap);
 bool_t af_win_input_desktop_name(dm_out wchar_t *pwcNameOut, dm_in size_t uNameCap);
@@ -353,8 +354,28 @@ void af_win_sec_inject_set_hooks(dm_in af_win_sec_send_hook_fn pfSend,
                                  dm_in af_win_sec_desk_hook_fn pfDesk);
 void af_win_sec_inject_get_stats(dm_out uint32 *pu32Spawns, dm_out uint32 *pu32LastTid,
                                  dm_out bool_t *pbRunning);
+#define AF_WIN_SVC_NAME       L"AfarService"
+#define AF_WIN_SVC_DISP_NAME  L"Afar Remote Display Service"
+#define AF_WIN_SVC_DESC       L"Provides persistent remote display streaming and UAC/Lockscreen input support for Afar."
+#define AF_WIN_SVC_NO_SESSION 0xFFFFFFFFu
+
+typedef enum af_win_svc_act
+{
+  AF_WIN_SVC_ACT_NONE = 0,
+  AF_WIN_SVC_ACT_INSTALL,
+  AF_WIN_SVC_ACT_UNINSTALL,
+  AF_WIN_SVC_ACT_START,
+  AF_WIN_SVC_ACT_STOP,
+  AF_WIN_SVC_ACT_STATUS,
+  AF_WIN_SVC_ACT_RUN
+} af_win_svc_act_et;
+
 void af_win_svc_set_stop_event(dm_in uintptr_t uHandle);
 HANDLE af_win_svc_stop_event(void);
+void af_win_svc_sanitize_path(dm_in const char *pcIn, dm_out char *pcOut, dm_in size_t uCap);
+int af_win_svc_read_reg_dir(dm_out char *pcOut, dm_in size_t uCap);
+int af_win_svc_write_reg_dir(dm_in const char *pcDir);
+int af_win_svc_cmd_exec(dm_in int iAct, dm_in const char *pcExplicitDir);
 int af_win_hevc_ps_feed_annexb(dm_io af_win_hevc_ps_cache_st *pstPs, dm_in const uint8 *pu8Data,
                                dm_in size_t uLen);
 int af_win_hevc_convert_annexb(dm_io af_win_hevc_ps_cache_st *pstPs,

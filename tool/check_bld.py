@@ -11,7 +11,7 @@ Enforces:
   - Apache-2.0 public/proto/af_direct_proto/ purity gate.
   - ipad/ios/*.swift basic hygiene (UTF-8 no-BOM, LF, <=800 lines; OSS-safe when ipad/ absent).
   - Self-contained public/dm/VENDOR.txt SHA-256 lock on all 8 upstream files (T-AF-BLD-03 L0).
-  - Frozen ipad/ui/ SHA-256 lock & setup.html contract (T-AF-BLD-04).
+  - Frozen shared ui/ SHA-256 lock, legacy ipad/ui/ removal & setup.html contract (T-AF-BLD-04).
 """
 import hashlib
 import os
@@ -30,6 +30,7 @@ from check_bld_rules import (  # noqa: E402
     HEADER_DECL_RE,
     INCLUDE_RE,
     LEGACY_MULTI_PARAM_FUNCS,
+    LIBSSH2_INC_RE,
     LINUX_HDR_RE,
     MAX_FUNC_PARAMS,
     PRIVATE_API_RE,
@@ -43,6 +44,8 @@ from check_bld_rules import (  # noqa: E402
     check_rule_08_bare_dir,
     check_rule_08_header_dirs,
     check_rule_11_header_params,
+    check_shared_ui_optional,
+    check_viewer_rules,
     lex_c,
     mask_brace_bodies,
     split_params,
@@ -73,12 +76,12 @@ REQUIRED_VENDOR_FILES = {
     "public/dm/plug/dm_plug/include/plug_client.h",
 }
 
-FROZEN_IPAD_UI = {
-    "ipad/ui/index.html": "f35ebed702bfcae103402b4ef177ea30fca37da657e53776eb497c3d6a4160c3",
-    "ipad/ui/i18n.js": "aa33720f0e44e9f0811f708e4de5461c29c31b0effd8405b03185d4f5fd7cc35",
-    "ipad/ui/app.js": "cb1488ffe4b99f9035f4c0c885186dcb1ea4c30cdd3a7af1ae12333d56b38234",
-    "ipad/ui/style.css": "558216e40d4b4b19a14ecf160a5ecbd9e5b3e9cb88b323f81ba32e14744d461e",
-    "ipad/ui/arrange.js": "1a67a3e0ce511dc3a3dc35d14b55494fb01c86e7e463a2f35debd5e2e4432deb",
+FROZEN_SHARED_UI = {
+    "ui/index.html": "f35ebed702bfcae103402b4ef177ea30fca37da657e53776eb497c3d6a4160c3",
+    "ui/i18n.js": "7f80c2d6f2a81c305bfd67a4b442dd70e3468d8bb8364e40480d6f98021ebc81",
+    "ui/app.js": "8b3eed3a9fcc9a5e8ff321e7dea46b0a35ffc0744bbd6d25f657de484a5c1e03",
+    "ui/style.css": "79fff99879dd9bdce964df98c9b6548bd6267f30e356a1114edbc42210dbcbde",
+    "ui/arrange.js": "7790bfabe32d0e017ab935c4a5fa438d839e4feec3928c569da494190679fe55",
 }
 FROZEN_SETUP_HTML_SHA256 = "8dbee47ddd234cfa0bf13e1765d226e67a02d3c14ed93408bfc8147f1097a579"
 
@@ -397,7 +400,7 @@ def check_dead_exports(root: Path, errs: list) -> int:
 
     prod_refs = {}
     test_refs = {}
-    for d in (root / "src", root / "shell", root / "ipad", root / "driver"):
+    for d in (root / "src", root / "shell", root / "viewer", root / "ipad", root / "driver"):
         if not d.is_dir():
             continue
         for p in d.rglob("*"):
@@ -504,7 +507,7 @@ def check_export_oss_sync(root: Path, errs: list) -> None:
             lits = re.findall(r'"((?:[^"\\]|\\.)*)"', m_tgt.group(1))
             needle = "".join(bytes(s, "utf-8").decode("unicode_escape") for s in lits)
             if needle and needle not in cb.read_text(encoding="utf-8", errors="replace"):
-                errs.append("[T-DE-04] script/export-oss.sh FROZEN_IPAD_UI patch target out of sync with tool/check_bld.py")
+                errs.append("[T-DE-04] script/export-oss.sh FROZEN_SHARED_UI patch target out of sync with tool/check_bld.py")
 
 
 def check_dual_license(root: Path, errs: list) -> None:
@@ -523,7 +526,7 @@ def check_dual_license(root: Path, errs: list) -> None:
 def collect_high_water_files(root: Path) -> list:
     """DE-14 Gate 4 stats: List non-driver production/tool files in 780-800 high-water mark."""
     hwm = []
-    for base in ("src", "shell", "ipad/core", "ipad/ios", "public/proto/af_direct_proto", "tool"):
+    for base in ("src", "shell", "viewer", "ipad/core", "ipad/ios", "public/proto/af_direct_proto", "tool"):
         d = root / base
         if not d.is_dir():
             continue
@@ -543,6 +546,7 @@ def check_repo(root: Path, check_vendor_ui: bool = True, stats_out: dict = None)
     code_roots = [
         root / "src",
         root / "shell",
+        root / "viewer",
         root / "ipad" / "core",
         root / "ipad" / "ios",
     ]
@@ -595,6 +599,8 @@ def check_repo(root: Path, check_vendor_ui: bool = True, stats_out: dict = None)
                     errs.append(f"[T-LIN-L0-01] {rel}: Linux system header forbidden outside src/plat/linux/")
                 if not in_priv and PRIVATE_API_RE.search(no_comments):
                     errs.append(f"[T-AF-BLD-02] {rel}: private Apple API forbidden outside src/plat/mac/private/")
+                if LIBSSH2_INC_RE.search(no_comments):
+                    errs.append(f"[T-AF-BLD-02] {rel}: libssh2 header forbidden in Apache-2.0 src/")
 
                 check_rule_08_bare_dir(rel, code_only, errs)
                 check_raw_heap(rel, code_only, errs)
@@ -607,6 +613,12 @@ def check_repo(root: Path, check_vendor_ui: bool = True, stats_out: dict = None)
             # shell/ & ipad/ private API isolation
             if rel.startswith(("shell/", "ipad/")) and PRIVATE_API_RE.search(no_comments):
                 errs.append(f"[T-AF-BLD-02] {rel}: private Apple API forbidden in {rel.split('/', 1)[0]}/")
+            if rel.startswith("shell/") and LIBSSH2_INC_RE.search(no_comments):
+                errs.append(f"[T-AF-BLD-02] {rel}: libssh2 header forbidden in Apache-2.0 shell/")
+
+            # viewer/ Apache-2.0 & platform isolation + T-RULE-08/09/10/11
+            if rel.startswith("viewer/"):
+                check_viewer_rules(rel, p.suffix, no_comments, code_only, errs)
 
             # ipad/core/ pure C, zero libdm, zero Apple framework isolation
             if rel.startswith("ipad/core/"):
@@ -622,7 +634,7 @@ def check_repo(root: Path, check_vendor_ui: bool = True, stats_out: dict = None)
                 check_objc_undef(rel, no_comments, errs)
 
             # Layer dependency check
-            if rel.startswith(("src/", "shell/")):
+            if rel.startswith(("src/", "shell/", "viewer/")):
                 check_deps_for_file(root, rel_path, no_comments, errs)
 
     # 1b. T-RULE-08 on public/dm/ (explicitly excluding public/proto/af_direct_proto/)
@@ -695,13 +707,24 @@ def check_repo(root: Path, check_vendor_ui: bool = True, stats_out: dict = None)
         if missing_req:
             errs.append(f"[T-AF-BLD-03] VENDOR.txt missing required locked files: {sorted(missing_req)}")
 
-    # 5. Frozen iPad UI SHA-256 + setup.html contract (T-AF-BLD-04)
-    for rel_f, exp_sha in FROZEN_IPAD_UI.items():
+    # 5. Frozen shared UI SHA-256 + legacy ipad/ui/ removal + setup.html contract (T-AF-BLD-04)
+    if (root / "ipad" / "ui").exists():
+        errs.append("[T-AF-BLD-04] legacy ipad/ui/ directory must be removed after migration to ui/")
+    for rel_f, exp_sha in FROZEN_SHARED_UI.items():
         fp = root / rel_f
         if not fp.is_file():
             errs.append(f"[T-AF-BLD-04] missing frozen UI file: {rel_f}")
         elif sha256_file(fp) != exp_sha:
             errs.append(f"[T-AF-BLD-04] frozen UI {rel_f} SHA-256 mismatch!")
+    check_shared_ui_optional(root, errs)
+    hud_p, shim_p = root / "ui" / "hud.html", root / "ui" / "shim_desktop.js"
+    for rel_ui, p_ui in (("ui/hud.html", hud_p), ("ui/shim_desktop.js", shim_p)):
+        if not p_ui.is_file():
+            errs.append(f"[T-AF-BLD-04] missing required W1 UI file: {rel_ui}")
+    if hud_p.is_file() and re.search(r"(?:https?://|(?:src|href)\s*=\s*[\"']//)", hud_p.read_text(encoding="utf-8", errors="replace"), re.I):
+        errs.append("[T-AF-BLD-04] ui/hud.html: external URL forbidden")
+    if shim_p.is_file() and len(shim_p.read_text(encoding="utf-8", errors="replace").splitlines()) > 100:
+        errs.append("[T-AF-BLD-04] ui/shim_desktop.js: exceeds 100-line budget")
 
     setup_html = root / "shell" / "ui" / "setup.html"
     if not setup_html.is_file():

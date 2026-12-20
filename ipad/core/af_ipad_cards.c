@@ -84,31 +84,31 @@ void af_ipad_eval_offline_card(in bool bSshUp, in bool bFileVault, in bool bCanR
   bool bClear = (!bSshUp && bAwaiting && (u64Elapsed > AF_IPAD_AWAIT_GRACE_SEC));
   af_ipad_card_state_et eState = AF_CARD_OFFLINE;
   const char *pcRsn = "";
-  const char *pcDet = "找不到这台 Mac（关机、断网或不在同一个网络）";
+  const char *pcDet = "找不到这台电脑（关机、断网或不在同一个网络）";
 
   if (bSshUp && bAwaiting)
   {
     eState = AF_CARD_ATTENTION;
     pcRsn = "needs_login";
-    pcDet = "磁盘已解锁，请在 Mac 上登录一次";
+    pcDet = "磁盘已解锁，请在电脑上登录一次";
   }
   else if (bSshUp && bFileVault && bCanRemote)
   {
     eState = AF_CARD_UNLOCK;
     pcRsn = "";
-    pcDet = "Mac 在等待解锁，或 Afar 没在运行";
+    pcDet = "电脑在等待解锁，或 Afar 没在运行";
   }
   else if (bSshUp && bFileVault)
   {
     eState = AF_CARD_ATTENTION;
     pcRsn = "not_ready";
-    pcDet = "Mac 在等待解锁，但还没记下远程解锁信息，这次请在 Mac 上解锁";
+    pcDet = "电脑在等待解锁，但还没记下远程解锁信息，这次请在电脑上解锁";
   }
   else if (bSshUp)
   {
     eState = AF_CARD_ATTENTION;
     pcRsn = "agent_down";
-    pcDet = "Mac 开着，但 Afar 没响应（停在登录窗口，或 Afar 已退出）";
+    pcDet = "电脑开着，但 Afar 没响应（停在登录窗口，或 Afar 已退出）";
   }
 
   if (NULL != peState)
@@ -168,15 +168,15 @@ const char *af_ipad_unlock_stage_msg(in af_unlock_stage_et eStage)
   switch (eStage)
   {
   case AF_UNLOCK_UNLOCKED:
-    return "磁盘已解锁，Mac 正在继续开机";
+    return "磁盘已解锁，电脑正在继续开机";
   case AF_UNLOCK_DROPPED:
-    return "密码已发出，Mac 随即断开了连接（开机解锁时通常如此），正在确认 Mac 是否继续开机";
+    return "密码已发出，电脑随即断开了连接（开机解锁时通常如此），正在确认电脑是否继续开机";
   case AF_UNLOCK_STARTED:
-    return "Mac 已开机并已登录，已重新启动 Afar";
+    return "电脑已开机并已登录，已重新启动 Afar";
   case AF_UNLOCK_NEEDS_LOGIN:
-    return "Mac 已开机，停在登录窗口：请在 Mac 上登录一次，Afar 会自动连上";
+    return "电脑已开机，停在登录窗口：请在电脑上登录一次，Afar 会自动连上";
   case AF_UNLOCK_NO_AGENT:
-    return "Mac 已开机并已登录，但没有安装 Afar 的开机自启：请在 Mac 上运行 afar-agent install";
+    return "电脑已开机并已登录，但没有安装 Afar 的开机自启：请在电脑上运行 afar-agent install";
   default:
     return "未知状态";
   }

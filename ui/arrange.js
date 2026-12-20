@@ -492,7 +492,7 @@
         const tile = document.createElement('div');
         tile.className = 'disp-tile sel';
         tile.style.cssText = `left:${(sw - w) / 2}px;top:${(sh - h) / 2}px;width:${w}px;height:${h}px;cursor:default`;
-        tile.innerHTML = `<div class="disp-menubar is-main"><span> ${T('镜像输出', 'Mirrored')}</span><span class="mb-badge">${T(`${list.length} 屏同步`, `${list.length} Synced`)}</span></div>
+        tile.innerHTML = `<div class="disp-menubar is-main"><span>${T('镜像输出', 'Mirrored')}</span><span class="mb-badge">${T(`${list.length} 屏同步`, `${list.length} Synced`)}</span></div>
           <div class="disp-body"><div class="disp-name">${esc(list.map((d) => d.name).join(' ⇄ '))}</div>
           <div class="disp-meta">${T('共享同一画面 · 不可独立排布', 'Mirroring active')}</div></div>`;
         stage.appendChild(tile);
@@ -508,7 +508,7 @@
         tile.style.width = Math.max(84, d.w * st.scale).toFixed(1) + 'px';
         tile.style.height = Math.max(60, d.h * st.scale).toFixed(1) + 'px';
         const mbHtml = d.main
-          ? `<div class="disp-menubar is-main" data-mbdrag="${esc(d.key)}"><span></span><span class="mb-badge">${T('主屏', 'Main')}</span></div>`
+          ? `<div class="disp-menubar is-main" data-mbdrag="${esc(d.key)}"><span>≡</span><span class="mb-badge">${T('主屏', 'Main')}</span></div>`
           : `<div class="disp-menubar is-sub"><span>${T('副屏', 'Sub')}</span><span></span></div>`;
         tile.innerHTML = `${mbHtml}<div class="disp-body"><span class="disp-ico">${roleIconSvg(d.role)}</span>
           <div class="disp-name">${esc(d.name)}</div><div class="disp-meta">${d.w}×${d.h}</div>
@@ -571,10 +571,10 @@
       const stageHtml = isSingle
         ? `<div class="arr-stage empty-mode"><div class="arr-empty"><div class="ico">${T('1 屏', '1 Disp')}</div>
             <b>${T('当前仅有 1 台显示器在线', 'Only 1 Display Online')}</b>
-            <p>${T('接入 Mac 实体显示器并连接 iPad 后，即可在此指定主屏与拖动调整相对位置。', 'Connect a physical display and iPad to arrange displays and choose the main screen.')}</p></div></div>`
+            <p>${T('接入实体显示器并连接本设备后，即可在此指定主屏与拖动调整相对位置。', 'Connect a physical display and this device to arrange displays and choose the main screen.')}</p></div></div>`
         : `<div class="arr-stage" data-stage>
             <div class="arr-guide-v" data-gv></div><div class="arr-guide-h" data-gh></div>
-            <div class="mb-ghost" data-mbghost> ${T('主屏菜单栏', 'Menu Bar')}</div>
+            <div class="mb-ghost" data-mbghost>${T('主屏菜单栏', 'Menu Bar')}</div>
             ${st.dirty ? `<span class="arr-dirty-pill">${T('预览中 · 点「应用布局」生效', 'Preview · Tap Apply to save')}</span>` : ''}
             <div class="arr-hud-tip">${T('拖动屏幕磁吸贴边 · 拖动顶部黑色条可换主屏', 'Drag to snap · Drag black bar to switch main')}</div>
           </div>`;

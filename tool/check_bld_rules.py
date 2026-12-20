@@ -28,6 +28,43 @@ SHELL_ALLOWED_SYS = {
     "dm/log.h",
 }
 
+CLIENT_ALLOWED_LOCAL = {
+    "base/af_rt.h",
+    "base/af_json.h",
+    "af_modules.h",
+    "af_direct_proto.h",
+    "af_vid_udp.h",
+    "af_aud_udp.h",
+}
+CLIENT_ALLOWED_SYS_EXACT = {
+    "dm.h",
+    "llhttp.h",
+    "yyjson.h",
+    "opus.h",
+    "af_direct_proto.h",
+    "af_vid_udp.h",
+    "af_aud_udp.h",
+}
+
+VIEWER_ALLOWED_LOCAL = {
+    "base/af_rt.h",
+    "base/af_json.h",
+    "af_modules.h",
+    "client/af_client.h",
+    "af_viewer_plat.h",
+    "plat/af_objc_undef.h",
+}
+VIEWER_ALLOWED_SYS = {
+    "dm/type.h",
+    "dm/mem.h",
+    "dm/log.h",
+    "dm/diag.h",
+    "dm/sha256.h",
+}
+
+LIBSSH2_INC_RE = re.compile(r'^\s*#\s*(?:include|import)\s*[<"]libssh2', re.M | re.I)
+EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+
 APPLE_FW_NAMES = (
     "Foundation|Cocoa|AppKit|CoreGraphics|CoreFoundation|IOBluetooth|CoreBluetooth|"
     "OpenDirectory|Security|WebKit|SystemConfiguration|IOKit|CFNetwork|UIKit|Network|"
@@ -51,7 +88,7 @@ WIN_HDR_RE = re.compile(
     r'^\s*#\s*(?:include|import)\s*[<"](?:windows\.h|winsock2\.h|d3d11\.h|dxgi[^>"]*\.h|'
     r'mf[^>"]*\.h|windns\.h|shellapi\.h|windows\.graphics\.capture\.h|'
     r'mmdeviceapi\.h|audioclient[^>"]*\.h|audiopolicy\.h|audioclientactivationparams\.h|'
-    r'avrt\.h|functiondiscoverykeys_devpkey\.h)[>"]',
+    r'avrt\.h|functiondiscoverykeys_devpkey\.h|dcomp\.h|wincred\.h|webview2\.h)[>"]',
     re.M | re.I,
 )
 
@@ -59,7 +96,8 @@ LINUX_HDR_RE = re.compile(
     r'^\s*#\s*(?:include|import)\s*[<"](?:pipewire/[^>"]*|spa/[^>"]*|dbus/[^>"]*|'
     r'va/[^>"]*|libei\.h|avahi-client/[^>"]*|avahi-common/[^>"]*|'
     r'xf86drm\.h|drm_fourcc\.h|gbm\.h|gio/[^>"]*|gtk/[^>"]*|webkit/[^>"]*|'
-    r'xkbcommon/[^>"]*|linux/input-event-codes\.h|EGL/[^>"]*)[>"]',
+    r'xkbcommon/[^>"]*|linux/input-event-codes\.h|EGL/[^>"]*|'
+    r'libsecret/[^>"]*|wayland-client[^>"]*)[>"]',
     re.M,
 )
 
@@ -632,6 +670,28 @@ def check_deps_for_file(root: Path, rel_path: Path, no_comments: str, errs: list
                     errs.append(f"[T-AF-BLD-01] {rel}: business/{sub} cannot include shell ('{raw_inc}')")
                 elif inc_top in BIZ_MODS and inc_top != sub:
                     errs.append(f"[T-AF-BLD-01] {rel}: business modules cannot include each other ('{raw_inc}')")
+            elif sub == "client":
+                if delim == '"':
+                    if inc in CLIENT_ALLOWED_LOCAL:
+                        continue
+                    if (
+                        "/" not in raw_inc
+                        and ".." not in raw_inc
+                        and raw_inc.startswith("af_client")
+                        and raw_inc.endswith(".h")
+                    ):
+                        continue
+                    if inc.startswith("client/af_client") and inc.endswith(".h") and ".." not in inc:
+                        continue
+                    errs.append(f"[T-AF-BLD-01] {rel}: src/client cannot include '{raw_inc}'")
+                else:
+                    if (
+                        raw_inc in C11_STD_HEADERS
+                        or raw_inc in CLIENT_ALLOWED_SYS_EXACT
+                        or raw_inc.startswith(("dm/", "mbedtls/"))
+                    ):
+                        continue
+                    errs.append(f"[T-AF-BLD-01] {rel}: src/client forbidden system header '<{raw_inc}>'")
 
         elif top == "shell":
             if delim == '"':
@@ -648,3 +708,84 @@ def check_deps_for_file(root: Path, rel_path: Path, no_comments: str, errs: list
                     errs.append(f"[T-AF-BLD-01] {rel}: shell forbidden system header '<{raw_inc}>'")
                 elif raw_inc.startswith(("dm/", "dmc")) and raw_inc not in SHELL_ALLOWED_SYS:
                     errs.append(f"[T-AF-BLD-01] {rel}: shell DM header '<{raw_inc}>' not in whitelist")
+
+        elif top == "viewer":
+            if delim == '"':
+                v_inc = inc[7:] if inc.startswith("viewer/") else inc
+                if inc_top in NON_FOUNDATION_MODS or inc_top in ("shell", "ipad"):
+                    errs.append(f"[T-AF-BLD-01] {rel}: viewer cannot include '{raw_inc}'")
+                elif inc in VIEWER_ALLOWED_LOCAL or v_inc == "af_viewer_plat.h":
+                    continue
+                elif "/" not in raw_inc and ".." not in raw_inc and (root / rel_path.parent / raw_inc).is_file():
+                    continue
+                else:
+                    errs.append(f"[T-AF-BLD-01] {rel}: viewer header '{raw_inc}' not in whitelist")
+            else:
+                if (
+                    inc_top in NON_FOUNDATION_MODS
+                    or inc_top in ("shell", "ipad")
+                    or raw_inc == "dm.h"
+                    or raw_inc.lower().startswith("libssh2")
+                ):
+                    errs.append(f"[T-AF-BLD-01] {rel}: viewer forbidden system header '<{raw_inc}>'")
+                elif raw_inc.startswith(("dm/", "dmc")) and raw_inc not in VIEWER_ALLOWED_SYS:
+                    errs.append(f"[T-AF-BLD-01] {rel}: viewer DM header '<{raw_inc}>' not in whitelist")
+
+
+def check_viewer_rules(rel: str, suffix: str, no_comments: str, code_only: str, errs: list) -> None:
+    """Enforce viewer/ Apache-2.0 isolation, platform header boundaries, and T-RULE-08/09/10/11."""
+    in_win = rel.startswith("viewer/win/")
+    in_mac = rel.startswith("viewer/mac/")
+    in_lin = rel.startswith("viewer/linux/")
+    if suffix == ".m" and not in_mac:
+        errs.append(f"[T-AF-BLD-02] {rel}: .m file forbidden outside viewer/mac/")
+    if PRIVATE_API_RE.search(no_comments):
+        errs.append(f"[T-AF-BLD-02] {rel}: private Apple API forbidden in viewer/")
+    if LIBSSH2_INC_RE.search(no_comments):
+        errs.append(f"[T-AF-BLD-02] {rel}: libssh2 header forbidden in Apache-2.0 viewer/")
+    if not in_mac and APPLE_FW_RE.search(no_comments):
+        errs.append(f"[T-AF-BLD-02] {rel}: Apple framework import forbidden outside viewer/mac/")
+    if not in_win and WIN_HDR_RE.search(no_comments):
+        errs.append(f"[T-WIN-L0-01] {rel}: Windows system header forbidden outside viewer/win/")
+    if not in_lin and LINUX_HDR_RE.search(no_comments):
+        errs.append(f"[T-LIN-L0-01] {rel}: Linux system header forbidden outside viewer/linux/")
+    if suffix == ".m" and in_mac:
+        check_objc_undef(rel, no_comments, errs)
+    check_rule_08_bare_dir(rel, code_only, errs)
+    if suffix == ".h":
+        check_rule_08_header_dirs(rel, code_only, errs)
+        check_rule_11_header_params(rel, code_only, allow_legacy=False, errs=errs)
+    elif suffix in (".c", ".m"):
+        check_nesting_and_braces(rel, code_only, suffix == ".m", errs)
+
+
+def check_shared_ui_optional(root: Path, errs: list) -> None:
+    """Validate optional W1 desktop controller UI files (ui/hud.html, ui/shim_desktop.js) when present."""
+    hud_html = root / "ui" / "hud.html"
+    if hud_html.is_file():
+        hb = hud_html.read_bytes()
+        if hb.startswith(b"\xef\xbb\xbf"):
+            errs.append("[T-AF-BLD-04] ui/hud.html: UTF-8 BOM forbidden")
+        if b"\r" in hb:
+            errs.append("[T-AF-BLD-04] ui/hud.html: CR/CRLF line ending forbidden (use LF)")
+        htxt = hb.decode("utf-8", errors="replace")
+        if len(htxt.splitlines()) > 360:
+            errs.append(f"[T-AF-BLD-04] ui/hud.html: {len(htxt.splitlines())} lines (>360)")
+        for marker in ("__afarHudSync", "__afarHudBanner", "hud_action"):
+            if marker not in htxt:
+                errs.append(f"[T-AF-BLD-04] ui/hud.html missing contract symbol '{marker}'")
+        if EMOJI_RE.search(htxt):
+            errs.append("[T-AF-BLD-04] ui/hud.html: emoji forbidden")
+
+    shim_js = root / "ui" / "shim_desktop.js"
+    if shim_js.is_file():
+        sb = shim_js.read_bytes()
+        if sb.startswith(b"\xef\xbb\xbf"):
+            errs.append("[T-AF-BLD-04] ui/shim_desktop.js: UTF-8 BOM forbidden")
+        if b"\r" in sb:
+            errs.append("[T-AF-BLD-04] ui/shim_desktop.js: CR/CRLF line ending forbidden (use LF)")
+        stxt = sb.decode("utf-8", errors="replace")
+        if len(stxt.splitlines()) > 120:
+            errs.append(f"[T-AF-BLD-04] ui/shim_desktop.js: {len(stxt.splitlines())} lines (>120)")
+        if "window.__TAURI__" not in stxt:
+            errs.append("[T-AF-BLD-04] ui/shim_desktop.js missing contract symbol 'window.__TAURI__'")

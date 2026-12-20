@@ -1,0 +1,357 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Afar HUD</title>
+<link rel="stylesheet" href="hud_arrange.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; user-select: none; -webkit-user-select: none; pointer-events: none; -webkit-font-smoothing: antialiased; font: 12px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+  .hidden { display: none !important; }
+  #afar_stream_pill { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; pointer-events: auto; height: 28px; padding: 0 10px; border-radius: 14px; display: inline-flex; align-items: center; gap: 6px; background: rgba(18, 18, 22, 0.72); -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.22); color: rgba(255, 255, 255, 0.95); font-size: 11.5px; font-weight: 600; transition: opacity 0.16s ease; }
+  #afar_stream_pill.is-dimmed { opacity: 0.62; transition: opacity 0.35s ease; }
+  #afar_stream_pill:hover { opacity: 1; }
+  .pill-dot { width: 6px; height: 6px; border-radius: 50%; background: #ffe45c; flex: none; }
+  .pill-bat { display: inline-flex; align-items: center; gap: 4px; color: rgba(255, 255, 255, 0.88); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .pill-bat-sep { width: 1px; height: 11px; background: rgba(255, 255, 255, 0.22); margin-right: 1px; }
+  #afar_stream_hud { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; pointer-events: auto; padding: 4px 6px; border-radius: 19px; display: inline-flex; align-items: center; gap: 4px; background: rgba(18, 18, 22, 0.78); -webkit-backdrop-filter: blur(22px) saturate(165%); backdrop-filter: blur(22px) saturate(165%); border: 1px solid rgba(255, 255, 255, 0.20); box-shadow: 0 3px 14px rgba(0, 0, 0, 0.28); color: rgba(255, 255, 255, 0.94); }
+  .hud-btn { height: 30px; padding: 0 10px; border-radius: 15px; display: inline-flex; align-items: center; gap: 5px; background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.94); font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .hud-btn:hover { background: rgba(255, 255, 255, 0.16); }
+  .hud-btn.active { background: rgba(255, 228, 92, 0.22); color: #ffe45c; }
+  .hud-btn.audio-on svg { color: #34c759; }
+  .hud-btn.exit:hover { background: rgba(255, 105, 97, 0.26); color: #ffb3ae; }
+  .hud-bat { height: 28px; padding: 0 8px; border-radius: 14px; display: inline-flex; align-items: center; gap: 4px; background: rgba(255, 255, 255, 0.05); color: rgba(255, 255, 255, 0.88); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .hud-collapse { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, 0.06); color: rgba(255, 255, 255, 0.72); }
+  .hud-collapse:hover { background: rgba(255, 255, 255, 0.16); color: #ffffff; }
+  .hud-sep { width: 1px; height: 16px; background: rgba(255, 255, 255, 0.16); margin: 0 2px; }
+  .bat-chg { color: #34c759; }
+  .bat-low { color: #ff6961; }
+  #afar_stream_banner { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 28; pointer-events: auto; padding: 6px 14px; border-radius: 14px; background: rgba(18, 18, 22, 0.82); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border: 1px solid rgba(255, 228, 92, 0.45); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.24); color: #ffffff; font-size: 12px; font-weight: 500; white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; transition: opacity 0.22s ease, transform 0.22s ease; }
+  #afar_stream_banner.top-edge { top: 12px; }
+  #afar_stream_banner.is-faded { opacity: 0; transform: translateX(-50%) translateY(-4px); pointer-events: none; }
+  #afar_stream_banner kbd { background: rgba(255, 228, 92, 0.22); color: #ffe45c; border: 1px solid rgba(255, 228, 92, 0.45); padding: 1px 6px; border-radius: 6px; margin: 0 3px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; }
+  .overlay-bg { position: fixed; inset: 0; z-index: 35; pointer-events: auto; background: rgba(8, 12, 20, 0.28); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .glass-card { width: 320px; max-width: calc(100vw - 28px); max-height: calc(100vh - 80px); overflow-y: auto; border-radius: 18px; padding: 14px; background: rgba(22, 22, 28, 0.86); -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%); border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.38); color: #ffffff; display: flex; flex-direction: column; gap: 10px; }
+  .gc-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
+  .gc-hd-l { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .gc-hd b { font-size: 14.5px; font-weight: 600; }
+  .gc-probe { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: rgba(255, 255, 255, 0.68); font-weight: 500; }
+  .gc-spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.24); border-top-color: #ffe45c; display: inline-block; animation: gc-sp 0.8s linear infinite; flex: none; vertical-align: -1px; }
+  @keyframes gc-sp { to { transform: rotate(360deg); } }
+  .gc-close { width: 24px; height: 24px; border-radius: 50%; background: rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.84); display: grid; place-items: center; font-size: 14px; font-weight: 700; }
+  .gc-close:hover { background: rgba(255, 255, 255, 0.22); }
+  .gc-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 12px; width: 100%; text-align: left; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.12); color: #ffffff; }
+  .gc-row.aud-row { min-height: 56px; } .gc-row.col { flex-direction: column; align-items: stretch; gap: 8px; }
+  button.gc-row:hover:not(:disabled) { background: rgba(255, 255, 255, 0.13); } .gc-row.is-disabled { opacity: 0.52; cursor: not-allowed; }
+  .gc-row b { font-size: 13.5px; font-weight: 600; }
+  .gc-sub-hd { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .gc-sub-hd b { font-size: 12.5px; }
+  .gc-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; } .gc-txt small { font-size: 11px; color: rgba(255, 255, 255, 0.62); line-height: 1.3; }
+  .gc-ico { width: 20px; display: inline-flex; justify-content: center; flex: none; color: rgba(255, 255, 255, 0.92); }
+  .gc-badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 9px; flex: none; background: rgba(255, 228, 92, 0.18); border: 1px solid rgba(255, 228, 92, 0.36); color: #ffe45c; }
+  .gc-tail { font-size: 12px; color: rgba(255, 255, 255, 0.52); flex: none; }
+  .gc-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .gc-chip { padding: 4px 9px; border-radius: 8px; font-size: 11.5px; font-weight: 600; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); color: rgba(255, 255, 255, 0.88); }
+  .gc-chip:hover { background: rgba(255, 255, 255, 0.16); } .gc-chip.on { background: rgba(255, 228, 92, 0.22); border-color: rgba(255, 228, 92, 0.50); color: #ffe45c; }
+  .ios-sw { width: 44px; height: 26px; border-radius: 13px; position: relative; flex: none; background: rgba(255, 255, 255, 0.22); transition: background 0.2s; }
+  .ios-sw i { position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.30); transition: left 0.2s; }
+  .ios-sw.on { background: #34c759; } .ios-sw.on i { left: 20px; } .ios-sw:disabled { cursor: not-allowed; }
+</style>
+</head>
+<body>
+  <button id="afar_stream_pill" type="button" aria-label="Afar">
+    <span class="pill-dot"></span><span>Afar</span><span id="pill_bat" class="pill-bat hidden"></span>
+  </button>
+
+  <div id="afar_stream_hud" class="hidden" role="toolbar" aria-label="Afar HUD">
+    <button id="btn_switch" class="hud-btn" type="button"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="8.5" height="6.5" rx="1.5"/><rect x="6" y="7" width="8.5" height="6.5" rx="1.5"/></svg><span id="lbl_switch">切换设备</span></button>
+    <button id="btn_audio" class="hud-btn" type="button"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6 H5.2 L8.8 3 V13 L5.2 10 H2.5 Z"/><path d="M11.2 5.4 C12.4 6.6 12.4 9.4 11.2 10.6"/></svg><span id="lbl_audio">声音/麦</span></button>
+    <button id="btn_paste" class="hud-btn" type="button" title="将本机剪贴板粘贴到远端"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="10" height="10.5" rx="1.5"/><path d="M5.5 3.5 V2.5 A1 1 0 0 1 6.5 1.5 H9.5 A1 1 0 0 1 10.5 2.5 V3.5"/></svg><span id="lbl_paste">粘贴</span></button>
+    <button id="btn_fs" class="hud-btn" type="button" title="Ctrl+Alt+F"><span id="ico_fs" style="display:inline-flex"></span><span id="lbl_fs">全屏</span></button>
+    <span id="hud_bat" class="hud-bat hidden"></span>
+    <button id="btn_collapse" class="hud-collapse" type="button" aria-label="收起"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2.5 6 H9.5"/></svg></button>
+    <span class="hud-sep" aria-hidden="true"></span>
+    <button id="btn_exit" class="hud-btn exit" type="button"><span id="lbl_exit">退出</span></button>
+  </div>
+
+  <div id="afar_stream_banner" class="hidden" role="status" aria-live="polite"></div>
+  <div id="afar_stream_switch_overlay" class="overlay-bg hidden"></div>
+  <div id="afar_stream_audio_overlay" class="overlay-bg hidden"></div>
+  <div id="arrOv" class="ov arr-ov hidden"></div>
+
+<script src="i18n.js"></script>
+<script src="arrange.js"></script>
+<script src="hud_arrange.js"></script>
+<script>
+'use strict';
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const $pill = $('afar_stream_pill'), $hud = $('afar_stream_hud'), $banner = $('afar_stream_banner');
+  const $swOv = $('afar_stream_switch_overlay'), $auOv = $('afar_stream_audio_overlay'), $arrOv = $('arrOv');
+
+  const S = {
+    mode: 'collapsed', use_zh: true, platform: '', fullscreen: false, has_battery: false, battery_pct: -1, battery_charging: false,
+    audio_available: true, audio_down: false, mic_available: true, mic_on: true, mic_disabled_reason: '',
+    current_id: '', current_name: '', switch_probing: false, devices: [], displays: [], display_mirrored: false,
+    escape_hotkey: 'Ctrl+Alt+Shift+Q', overlay: null,
+  };
+  const ICO_FS_ENTER = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6 V2.5 H6"/><path d="M10 2.5 H13.5 V6"/><path d="M13.5 10 V13.5 H10"/><path d="M6 13.5 H2.5 V10"/></svg>';
+  const ICO_FS_EXIT = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5 V6 H2.5"/><path d="M10 2.5 V6 H13.5"/><path d="M13.5 10 H10 V13.5"/><path d="M2.5 10 H6 V13.5"/></svg>';
+  const IS_MAC_UA = /Mac|Macintosh/i.test((navigator && (navigator.platform || navigator.userAgent)) || '');
+  let dimTimer = null, collapseTimer = null, bannerTimer = null, bannerFadeTimer = null, rectRaf = 0, lastRectJson = '', lastPopoverOpen = false;
+  const T = (zh, en) => (S.use_zh ? zh : en);
+  const fsHint = () => ((S.platform === 'macos' || (!S.platform && IS_MAC_UA)) ? 'Ctrl+Option+F' : 'Ctrl+Alt+F');
+
+  function invokeCore(cmd, args) {
+    const t = window.__TAURI__;
+    return (t && t.core && typeof t.core.invoke === 'function')
+      ? t.core.invoke(cmd, args || {})
+      : Promise.reject({ code: 'no_tauri', message: 'Native bridge unavailable' });
+  }
+  function send(payload) { return invokeCore('hud_action', payload).catch(() => {}); }
+  function callChrome(action) {
+    return invokeCore('win_chrome', { action: action }).then((r) => { if (r && typeof r.fullscreen === 'boolean') window.__afarHudFullscreen(r.fullscreen); }).catch(() => {});
+  }
+  function renderFsBtn() {
+    const btn = $('btn_fs'), ico = $('ico_fs'), lbl = $('lbl_fs'), fs = !!S.fullscreen, hk = fsHint(), txt = fs ? T('退出全屏', 'Exit Full') : T('全屏', 'Fullscreen');
+    if (!btn || !ico || !lbl) return;
+    btn.classList.toggle('active', fs); btn.title = hk; btn.setAttribute('aria-label', txt + ' (' + hk + ')');
+    ico.innerHTML = fs ? ICO_FS_EXIT : ICO_FS_ENTER; lbl.textContent = txt;
+  }
+
+  function batSvg(pct, w) {
+    const fw = ((Math.max(0, Math.min(100, Number(pct) || 0)) / 100) * 10.8).toFixed(1);
+    return '<svg width="' + w + '" height="9" viewBox="0 0 18 10" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">'
+      + '<rect x="0.8" y="1" width="14" height="8" rx="2"/><rect x="2.4" y="2.6" width="' + fw + '" height="4.8" rx="1" fill="currentColor" stroke="none"/>'
+      + '<path d="M16.2 3.4 V6.6" stroke-linecap="round"/></svg>';
+  }
+  function scheduleDim() {
+    clearTimeout(dimTimer); $pill.classList.remove('is-dimmed');
+    if (S.mode === 'collapsed') dimTimer = setTimeout(() => { if (S.mode === 'collapsed') $pill.classList.add('is-dimmed'); }, 2500);
+  }
+  function scheduleAutoCollapse() {
+    clearTimeout(collapseTimer);
+    if (S.mode === 'expanded' && !S.overlay) collapseTimer = setTimeout(() => { if (S.mode === 'expanded' && !S.overlay) setMode('collapsed', true); }, 8000);
+  }
+  function reportHitRects() {
+    if (rectRaf) cancelAnimationFrame(rectRaf);
+    rectRaf = requestAnimationFrame(() => {
+      rectRaf = 0;
+      const rects = [];
+      const pushEl = (el) => {
+        if (!el || el.classList.contains('hidden')) return;
+        const r = el.getBoundingClientRect(), w = Math.ceil(r.width), h = Math.ceil(r.height);
+        if (w > 0 && h > 0) rects.push({ x: Math.floor(r.left), y: Math.floor(r.top), w: w, h: h });
+      };
+      if (S.overlay === 'arrange') rects.push({ x: 0, y: 0, w: Math.max(window.innerWidth, 1), h: Math.max(window.innerHeight, 1) });
+      else if (S.overlay === 'switch') pushEl($swOv);
+      else if (S.overlay === 'audio') pushEl($auOv);
+      else { pushEl($pill); pushEl($hud); if (!$banner.classList.contains('is-faded')) pushEl($banner); }
+      const key = JSON.stringify(rects);
+      if (key !== lastRectJson) { lastRectJson = key; send({ action: 'hit_rects', rects: rects }); }
+    });
+  }
+  function teardownArrange() { if (window.AF_HUD_ARRANGE) window.AF_HUD_ARRANGE.close(); $arrOv.classList.add('hidden'); }
+  function syncPopoverState() {
+    const open = !!S.overlay;
+    if (open === lastPopoverOpen) return;
+    lastPopoverOpen = open; send({ action: 'popover_state', open: open });
+  }
+  function setMode(next, notify) {
+    S.mode = next;
+    if (next !== 'expanded') { if (S.overlay === 'arrange') teardownArrange(); S.overlay = null; }
+    render();
+    if (next === 'collapsed') scheduleDim(); else clearTimeout(dimTimer);
+    if (next === 'expanded') scheduleAutoCollapse(); else clearTimeout(collapseTimer);
+    if (notify) send({ action: next === 'expanded' ? 'expand' : 'collapse' });
+  }
+  function closeOverlay(force) {
+    if (!S.overlay) return;
+    if (S.overlay === 'arrange') {
+      if (!force && window.AF_HUD_ARRANGE && window.AF_HUD_ARRANGE.isBusy && window.AF_HUD_ARRANGE.isBusy()) return;
+      teardownArrange();
+    }
+    S.overlay = null; render(); scheduleAutoCollapse();
+  }
+  function syncArrangeSnap(snap) {
+    if (snap && Array.isArray(snap.displays)) S.displays = snap.displays;
+    if (snap && typeof snap.mirrored === 'boolean') S.display_mirrored = snap.mirrored;
+    reportHitRects();
+  }
+  function openArrangeOverlay() {
+    clearTimeout(collapseTimer); S.overlay = 'arrange'; render();
+    if (window.AF_HUD_ARRANGE) {
+      window.AF_HUD_ARRANGE.open({
+        el: $arrOv, devId: S.current_id, devName: S.current_name, useZh: S.use_zh,
+        invoke: invokeCore, onSnapshot: syncArrangeSnap, onApplied: syncArrangeSnap,
+        onClose: () => { if (S.overlay === 'arrange') closeOverlay(true); },
+      });
+    }
+  }
+
+  function renderSwitchOverlay() {
+    const disps = Array.isArray(S.displays) ? S.displays : [];
+    const chips = disps.map((d) =>
+      '<button class="gc-chip' + (d.main ? ' on' : '') + '" data-dkey="' + esc(d.key) + '" type="button">' + esc(d.name || d.key) + '</button>'
+    ).join('');
+    const devs = (Array.isArray(S.devices) ? S.devices : []).filter((d) => {
+      if (!d || d.is_self) return false;
+      const isCur = !!(d.current || (S.current_id && d.id === S.current_id));
+      return isCur || (d.supports_direct !== false && !(d.capabilities && d.capabilities.direct === false));
+    });
+    const hasCur = S.current_id && devs.some((d) => d.current || d.id === S.current_id);
+    const fullDevs = (S.current_id && !hasCur)
+      ? [{ id: S.current_id, name: S.current_name || S.current_id, online: true, current: true, can_switch: false }].concat(devs) : devs;
+    const rows = fullDevs.map((d) => {
+      const isCur = !!(d.current || (S.current_id && d.id === S.current_id));
+      const probing = !isCur && !!d.probing;
+      const off = !isCur && !probing && (d.online === false || d.state === 'offline' || d.can_switch === false);
+      const offLbl = (d.online === false || d.state === 'offline') ? T('离线', 'Offline') : T('不可用', 'Unavailable');
+      const tail = isCur ? '<span class="gc-badge">' + T('当前', 'Active') + '</span>'
+        : probing ? '<span class="gc-tail"><span class="gc-spin"></span> ' + T('检测中…', 'Probing…') + '</span>'
+        : off ? '<span class="gc-tail">' + offLbl + '</span>' : '<span class="gc-tail">&#8250;</span>';
+      return '<button class="gc-row' + ((off || probing) ? ' is-disabled' : '') + '" data-dev="' + esc(d.id) + '" type="button"' + ((isCur || off || probing) ? ' disabled' : '') + '><b>' + esc(d.name || d.id) + '</b>' + tail + '</button>';
+    }).join('');
+    const probeHtml = S.switch_probing ? '<span class="gc-probe"><span class="gc-spin"></span>' + T('检测中…', 'Probing…') + '</span>' : '';
+    $swOv.innerHTML = '<div class="glass-card" role="dialog" aria-label="' + T('切换设备', 'Switch Device') + '">'
+      + '<div class="gc-hd"><div class="gc-hd-l"><b>' + T('切换设备', 'Switch Device') + '</b>' + probeHtml + '</div><button class="gc-close" id="sw_close" type="button" aria-label="' + T('关闭', 'Close') + '">&#215;</button></div>'
+      + '<div class="gc-row col"><div class="gc-sub-hd"><b>' + T('远端屏幕', 'Remote Displays') + '</b>'
+      + '<button class="gc-chip" id="sw_arr" type="button">' + T('排列 &#8250;', 'Arrange &#8250;') + '</button></div>'
+      + (chips ? '<div class="gc-chips">' + chips + '</div>' : '<small style="color:rgba(255,255,255,0.55)">' + T('单屏在线', 'Single display') + '</small>') + '</div>'
+      + rows + '</div>';
+    $('sw_close').onclick = () => closeOverlay();
+    $('sw_arr').onclick = openArrangeOverlay;
+    $swOv.querySelectorAll('[data-dkey]').forEach((b) => { b.onclick = () => { send({ action: 'switch_display', main_key: b.dataset.dkey }); closeOverlay(); }; });
+    $swOv.querySelectorAll('[data-dev]').forEach((b) => { b.onclick = () => { if (!b.disabled) { send({ action: 'switch_device', target_id: b.dataset.dev }); closeOverlay(); } }; });
+  }
+
+  function renderAudioOverlay() {
+    const audOk = S.audio_available !== false, micOk = S.mic_available !== false;
+    const micSub = micOk ? T('将本机麦克风传给远端电脑', 'Send local mic to remote computer')
+      : (S.mic_disabled_reason || T('远端无虚拟声卡或命中同机防回环门控', 'No virtual mic or loopback guard active'));
+    const spkIco = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6 H5.2 L8.8 3 V13 L5.2 10 H2.5 Z"/><path d="M11.2 5.4 C12.4 6.6 12.4 9.4 11.2 10.6"/></svg>';
+    const micIco = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="2" width="5" height="8" rx="2.5"/><path d="M3.5 7.5 C3.5 10.2 5.5 12 8 12 C10.5 12 12.5 10.2 12.5 7.5"/><path d="M8 12 V14.2"/></svg>';
+    $auOv.innerHTML = '<div class="glass-card" role="dialog" aria-label="' + T('声音与麦克风', 'Audio & Microphone') + '">'
+      + '<div class="gc-hd"><b>' + T('声音与麦克风', 'Audio & Microphone') + '</b><button class="gc-close" id="au_close" type="button" aria-label="' + T('关闭', 'Close') + '">&#215;</button></div>'
+      + '<div class="gc-row aud-row' + (audOk ? '' : ' is-disabled') + '"><span class="gc-ico">' + spkIco + '</span>'
+      + '<div class="gc-txt"><b>' + T('电脑声音', 'Computer Audio') + '</b><small>' + T('将远端电脑音频传到本机播放', 'Play remote computer audio here') + '</small></div>'
+      + '<button class="ios-sw' + (audOk && S.audio_down ? ' on' : '') + '" id="sw_aud" type="button"' + (audOk ? '' : ' disabled') + ' aria-label="' + T('电脑声音', 'Computer Audio') + '"><i></i></button></div>'
+      + '<div class="gc-row aud-row' + (micOk ? '' : ' is-disabled') + '"><span class="gc-ico">' + micIco + '</span>'
+      + '<div class="gc-txt"><b>' + T('本机麦克风', 'Local Microphone') + '</b><small>' + esc(micSub) + '</small></div>'
+      + '<button class="ios-sw' + (micOk && S.mic_on ? ' on' : '') + '" id="sw_mic" type="button"' + (micOk ? '' : ' disabled') + ' aria-label="' + T('本机麦克风', 'Local Microphone') + '"><i></i></button></div></div>';
+    $('au_close').onclick = () => closeOverlay();
+    $('sw_aud').onclick = () => { if (audOk) { S.audio_down = !S.audio_down; send({ action: 'set_audio', audio_down: S.audio_down, mic_on: !!(micOk && S.mic_on) }); render(); } };
+    $('sw_mic').onclick = () => { if (micOk) { S.mic_on = !S.mic_on; send({ action: 'set_audio', audio_down: !!(audOk && S.audio_down), mic_on: S.mic_on }); render(); } };
+  }
+
+  function render() {
+    document.documentElement.lang = S.use_zh ? 'zh-CN' : 'en';
+    $pill.classList.toggle('hidden', S.mode !== 'collapsed');
+    $hud.classList.toggle('hidden', S.mode !== 'expanded');
+    $banner.classList.toggle('top-edge', S.mode === 'hidden');
+    $('lbl_switch').textContent = T('切换设备', 'Switch'); $('btn_switch').title = T('切换设备', 'Switch Device');
+    $('lbl_audio').textContent = T('声音/麦', 'Audio'); $('btn_audio').title = T('声音与麦克风', 'Audio & Microphone');
+    const pasteTip = T('将本机剪贴板粘贴到远端', 'Paste local clipboard to remote');
+    $('lbl_paste').textContent = T('粘贴', 'Paste'); $('btn_paste').title = pasteTip; $('btn_paste').setAttribute('aria-label', pasteTip);
+    const colLbl = T('收起', 'Collapse'); $('btn_collapse').title = colLbl; $('btn_collapse').setAttribute('aria-label', colLbl);
+    $('lbl_exit').textContent = T('退出', 'Exit'); $('btn_exit').title = T('退出', 'Exit');
+    $('btn_switch').classList.toggle('active', S.overlay === 'switch');
+    $('btn_audio').classList.toggle('active', S.overlay === 'audio');
+    $('btn_audio').classList.toggle('audio-on', !!(S.audio_down || (S.mic_available && S.mic_on)));
+    renderFsBtn();
+
+    const showBat = S.has_battery === true && S.battery_pct >= 0;
+    const batCls = S.battery_charging ? 'bat-chg' : (S.battery_pct <= 20 ? 'bat-low' : '');
+    const pctText = Math.max(0, Math.min(100, Math.round(S.battery_pct))) + '%';
+    $('pill_bat').classList.toggle('hidden', !showBat);
+    $('hud_bat').classList.toggle('hidden', !showBat);
+    if (showBat) {
+      $('pill_bat').className = 'pill-bat ' + batCls;
+      $('pill_bat').innerHTML = '<span class="pill-bat-sep"></span>' + batSvg(S.battery_pct, 15) + '<span>' + pctText + '</span>';
+      $('hud_bat').className = 'hud-bat ' + batCls;
+      $('hud_bat').innerHTML = batSvg(S.battery_pct, 14) + '<span>' + pctText + '</span>';
+    }
+    $swOv.classList.toggle('hidden', S.overlay !== 'switch'); $auOv.classList.toggle('hidden', S.overlay !== 'audio');
+    if (S.overlay !== 'arrange') $arrOv.classList.add('hidden');
+    if (S.overlay === 'switch') renderSwitchOverlay();
+    if (S.overlay === 'audio') renderAudioOverlay();
+    syncPopoverState(); reportHitRects();
+  }
+
+  window.__afarHudFullscreen = function (isFs) { S.fullscreen = !!isFs; renderFsBtn(); reportHitRects(); };
+  window.__afarHudBanner = function (text, durationMs) {
+    clearTimeout(bannerTimer); clearTimeout(bannerFadeTimer);
+    const str = String(text || '').trim();
+    if (!str) { $banner.classList.add('hidden', 'is-faded'); $banner.innerHTML = ''; reportHitRects(); return; }
+    const hk = S.escape_hotkey || '';
+    if (hk && str.indexOf(hk) >= 0) $banner.innerHTML = str.split(hk).map(esc).join('<kbd>' + esc(hk) + '</kbd>');
+    else $banner.textContent = str;
+    $banner.classList.remove('hidden', 'is-faded');
+    reportHitRects();
+    const ms = (typeof durationMs === 'number') ? durationMs : 2000;
+    if (ms > 0) {
+      bannerTimer = setTimeout(() => {
+        $banner.classList.add('is-faded');
+        bannerFadeTimer = setTimeout(() => { $banner.classList.add('hidden'); reportHitRects(); }, 230);
+      }, ms);
+    }
+  };
+
+  window.__afarHudSync = function (next) {
+    if (!next || typeof next !== 'object') return;
+    const prevMode = S.mode, prevZh = S.use_zh;
+    const arrBusy = !!(S.overlay === 'arrange' && window.AF_HUD_ARRANGE && window.AF_HUD_ARRANGE.isBusy && window.AF_HUD_ARRANGE.isBusy());
+    Object.assign(S, next);
+    if (S.switch_probing && typeof next.switch_probing !== 'boolean' && Array.isArray(next.devices)) S.switch_probing = false;
+    if (S.mode === 'hidden') { if (S.overlay === 'arrange') teardownArrange(); S.overlay = null; }
+    else if (S.mode !== 'expanded') {
+      if (arrBusy) S.mode = 'expanded';
+      else { if (S.overlay === 'arrange') teardownArrange(); S.overlay = null; }
+    }
+    if (S.overlay === 'arrange' && prevZh !== S.use_zh && !arrBusy) openArrangeOverlay();
+    else render();
+    if (S.mode === 'collapsed' && (prevMode !== 'collapsed' || next.wake)) scheduleDim();
+    if (S.mode === 'expanded') scheduleAutoCollapse();
+    if (next.show_escape_banner) {
+      const hk = S.escape_hotkey || 'Ctrl+Alt+Shift+Q';
+      window.__afarHudBanner(T('按 ' + hk + ' 展开菜单或释放键鼠', 'Press ' + hk + ' to open menu or release input'), 2000);
+    }
+  };
+
+  $pill.onclick = () => setMode('expanded', true);
+  $pill.onmouseenter = () => { clearTimeout(dimTimer); $pill.classList.remove('is-dimmed'); };
+  $pill.onmouseleave = () => { if (S.mode === 'collapsed') scheduleDim(); };
+  $hud.onmouseenter = () => { clearTimeout(collapseTimer); };
+  $hud.onmouseleave = () => { scheduleAutoCollapse(); };
+  $('btn_switch').onclick = () => {
+    if (S.overlay === 'arrange') teardownArrange();
+    S.overlay = S.overlay === 'switch' ? null : 'switch';
+    if (S.overlay === 'switch') { S.switch_probing = true; clearTimeout(collapseTimer); send({ action: 'open_switch' }); } else scheduleAutoCollapse();
+    render();
+  };
+  $('btn_audio').onclick = () => {
+    if (S.overlay === 'arrange') teardownArrange();
+    S.overlay = S.overlay === 'audio' ? null : 'audio';
+    if (S.overlay === 'audio') clearTimeout(collapseTimer); else scheduleAutoCollapse();
+    render();
+  };
+  $('btn_paste').onclick = () => { send({ action: 'paste_local' }); scheduleAutoCollapse(); };
+  $('btn_fs').onclick = () => { callChrome('toggle_fullscreen'); };
+  $('btn_collapse').onclick = () => setMode('collapsed', true);
+  $('btn_exit').onclick = () => { if (S.overlay === 'arrange') teardownArrange(); S.overlay = null; syncPopoverState(); send({ action: 'exit' }); };
+  $swOv.onclick = (e) => { if (e.target === $swOv) closeOverlay(); };
+  $auOv.onclick = (e) => { if (e.target === $auOv) closeOverlay(); };
+  window.addEventListener('resize', reportHitRects);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { if (S.overlay) closeOverlay(); else if (S.mode === 'expanded') setMode('collapsed', true); }
+    else if (e.ctrlKey && e.altKey && e.shiftKey && (e.key === 'Q' || e.key === 'q')) { e.preventDefault(); setMode(S.mode === 'expanded' ? 'collapsed' : 'expanded', true); }
+    else if (e.ctrlKey && e.altKey && !e.shiftKey && !e.repeat && (e.key === 'F' || e.key === 'f' || e.code === 'KeyF')) { e.preventDefault(); callChrome('toggle_fullscreen'); }
+  });
+  render(); scheduleDim(); callChrome('fullscreen_state');
+})();
+</script>
+</body>
+</html>

@@ -189,19 +189,21 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
                 "sha256 public/dm/core/dm/src/infra/mem.c " + ("0" * 64) + "\n"
             ).encode(),
         )
-        _write(td, "ipad/ui/index.html", b"tampered")
-        _write(td, "ipad/ui/i18n.js", b"tampered")
-        _write(td, "ipad/ui/app.js", b"tampered")
-        _write(td, "ipad/ui/style.css", b"tampered")
-        _write(td, "ipad/ui/arrange.js", b"tampered")
+        _write(td, "ui/index.html", b"tampered")
+        _write(td, "ui/i18n.js", b"tampered")
+        _write(td, "ui/app.js", b"tampered")
+        _write(td, "ui/style.css", b"tampered")
+        _write(td, "ui/arrange.js", b"tampered")
+        _write(td, "ipad/ui/index.html", b"legacy")
         _write(td, "shell/ui/setup.html", "下面 3 项 tampered".encode("utf-8"))
         e = check_repo_fn(td, check_vendor_ui=True)
         for needle in (
             "BOM", "CRLF", "Doxygen", "T-AF-BLD-03",
             "missing required locked files",
             "dm/crypto.h",
-            "frozen UI ipad/ui/app.js",
-            "frozen UI ipad/ui/arrange.js",
+            "[T-AF-BLD-04] legacy ipad/ui/ directory must be removed",
+            "frozen UI ui/app.js",
+            "frozen UI ui/arrange.js",
             "setup.html SHA-256 mismatch",
             "missing shell/ui/arrange.html",
         ):
@@ -656,16 +658,16 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         _write(
             td,
             "tool/check_bld.py",
-            b"    # 5. Frozen iPad UI SHA-256 + setup.html contract (T-AF-BLD-04)\n"
-            b"    for rel_f, exp_sha in FROZEN_IPAD_UI.items():\n",
+            b"    # 5. Frozen shared UI SHA-256 + legacy ipad/ui/ removal + setup.html contract (T-AF-BLD-04)\n"
+            b"    for rel_f, exp_sha in FROZEN_SHARED_UI.items():\n",
         )
         _write(
             td,
             "script/export-oss.sh",
             b'copy_tree "src"\n'
             b'target = (\n'
-            b'    "    # 5. Frozen iPad UI SHA-256 + setup.html contract (T-AF-BLD-04)\\n"\n'
-            b'    "    for rel_f, exp_sha in FROZEN_IPAD_UI.items():\\n"\n'
+            b'    "    # 5. Frozen shared UI SHA-256 + legacy ipad/ui/ removal + setup.html contract (T-AF-BLD-04)\\n"\n'
+            b'    "    for rel_f, exp_sha in FROZEN_SHARED_UI.items():\\n"\n'
             b')\n'
             b'for req in \\\n  README.md \\\n  PRIVACY.md \\\n  src/ok.c; do\n  echo "$req"\ndone\n',
         )
@@ -686,7 +688,7 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         )
         e_bad = []
         check_export_oss_sync(td, e_bad)
-        for needle in ("src/deleted_file.c", "missing_dir", "FROZEN_IPAD_UI patch target"):
+        for needle in ("src/deleted_file.c", "missing_dir", "FROZEN_SHARED_UI patch target"):
             if not any(needle in x and "T-DE-04" in x for x in e_bad):
                 failures.append(f"self-test T-DE-04 missed '{needle}': {e_bad}")
 
@@ -741,6 +743,42 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         for okf in ("src/plat/linux/ok_lin.c", "shell/linux/ok_shell.c"):
             if any(okf in x for x in e):
                 failures.append(f"self-test T-LIN-L0-01 false positive on {okf}: {e}")
+
+    # Case 19: src/client/ & viewer/ Apache-2.0 isolation (positive + negative)
+    with tempfile.TemporaryDirectory() as raw_td:
+        td = Path(raw_td)
+        ok_files = {
+            "src/client/ok_client.c": (
+                '#include "base/af_rt.h"\n#include "af_direct_proto.h"\n#include "af_client_int.h"\n'
+                '#include <dm/type.h>\n#include <mbedtls/ssl.h>\n#include <yyjson.h>\n#include <opus.h>\n'
+            ),
+            "viewer/main_viewer.c": '#include "base/af_rt.h"\n#include "client/af_client.h"\n#include "af_viewer_plat.h"\n#include <dm/log.h>\n',
+            "viewer/win/ok_win.c": '#include "../af_viewer_plat.h"\n#include <windows.h>\n#include <dcomp.h>\n',
+            "viewer/mac/ok_mac.m": '#include "af_viewer_plat.h"\n#include "plat/af_objc_undef.h"\n#import <Cocoa/Cocoa.h>\n',
+            "viewer/linux/ok_lin.c": '#include "af_viewer_plat.h"\n#include <gtk/gtk.h>\n#include <wayland-client.h>\n',
+        }
+        bad_files = [
+            ("src/client/bad_win.c", "#include <windows.h>\n", "T-WIN-L0-01"),
+            ("src/client/bad_ssh2.c", "#include <libssh2.h>\n", "T-AF-BLD-02"),
+            ("src/client/bad_dep.c", '#include "../session/af_session.h"\n#include "../../viewer/af_viewer_plat.h"\n', "T-AF-BLD-01"),
+            ("viewer/bad_dm.c", "#include <dm.h>\n", "T-AF-BLD-01"),
+            ("viewer/bad_ssh2.c", "#include <libssh2.h>\n", "T-AF-BLD-02"),
+            ("viewer/bad_priv.c", "void f(void) { CGSMainConnectionID(); }\n", "T-AF-BLD-02"),
+            ("viewer/bad_os.c", "#include <windows.h>\n", "T-WIN-L0-01"),
+            ("viewer/win/bad_apple.c", "#include <Cocoa/Cocoa.h>\n", "T-AF-BLD-02"),
+            ("viewer/mac/bad_undef.m", '#include "af_viewer_plat.h"\n#import <Cocoa/Cocoa.h>\n', "af_objc_undef.h"),
+        ]
+        for rel_f, body in ok_files.items():
+            _write(td, rel_f, (banner + body).encode())
+        for rel_f, body, _ in bad_files:
+            _write(td, rel_f, (banner + body).encode())
+        e = check_repo_fn(td, check_vendor_ui=False)
+        for okf in ok_files:
+            if any(okf in x for x in e):
+                failures.append(f"self-test client/viewer false positive on {okf}: {e}")
+        for badf, _, code in bad_files:
+            if not any(badf in x and code in x for x in e):
+                failures.append(f"self-test client/viewer missed {code} in {badf}: {e}")
 
     return failures
 

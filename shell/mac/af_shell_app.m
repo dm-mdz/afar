@@ -406,6 +406,27 @@ static void *af__dm_thread_entry(void *pvArg)
   return NULL;
 }
 
+static void af__quit_viewer_ipc(void)
+{
+  char acDataDir[AF_PATH_MAX];
+  char acResp[128];
+  af_rt_ipc_req_st stReq;
+
+  memset(acDataDir, 0, sizeof(acDataDir));
+  if (DM_SUCCESS != af_plat_default_data_dir(acDataDir, sizeof(acDataDir)))
+  {
+    return;
+  }
+  memset(&stReq, 0, sizeof(stReq));
+  stReq.pcDataDir = acDataDir;
+  stReq.pcIpcName = "viewer";
+  stReq.pcIface = "viewer.quit";
+  stReq.u16OpID = AF_IPC_OP_VIEWER_QUIT;
+  stReq.pcJsonBody = "{}";
+  stReq.u32TimeoutMs = 300u;
+  (void)af_rt_ipc_call(&stReq, acResp, sizeof(acResp));
+}
+
 static void af__stop_nsapp(void)
 {
   [NSApp stop:nil];
@@ -451,6 +472,22 @@ static void af__stop_nsapp(void)
 {
   (void)oApp;
   (void)bFlag;
+  char acExe[AF_PATH_MAX];
+  char acViewer[AF_PATH_MAX];
+  memset(acExe, 0, sizeof(acExe));
+  memset(acViewer, 0, sizeof(acViewer));
+  if (DM_SUCCESS == af_plat_exe_path(acExe, sizeof(acExe)))
+  {
+    char *pcSlash = strrchr(acExe, '/');
+    if ((NULL != pcSlash) &&
+        (snprintf(acViewer, sizeof(acViewer), "%.*s/afar-viewer", (int)(pcSlash - acExe), acExe) <
+         (int)sizeof(acViewer)) &&
+        (0 == access(acViewer, X_OK)))
+    {
+      af_shell_open_controller();
+      return YES;
+    }
+  }
   af_ui_action_msg_st stMsg = {.eAct = AF_MENU_REOPEN, .bVal = DM_FALSE};
   (void)af_rt_post_async(AF_LINK_UI_ACTION, &stMsg, (uint32)sizeof(stMsg));
   return YES;
@@ -484,6 +521,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)oResp
   {
     self.terminating = YES;
     atomic_store(&g_bAfQuitRequested, DM_TRUE);
+    af__quit_viewer_ipc();
     (void)af_rt_post_async(AF_LINK_QUIT, NULL, 0u);
   }
   return NSTerminateLater;

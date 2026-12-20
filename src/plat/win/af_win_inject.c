@@ -309,6 +309,7 @@ static DWORD af__mouse_btn_flag(dm_in uint8 u8Btn, dm_in bool_t bDown)
 {
   if (1u == u8Btn) { return bDown ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP; }
   if (2u == u8Btn) { return bDown ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP; }
+  if ((3u == u8Btn) || (4u == u8Btn)) { return bDown ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP; }
   return bDown ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP;
 }
 
@@ -328,9 +329,12 @@ UINT af_win_inject_build_mouse(dm_in const af_inject_mouse_st *pstEv,
 
   if ((1u == pstEv->u8Kind) || (2u == pstEv->u8Kind))
   {
+    if (pstEv->u8Btn >= 5u) { return 1u; }
     astOut[1].type = INPUT_MOUSE;
     astOut[1].mi.dwFlags =
         af__mouse_btn_flag(pstEv->u8Btn, (1u == pstEv->u8Kind) ? DM_TRUE : DM_FALSE);
+    if (3u == pstEv->u8Btn) { astOut[1].mi.mouseData = XBUTTON1; }
+    else if (4u == pstEv->u8Btn) { astOut[1].mi.mouseData = XBUTTON2; }
     return 2u;
   }
   return 1u;

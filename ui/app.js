@@ -277,6 +277,7 @@ function toast(text, ms) {
 // ───────── 数据 ─────────
 const S = {
   view: 'loading', // loading | home | flow
+  consoleVisible: true,
   directActive: false, // 日常直连串流拉起或运行期间暂停 5s 轮询
   reordering: false, // 长按拖拽排序期间暂停 5s 重画
   persistingOrder: false, // 排序落盘期间暂停 5s 自动刷新，避免旧顺序回闪
@@ -287,19 +288,23 @@ const S = {
   prev: {}, // id -> 上次看到的状态（随航断开后提示把键盘连回 iPad）
   lost: {}, // id -> true：刚才显示在这台 iPad 上、现在断了（卡片写"已断开，点一下连回"）
   kbBackAt: {}, // id -> 上次提示"连回 iPad"的时间（防重复）
+  caps: { platform: 'ipad', is_desktop: false, sidecar: true, bt_kbd: true, has_battery: true, escape_hotkey: '', self_id: '' },
 };
 
+const isSelfTarget = (x) => !!(x && (x.is_self === true || (S.caps.self_id && x.fingerprint === S.caps.self_id)));
+const hostSupportsSidecar = (c) => !(c && (c.host_os === 'windows' || c.host_os === 'linux' || (c.capabilities && c.capabilities.sidecar === false)));
 const supportsDirect = (c) => !!(c && c.capabilities && c.capabilities.direct === true);
-const supportsSidecar = (c) => !(c && (c.host_os === 'windows' || (c.capabilities && c.capabilities.sidecar === false)));
+const supportsSidecar = (c) => S.caps.sidecar && hostSupportsSidecar(c);
 const supportsVirtualDisplay = (c) => (
   c && c.capabilities && typeof c.capabilities.virtual_display === 'boolean'
     ? c.capabilities.virtual_display
-    : supportsSidecar(c)
+    : hostSupportsSidecar(c)
 );
 const supportsNativeTouch = (c) => Boolean(c && c.capabilities && c.capabilities.native_touch);
-const supportsBtKeyboard = (c) => supportsSidecar(c) && !(c && c.capabilities && c.capabilities.bt_keyboard === false);
-const supportsHevc444 = (c) => !(c && c.capabilities && c.capabilities.hevc_444 === false);
-const isWindowsHost = (c) => !!(c && (c.host_os === 'windows' || !supportsSidecar(c)));
+const supportsBtKeyboard = (c) => S.caps.bt_kbd && supportsSidecar(c) && !(c && c.capabilities && c.capabilities.bt_keyboard === false);
+const supportsHevc444 = (c) => (S.caps.hevc_444 !== false && S.caps.codec444 !== false) && !(c && c.capabilities && c.capabilities.hevc_444 === false);
+const supportsPassword = (c) => !(c && c.host_os === 'windows');
+const isMacHost = (c) => !!(c && c.host_os === 'macos');
 const cardMode = (c) => (supportsSidecar(c) ? (c && c.mode === 'prodraw' ? 'prodraw' : 'daily') : 'daily');
 
 function advSummaryText(c) {
@@ -313,7 +318,7 @@ function advSummaryText(c) {
   if (can444 && !showProDrawOpts) n += 1;
   if (c.version && canBt && showProDrawOpts) n += 1;
   if (recoveryText(c)) n += 1;
-  if (canSc) n += 1;
+  if (supportsPassword(c)) n += 1;
   return hasScales
     ? T(`名称、显示大小、重配对与重启等 ${n} 项`, `Name, display scale, re-pair, restart & more (${n})`)
     : T(`名称、重配对与重启等 ${n} 项`, `Name, re-pair, restart & more (${n})`);
@@ -423,6 +428,7 @@ async function refreshOne(id) {
 function pillOf(st) {
   return ({
     online: ['p-green', T('在线', 'Online')],
+    probing: ['p-blue', T('检测中', 'Checking')],
     connecting: ['p-blue', T('连接中', 'Connecting')],
     showing: ['p-blue', T('正在显示', 'Showing')],
     unlock: ['p-orange', T('等待解锁', 'Locked')],
@@ -437,7 +443,7 @@ function pillHtml(c) {
   // 远程解锁后停在登录窗口：不是故障，是等人登录
   const [cls, text] = c.state === 'attention' && c.reason === 'needs_login' ? ['p-orange', T('等待登录', 'Sign In')]
     : elsewhere(c) ? ['p-gray', T('显示在别处', 'Elsewhere')] : pillOf(c.state);
-  const dot = c.state === 'connecting' ? '<span class="spin"></span>' : '<i></i>';
+  const dot = (c.state === 'connecting' || c.state === 'probing') ? '<span class="spin"></span>' : '<i></i>';
   return `<span class="pill ${cls}">${dot}${text}</span>`;
 }
 
@@ -448,7 +454,7 @@ const unsure = (c) => c.state === 'showing' && !c.showing_me && !c.showing_other
 // 卡片上直接写一行"怎么回事 / 点了会怎样"（iPad 上没有悬停提示，不写就看不到）
 function whyText(c) {
   if (S.busy[c.id] || S.unlocking[c.id]) return '';
-  if (elsewhere(c) || unsure(c)) return T(`在"${c.showing || '另一台 iPad'}"上`, `On "${c.showing || 'another iPad'}"`);
+  if (elsewhere(c) || unsure(c)) return T(`在"${c.showing || '另一台设备'}"上`, `On "${c.showing || 'another device'}"`);
   if (c.state === 'online' && S.lost[c.id] === true) return T('已断开，点一下连回', 'Disconnected — tap to reconnect');
   if (c.state === 'unlock') return T('点一下远程处理', 'Tap to unlock remotely');
   if (c.state === 'offline') return T('关机、断网或不在同一网络', 'Off, offline, or different Wi-Fi');
@@ -456,9 +462,9 @@ function whyText(c) {
   return {
     no_password: T('点一下设置登录密码', 'Tap to set login password'),
     unpaired: T('需要重新配对', 'Needs re-pairing'),
-    needs_login: T('请在 Mac 上登录一次', 'Sign in on your Mac once'),
+    needs_login: T('请在电脑上登录一次', 'Sign in on your PC once'),
     agent_down: T('Afar 没响应，点一下处理', 'Afar not responding — tap to fix'),
-    not_ready: T('这次请在 Mac 上解锁', 'Unlock on your Mac this time'),
+    not_ready: T('这次请在电脑上解锁', 'Unlock on your PC this time'),
   }[c.reason] || trDetail(c.detail) || '';
 }
 
@@ -688,7 +694,7 @@ function renderHome() {
         ? `<div class="go-row"><button class="go go-disc" data-disc="${esc(c.id)}" aria-label="${T('取消连接', 'Cancel Connection')}">${T('取消连接', 'Cancel')}</button></div>`
         : '';
     return `<div class="${cls}" data-id="${esc(c.id)}" role="button" tabindex="0" aria-label="${esc(c.name)}${T('：', ': ')}${esc(why || trDetail(c.detail))}">
-      <button class="more" data-more="${esc(c.id)}" aria-label="${T('设置', 'Settings')}">···</button>
+      <button class="more" data-more="${esc(c.id)}" aria-label="${T('设置', 'Settings')}"><svg width="16" height="4" viewBox="0 0 16 4" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="1.5"/><circle cx="8" cy="2" r="1.5"/><circle cx="14" cy="2" r="1.5"/></svg></button>
       ${art('art', lit ? 'on' : c.state === 'offline' && !S.busy[c.id] ? 'off' : '')}
       <div class="name">${esc(c.name)}</div>${pillHtml(c)}
       ${why ? `<div class="why">${esc(why)}</div>` : ''}
@@ -704,7 +710,7 @@ function renderHome() {
     <div class="cards">${cards}
       <button class="add" id="add"><div class="plus">+</div><div>${T('添加设备', 'Add Device')}</div></button>
     </div>`;
-  $app.querySelector('#langbtn').onclick = () => { toggleLang(); renderHome(); };
+  $app.querySelector('#langbtn').onclick = () => { toggleLang(); invoke('set_language', { use_zh: isZh() }).catch(() => {}); renderHome(); };
   $app.querySelector('#add').onclick = () => startFlow('add');
   $app.querySelectorAll('.dev').forEach((el) => {
     el.onclick = (ev) => {
@@ -746,9 +752,7 @@ async function disconnectCard(id) {
   if (!c || S.busy[id]) return;
   try {
     await withBusy(id, T('断开中', 'Disconnecting'), () => invoke('disconnect', { id }));
-    toast(isWindowsHost(c)
-      ? T('已断开，电脑照常在后台运行', 'Disconnected — your PC keeps running')
-      : T('已断开，Mac 照常在后台运行', 'Disconnected — your Mac keeps running'));
+    toast(T('已断开，电脑照常在后台运行', 'Disconnected — your PC keeps running'));
   } catch (e) {
     return toast(msg(e));
   }
@@ -772,11 +776,25 @@ async function withBusy(id, text, fn) {
 async function tapCard(id) {
   const c = cardOf(id);
   if (!c || S.busy[id] || S.unlocking[id]) return;
+  if (isSelfTarget(c)) {
+    return alertBox({
+      title: T('不能连接本机', 'Cannot Connect to This Computer'),
+      message: msg({ code: 'self_loop' }),
+      buttons: [{ text: T('好', 'OK'), bold: true }],
+    });
+  }
   switch (c.state) {
     case 'online': {
       delete S.lost[id];
       if (cardMode(c) === 'daily') {
         if (supportsDirect(c)) return startDirect(c, false);
+        if (S.caps.is_desktop) {
+          return alertBox({
+            title: T('请升级电脑端 Afar', 'Update Afar on Host'),
+            message: T('该设备版本暂不支持直连控屏，请将目标电脑上的 Afar 更新到最新版本后重试。', 'This host does not support direct streaming yet. Please update Afar on the target computer and try again.'),
+            buttons: [{ text: T('好', 'OK'), bold: true }],
+          });
+        }
         if (!supportsSidecar(c)) return toast(T('该设备暂不支持直连模式', 'This host does not support direct mode'), 3000);
         toast(T('该 Mac 为旧版本，已自动用画板模式连接', 'Older Mac version — connecting with Pro Draw mode'), 3000);
       }
@@ -796,14 +814,15 @@ async function tapCard(id) {
       }
       // 显示在另一台 iPad 上（或不确定是不是这台）：可以切到这台
       const other = elsewhere(c);
+      const canSc = supportsSidecar(c);
       const sw = await alertBox({
-        title: T(`正在显示到"${c.showing || '另一台 iPad'}"`, `Showing on "${c.showing || 'another iPad'}"`),
-        message: other
-          ? T('要改成显示到这台 iPad 吗？那一台会被断开。', 'Switch display to this iPad? The other iPad will be disconnected.')
+        title: T(`正在显示到"${c.showing || '另一台设备'}"`, `Showing on "${c.showing || 'another device'}"`),
+        message: (other || !canSc)
+          ? T('要改成显示到这台设备吗？另一台设备会被断开。', 'Switch display to this device? The other device will be disconnected.')
           : T('如果那就是这台 iPad：点程序坞里的"随航"图标就是 Mac 桌面。\n如果是另一台，可以改成显示到这台。', 'If that is this iPad, tap Sidecar in the Dock to return to your Mac desktop.\nIf it is another iPad, you can switch display to this one.'),
-        buttons: other
-          ? [{ text: T('显示到这台 iPad', 'Switch to This iPad'), value: true, bold: true }, { text: T('取消', 'Cancel'), value: false }]
-          : [{ text: T('好', 'OK'), value: false, bold: true }, { text: T('改成显示到这台 iPad', 'Switch to This iPad'), value: true }],
+        buttons: (other || !canSc)
+          ? [{ text: T('显示到这台设备', 'Switch to This Device'), value: true, bold: true }, { text: T('取消', 'Cancel'), value: false }]
+          : [{ text: T('好', 'OK'), value: false, bold: true }, { text: T('改成显示到这台设备', 'Switch to This Device'), value: true }],
       });
       if (!sw) return;
       if (cardMode(c) === 'daily' && supportsDirect(c)) return startDirect(c, true);
@@ -825,7 +844,7 @@ async function startDirect(c, takeover) {
   S.busy[c.id] = T('连接中', 'Connecting');
   renderHome();
   try {
-    await invoke('direct_start', {
+    const res = await invoke('direct_start', {
       id: c.id,
       chroma444: !!c.chroma444,
       mic_enabled: c.mic_enabled !== false,
@@ -837,15 +856,56 @@ async function startDirect(c, takeover) {
       native_touch: supportsNativeTouch(c),
       nativeTouch: supportsNativeTouch(c),
     });
+    if (res && res.codec_fallback_420) toast(msg({ code: 'codec_fallback_420' }), 3600);
   } catch (e) {
     S.directActive = false;
     delete S.busy[c.id];
     await refreshOne(c.id);
+    if (e && e.code === 'self_loop') {
+      return alertBox({
+        title: T('不能连接本机', 'Cannot Connect to This Computer'),
+        message: msg(e),
+        buttons: [{ text: T('好', 'OK'), bold: true }],
+      });
+    }
+    if (e && e.code === 'codec_fallback_420') return toast(msg(e), 3600);
     if (e && e.code === 'perm_missing') return showPermRescue(c, e);
+    if (e && e.code === 'local_busy') {
+      if (!S.caps.is_desktop) {
+        return alertBox({
+          title: T('已有正在进行的直连', 'Direct Stream Already Active'),
+          message: T('当前已有直连会话在运行，请先关闭当前串流后再连接。', 'A direct stream session is already active. Close the current stream before connecting.'),
+          buttons: [{ text: T('好', 'OK'), bold: true }],
+        });
+      }
+      const sw = await alertBox({
+        title: T('已有正在进行的直连', 'Direct Stream Already Active'),
+        message: T('本机已有直连窗口在运行，要直接切换到这台电脑吗？当前串流窗口将会关闭。', 'A direct stream window is already active on this computer. Switch directly to this PC? The current stream window will close.'),
+        buttons: [{ text: T('切换到这台电脑', 'Switch to This PC'), value: true, bold: true }, { text: T('取消', 'Cancel'), value: false }],
+      });
+      if (sw) {
+        S.directActive = true;
+        S.busy[c.id] = T('切换中', 'Switching');
+        renderHome();
+        try {
+          await invoke('hud_action', { action: 'switch_device', target_id: c.id });
+        } catch (err) {
+          S.directActive = false;
+          delete S.busy[c.id];
+          await refreshOne(c.id);
+          return alertBox({ title: T('没连上', 'Connection Failed'), message: msg(err), buttons: [{ text: T('好', 'OK') }] });
+        }
+        delete S.busy[c.id];
+        if (S.view === 'home') renderHome();
+      }
+      return;
+    }
     if (e && e.code === 'stream_busy' && !takeover) {
       const ok = await alertBox({
         title: T('另一台设备正在使用', 'In Use by Another Device'),
-        message: T('要改成在这台 iPad 上直连显示吗？另一台设备会被断开。', 'Switch display to this iPad? The other device will be disconnected.'),
+        message: S.caps.is_desktop
+          ? T('要改成在这台电脑上直连显示吗？另一台设备会被断开。', 'Switch display to this computer? The other device will be disconnected.')
+          : T('要改成在这台设备上直连显示吗？另一台设备会被断开。', 'Switch display to this device? The other device will be disconnected.'),
         buttons: [{ text: T('接管显示', 'Take Over'), value: true, bold: true }, { text: T('取消', 'Cancel'), value: false }],
       });
       if (ok) return startDirect(c, true);
@@ -860,30 +920,37 @@ async function startDirect(c, takeover) {
 function showPermRescue(c, err) {
   const scOk = !!(err && err.perm_sc);
   const axOk = !!(err && err.perm_ax);
+  const isMac = isMacHost(c);
+  const canRescue = isMac && S.caps.sidecar && supportsSidecar(c);
   const badge = (ok) => `<span class="perm-badge ${ok ? 'ok' : 'miss'}">${ok ? T('✓ 已开启', '✓ Granted') : T('✕ 未开启', '✕ Missing')}</span>`;
-  $layer.innerHTML = `<div class="dim" id="pdim"><div class="sheet" role="dialog" aria-label="${T('需要 Mac 权限', 'Mac Permissions Needed')}">
-    <div class="hd"><b>${T('需要 Mac 权限', 'Mac Permissions Needed')}</b><button class="link" id="pclose"><b>${T('关闭', 'Close')}</b></button></div>
-    <div class="sub">${T(`日常模式需要在「${esc(c.name)}」的系统设置 › 隐私与安全性 中勾选以下两项：`, `Daily mode requires enabling both permissions on "${esc(c.name)}" under System Settings › Privacy & Security:`)}</div>
+  const intro = isMac
+    ? T(`日常模式需要在「${esc(c.name)}」的系统设置 › 隐私与安全性 中勾选以下两项：`, `Daily mode requires enabling both permissions on "${esc(c.name)}" under System Settings › Privacy & Security:`)
+    : T(`日常模式需要在目标电脑「${esc(c.name)}」上开启以下屏幕录制与输入控制权限：`, `Daily mode requires enabling Screen Recording and input permissions on "${esc(c.name)}":`);
+  $layer.innerHTML = `<div class="dim" id="pdim"><div class="sheet" role="dialog" aria-label="${T('需要电脑权限', 'PC Permissions Needed')}">
+    <div class="hd"><b>${T('需要电脑权限', 'PC Permissions Needed')}</b><button class="link" id="pclose"><b>${T('关闭', 'Close')}</b></button></div>
+    <div class="sub">${intro}</div>
     <div class="grp">
       <div class="r"><span>${T('屏幕录制', 'Screen Recording')}</span>${badge(scOk)}</div>
-      <div class="r"><span>${T('辅助功能', 'Accessibility')}</span>${badge(axOk)}</div>
+      <div class="r"><span>${isMac ? T('辅助功能', 'Accessibility') : T('输入控制', 'Input Control')}</span>${badge(axOk)}</div>
     </div>
-    <div class="sub" style="margin-top:10px">${T('如果 Mac 没接显示器，可先临时用「画板模式（随航）」进入桌面打勾，完成后返回点重试。', 'On a headless Mac, temporarily connect via Pro Draw (Sidecar) to enable these checkboxes in System Settings, then return and retry.')}</div>
+    ${canRescue ? `<div class="sub" style="margin-top:10px">${T('如果 Mac 没接显示器，可先临时用「画板模式（随航）」进入桌面打勾，完成后返回点重试。', 'On a headless Mac, temporarily connect via Pro Draw (Sidecar) to enable these checkboxes in System Settings, then return and retry.')}</div>` : ''}
     <div class="sheet-actions">
-      <button class="cta" id="prescue">${T('临时用画板模式连入设置', 'Connect via Pro Draw to Set Up')}</button>
-      <button class="sec-btn" id="pretry">${T('已开启，重试日常模式', 'Enabled — Retry Daily Mode')}</button>
+      ${canRescue ? `<button class="cta" id="prescue">${T('临时用画板模式连入设置', 'Connect via Pro Draw to Set Up')}</button>` : ''}
+      <button class="${canRescue ? 'sec-btn' : 'cta'}" id="pretry">${canRescue ? T('已开启，重试日常模式', 'Enabled — Retry Daily Mode') : T('我已授权，重试', 'Authorized — Retry')}</button>
     </div>
   </div></div>`;
   const close = () => { $layer.innerHTML = ''; };
   const q = (s) => $layer.querySelector(s);
   q('#pdim').onclick = (ev) => { if (ev.target.id === 'pdim') close(); };
   q('#pclose').onclick = close;
-  q('#prescue').onclick = async () => {
-    close();
-    const latest = cardOf(c.id) || c;
-    const h = await keyboardHandover(latest);
-    if (h) connect(latest, null, h === 'go');
-  };
+  if (q('#prescue')) {
+    q('#prescue').onclick = async () => {
+      close();
+      const latest = cardOf(c.id) || c;
+      const h = await keyboardHandover(latest);
+      if (h) connect(latest, null, h === 'go');
+    };
+  }
   q('#pretry').onclick = () => {
     close();
     startDirect(cardOf(c.id) || c, false);
@@ -994,17 +1061,31 @@ async function biometric(reason) {
 
 // 远程解锁 / 唤醒：Mac 开着但 Afar 连不上时，用保存的密码通过"远程登录"登录一次，按实际情况分阶段处理（AFAR-009）
 async function unlock(c, password) {
-  if (!password && !(await biometric(T(`远程处理"${c.name}"`, `Remotely unlock "${c.name}"`)))) return;
+  if (!password && !S.caps.is_desktop && !(await biometric(T(`远程处理"${c.name}"`, `Remotely unlock "${c.name}"`)))) return;
   let r;
   try {
     r = await withBusy(c.id, T('正在连接', 'Connecting'), () => invoke('unlock', { id: c.id, password: password || null }));
   } catch (e) {
+    if (e && e.code === 'mac_locked_local_only') {
+      const retry = await alertBox({
+        title: T(`请在「${c.name}」上解锁`, `Unlock on "${c.name}"`),
+        message: msg(e),
+        buttons: [{ text: T('取消', 'Cancel'), value: false }, { text: T('重试', 'Retry'), value: true, bold: true }],
+        row: true,
+      });
+      if (retry) {
+        await refreshOne(c.id);
+        const latest = cardOf(c.id);
+        if (latest) return tapCard(latest.id);
+      }
+      return;
+    }
     if (e && (e.code === 'wrong_password' || e.code === 'no_password')) {
       // Mac 停在开机解锁界面时 Afar 没运行，只能用 SSH 验证新密码：直接拿这次输入的去试，成功才保存
       const pw = await alertBox({
         title: T(`"${c.name}" 的登录密码`, `Login Password for "${c.name}"`),
         message: msg(e),
-        input: { type: 'password', placeholder: T('Mac 登录密码', 'Mac login password') },
+        input: { type: 'password', placeholder: T('电脑登录密码', 'PC login password') },
         buttons: [{ text: T('取消', 'Cancel'), value: null }, { text: T('继续', 'Continue'), value: 'input', bold: true }], row: true,
       });
       if (pw) return unlock(cardOf(c.id) || c, pw);
@@ -1018,7 +1099,7 @@ async function unlock(c, password) {
       const ok = await pollUntil(c.id, (x) => ['online', 'showing', 'connecting'].includes(x.state), 30000);
       if (!ok) alertBox({
         title: T('Afar 没有响应', 'Afar Not Responding'),
-        message: T('Afar 已重新启动，但 30 秒内没有响应。请到 Mac 上看看菜单栏的 Afar 图标，或重启这台 Mac。', 'Afar was restarted on your Mac, but did not respond within 30 seconds. Check the Afar icon in the menu bar or restart your Mac.'),
+        message: T('Afar 已重新启动，但 30 秒内没有响应。请到电脑上看看菜单栏或系统托盘里的 Afar 图标，或重启这台电脑。', 'Afar was restarted on your PC, but did not respond within 30 seconds. Check the Afar icon in the menu bar or system tray, or restart your PC.'),
         buttons: [{ text: T('好', 'OK') }],
       });
       return;
@@ -1068,14 +1149,14 @@ async function waitBoot(c, r, password) {
   if (ok) {
     if (x.state === 'attention' && x.reason === 'needs_login') return needsLogin(x);
     if (x.state === 'attention') return fixAttention(x);
-    return toast(T('Mac 已开机', 'Mac is online'), 3000);
+    return toast(T('电脑已开机', 'PC is online'), 3000);
   }
   const still = x.state === 'unlock';
   const again = await alertBox({
-    title: still ? T('Mac 没有继续开机', 'Mac Did Not Continue Booting') : T('没等到 Mac 上线', 'Mac Did Not Come Online'),
+    title: still ? T('电脑没有继续开机', 'PC Did Not Continue Booting') : T('没等到电脑上线', 'PC Did Not Come Online'),
     message: still
-      ? T('3 分钟里 Mac 一直停在原来的状态：磁盘可能没有解锁成功。可以再试一次；仍不行请到 Mac 前直接输入密码。', 'Your Mac stayed in the same state for 3 minutes — the disk may not have unlocked. Try again, or enter your password directly on your Mac.')
-      : T('3 分钟里没等到 Mac 重新出现：可能还在开机，或开机后没连上网络。稍后点卡片会重新查找；也可以到 Mac 前查看。', 'Your Mac did not come back online within 3 minutes. It may still be booting or not connected to Wi-Fi. Tap the card later to retry.'),
+      ? T('3 分钟里电脑一直停在原来的状态：磁盘可能没有解锁成功。可以再试一次；仍不行请到电脑前直接输入密码。', 'Your PC stayed in the same state for 3 minutes — the disk may not have unlocked. Try again, or enter your password directly on your PC.')
+      : T('3 分钟里没等到电脑重新出现：可能还在开机，或开机后没连上网络。稍后点卡片会重新查找；也可以到电脑前查看。', 'Your PC did not come back online within 3 minutes. It may still be booting or not connected to the network. Tap the card later to retry.'),
     buttons: still ? [{ text: T('再试一次', 'Try Again'), value: true, bold: true }, { text: T('好', 'OK'), value: false }] : [{ text: T('好', 'OK'), value: false }],
   });
   if (again) return unlock(x);
@@ -1086,7 +1167,7 @@ async function needsLogin(c) {
   const v = await alertBox({
     title: T('请在 Mac 上登录一次', 'Sign In on Your Mac Once'), long: true,
     message: T(
-      '磁盘已解锁，Mac 停在登录窗口。开着 FileVault 时 macOS 不会自动登录，需要在这台 Mac 上输一次密码；登录后 Afar 会自动连上 iPad。\n\n不想每次断电都去 Mac 前？可以关闭 FileVault 并打开自动登录。',
+      '磁盘已解锁，Mac 停在登录窗口。开着 FileVault 时 macOS 不会自动登录，需要在这台 Mac 上输一次密码；登录后 Afar 会自动重连。\n\n不想每次断电都去 Mac 前？可以关闭 FileVault 并打开自动登录。',
       'The disk is unlocked, and your Mac is at the login window. macOS does not allow automatic login while FileVault is on. Sign in once on your Mac, and Afar will reconnect automatically.\n\nWant hands-free recovery after power outages? Turn off FileVault and enable Automatic Login.'
     ),
     buttons: [{ text: T('了解免登录设置', 'Hands-Free Setup'), value: 'how', bold: true }, { text: T('已登录，重新检查', 'Signed In — Check Again'), value: 'check' }, { text: T('好', 'OK'), value: null }],
@@ -1155,10 +1236,8 @@ async function fixAttention(c) {
     case 'needs_login':
       return needsLogin(c);
     case 'agent_down': {
-      const hZh = isWindowsHost(c) ? '电脑' : 'Mac';
-      const hEn = isWindowsHost(c) ? 'computer' : 'Mac';
       if (!c.can_remote || !c.password_saved) {
-        return alertBox({ title: c.name, message: T(d + `。\n在${hZh}上登录并打开 Afar，或重启这台${hZh}。`, d + `.\nSign in on your ${hEn} and open Afar, or restart the ${hEn}.`), buttons: [{ text: T('好', 'OK') }] });
+        return alertBox({ title: c.name, message: T(d + '。\n在电脑上登录并打开 Afar，或重启这台电脑。', d + '.\nSign in on your PC and open Afar, or restart the PC.'), buttons: [{ text: T('好', 'OK') }] });
       }
       const go = await alertBox({
         title: c.name,
@@ -1169,7 +1248,7 @@ async function fixAttention(c) {
       return;
     }
     default:
-      return alertBox({ title: c.name, message: d || (isWindowsHost(c) ? T('这台电脑需要处理', 'This computer needs attention') : T('这台 Mac 需要处理', 'This Mac needs attention')), buttons: [{ text: T('好', 'OK') }] });
+      return alertBox({ title: c.name, message: d || T('这台电脑需要处理', 'This PC needs attention'), buttons: [{ text: T('好', 'OK') }] });
   }
 }
 
@@ -1178,12 +1257,13 @@ function openSheet(id) {
   const c = cardOf(id);
   if (!c) return;
   const canSc = supportsSidecar(c);
+  const canPw = supportsPassword(c);
   const canVd = supportsVirtualDisplay(c);
   const canBt = supportsBtKeyboard(c);
   const can444 = supportsHevc444(c);
-  const isWin = isWindowsHost(c);
-  const hostZh = isWin ? '电脑' : 'Mac';
-  const hostEn = isWin ? 'PC' : 'Mac';
+  const isMac = isMacHost(c);
+  const hostZh = '电脑';
+  const hostEn = 'PC';
   const mode = cardMode(c);
   const defDispMode = c.default_display_mode === 'mirror' ? 'mirror' : 'extend';
   const showProDrawOpts = mode !== 'daily' && canSc;
@@ -1218,7 +1298,7 @@ function openSheet(id) {
   $layer.innerHTML = `<div class="dim" id="dim"><div class="sheet" id="sheetBox" role="dialog" data-id="${esc(c.id)}" aria-label="${esc(c.name)}">
     <div id="sheetMain">
       <div class="hd"><b>${esc(c.name)}</b><button class="link" id="done"><b>${T('完成', 'Done')}</b></button></div>
-      <div class="sub">${esc([trDetail(c.detail), c.version ? (isWin ? T(`Windows 端 v${c.version}`, `Windows v${c.version}`) : T(`Mac 端 v${c.version}`, `Mac v${c.version}`)) : ''].filter(Boolean).join(' · '))}</div>
+      <div class="sub">${esc([trDetail(c.detail), c.version ? (c.host_os === 'linux' ? T(`Linux 端 v${c.version}`, `Linux v${c.version}`) : c.host_os === 'windows' ? T(`Windows 端 v${c.version}`, `Windows v${c.version}`) : isMac ? T(`Mac 端 v${c.version}`, `Mac v${c.version}`) : T(`电脑端 v${c.version}`, `PC v${c.version}`)) : ''].filter(Boolean).join(' · '))}</div>
       ${isConn ? `<div class="grp">
         <button class="r" id="disc"><span style="color:var(--red);font-weight:700">${c.state === 'connecting' ? T('取消连接', 'Cancel Connection') : T('断开显示', 'Disconnect Display')}</span><span class="v">${c.state === 'connecting' ? T('正在连接…', 'Connecting…') : T('当前正在连接', 'Connected')}</span></button>
       </div>` : ''}
@@ -1261,11 +1341,11 @@ function openSheet(id) {
       </div>${c.keyboard_error ? `<div class="sub warn${showProDrawOpts ? '' : ' hidden'}" id="grpBtErr">${esc(trNote(c.keyboard_error))}</div>` : ''}` : ''}
       ${recoveryText(c) ? `<div class="grp"><button class="r" id="recovery"><span>${T('断电恢复', 'Power Recovery')}</span><span class="v">${esc(recoveryText(c))} ›</span></button></div>` : ''}
       <div class="grp">
-        ${canSc ? `<button class="r" id="pw"><span>${T('更新 Mac 登录密码', 'Update Mac Login Password')}</span><span class="v">›</span></button>` : ''}
+        ${canPw ? `<button class="r" id="pw"><span>${T('更新电脑登录密码', 'Update PC Login Password')}</span><span class="v">›</span></button>` : ''}
         <button class="r" id="repair"><span>${T('重新配对', 'Pair Again')}</span><span class="v">›</span></button>
       </div>
       <div class="grp">
-        <button class="r" id="restart"><span style="color:var(--orange)">${isWin ? T(`重启电脑（${esc(c.name)}）`, `Restart PC (${esc(c.name)})`) : T(`重启 Mac（${esc(c.name)}）`, `Restart Mac (${esc(c.name)})`)}</span></button>
+        <button class="r" id="restart"><span style="color:var(--orange)">${T(`重启电脑（${esc(c.name)}）`, `Restart PC (${esc(c.name)})`)}</span></button>
       </div>
     </div>
     <div id="sheetArrange" class="hidden">
@@ -1382,7 +1462,7 @@ function openSheet(id) {
   };
   q('#rename').onclick = async () => {
     close();
-    const name = await alertBox({ title: T('名称', 'Name'), input: { value: c.name, placeholder: isWin ? T('比如：书房电脑', 'e.g. Studio PC') : T('比如：书房 Mac mini', 'e.g. Studio Mac mini') }, buttons: [{ text: T('取消', 'Cancel'), value: null }, { text: T('保存', 'Save'), value: 'input', bold: true }], row: true });
+    const name = await alertBox({ title: T('名称', 'Name'), input: { value: c.name, placeholder: T('比如：书房电脑', 'e.g. Studio PC') }, buttons: [{ text: T('取消', 'Cancel'), value: null }, { text: T('保存', 'Save'), value: 'input', bold: true }], row: true });
     if (name == null || !name.trim() || name.trim() === c.name) return;
     try { await withBusy(c.id, T('保存中', 'Saving'), () => invoke('rename', { id: c.id, name: name.trim() })); toast(T('已改名', 'Renamed')); } catch (e) { toast(msg(e)); }
   };
@@ -1448,44 +1528,44 @@ function openSheet(id) {
     kbQuiet.set(c.id, false); // 重新开关一次，连接前的说明会再出现
     try { await invoke('keyboard', { id: c.id, action: 'auto', address: null, auto: on }); c.keyboard_auto = on; toast(on ? T('已打开：用随航时把键盘交给 Mac', 'Enabled: hand over keyboard to Mac on Sidecar') : T('已关闭：键盘一直留在 iPad', 'Disabled: keep keyboard on iPad')); refreshOne(c.id); } catch (e) { toast(msg(e)); q('#kbauto').classList.toggle('on', !on); }
   };
-  if (q('#pw')) q('#pw').onclick = () => { close(); askPassword(c, T('Mac 上改过登录密码后，在这里更新。', 'Update this if you changed your Mac login password.')); };
+  if (q('#pw')) q('#pw').onclick = () => { close(); askPassword(c, T('电脑上改过登录密码后，在这里更新。', 'Update this if you changed your PC login password.')); };
   q('#repair').onclick = () => { close(); startFlow('repair', c); };
   q('#restart').onclick = async () => {
     close();
     // 和苹果菜单"重新启动…"一样可以选"登录时重新打开窗口"；记住上次的选择（默认不勾）
     let last = false;
     try { last = localStorage.getItem('afar.reopen.' + c.id) === '1'; } catch (_) { /* 没有存储也能用 */ }
-    const check = isWin ? null : { label: T('登录时重新打开窗口', 'Reopen windows when logging back in'), value: last };
+    const check = isMac ? { label: T('登录时重新打开窗口', 'Reopen windows when logging back in'), value: last } : null;
     const ok = await alertBox({
       title: T(`重启"${c.name}"？`, `Restart "${c.name}"?`),
       check,
-      message: isWin
-        ? T('电脑将正常重启，未保存的文档可能会提示保存。iPad 不受影响。', 'Your PC will restart normally. Unsaved documents may prompt before restarting. Your iPad is unaffected.')
-        : T(
-          '和在 Mac 上点苹果菜单 › 重新启动一样：各程序正常退出，有没保存的文件会先在 Mac 上问你，可能拦下这次重启。iPad 不受影响。\n' + (c.filevault
+      message: isMac
+        ? T(
+          '和在 Mac 上点苹果菜单 › 重新启动一样：各程序正常退出，有没保存的文件会先在 Mac 上问你，可能拦下这次重启。当前设备不受影响。\n' + (c.filevault
             ? '开着 FileVault：重启后卡片显示"等待解锁"，点一下远程解锁，然后需在 Mac 上登录一次。'
-            : c.auto_login ? '重启后会自动登录，并自动连回 iPad。' : '重启后需在 Mac 上登录一次（可在"断电恢复"里设置免登录）。'),
-          'Just like Apple Menu › Restart: apps quit normally and unsaved documents may prompt before restarting. Your iPad is unaffected.\n' + (c.filevault
+            : c.auto_login ? '重启后会自动登录，并自动连回。' : '重启后需在电脑上登录一次（可在"断电恢复"里设置免登录）。'),
+          'Just like Apple Menu › Restart: apps quit normally and unsaved documents may prompt before restarting. This device is unaffected.\n' + (c.filevault
             ? 'FileVault is on: after reboot, tap the card to unlock remotely, then sign in once on your Mac.'
-            : c.auto_login ? 'Your Mac will log back in and reconnect to iPad automatically.' : 'You will need to sign in once on your Mac (configure hands-free boot under Power Recovery).')
-        ),
+            : c.auto_login ? 'Your Mac will log back in and reconnect automatically.' : 'You will need to sign in once on your PC (configure hands-free boot under Power Recovery).')
+        )
+        : T('电脑将正常重启，未保存的文档可能会提示保存。当前设备不受影响。', 'Your PC will restart normally. Unsaved documents may prompt before restarting. This device is unaffected.'),
       buttons: [{ text: T('取消', 'Cancel'), value: false }, { text: T('重启', 'Restart'), value: true, danger: true }], row: true,
     });
     if (!ok) return;
     if (check) { try { localStorage.setItem('afar.reopen.' + c.id, check.value ? '1' : '0'); } catch (_) { /* 忽略 */ } }
     try { await invoke('restart', { id: c.id, reopen: !!(check && check.value) }); toast(T('正在重启…', 'Restarting…')); } catch (e) { return toast(msg(e)); }
-    // 重启不了时 Mac 会报原因（最常见：没允许控制 System Events），不能让用户干等
+    // 重启不了时电脑会报原因（Mac 最常见：没允许控制 System Events），不能让用户干等
     const done = await pollUntil(c.id, (x) => x.restart_error || !['online', 'showing', 'connecting'].includes(x.state), 30000);
     const x = cardOf(c.id);
     if (x && x.restart_error) return restartBlocked(x);
     if (!done) alertBox({
       title: T(`${hostZh}没有重启`, `${hostEn} Did Not Restart`),
-      message: isWin
-        ? T('30 秒里电脑一直在线。可能有未保存的文档或系统提示拦下了重启，请在电脑桌面上查看后再试。', 'Your PC stayed online for 30 seconds. An app or system prompt may be blocking restart. Check your PC desktop and try again.')
-        : T(
-          '30 秒里 Mac 一直在线。常见原因：Mac 上有程序没保存的文件，正在问要不要保存（重启被它拦下）；或者弹出了授权框。请在 Mac 桌面（或 iPad 上的随航画面）里处理后再试。',
+      message: isMac
+        ? T(
+          '30 秒里 Mac 一直在线。常见原因：Mac 上有程序没保存的文件，正在问要不要保存（重启被它拦下）；或者弹出了授权框。请在 Mac 桌面处理后再试。',
           'Your Mac stayed online for 30 seconds. An app may have unsaved changes blocking restart, or a permission prompt is waiting on screen. Check your Mac desktop and try again.'
-        ),
+        )
+        : T('30 秒里电脑一直在线。可能有未保存的文档或系统提示拦下了重启，请在电脑桌面上查看后再试。', 'Your PC stayed online for 30 seconds. An app or system prompt may be blocking restart. Check your PC desktop and try again.'),
       buttons: [{ text: T('好', 'OK') }],
     });
   };
@@ -1493,9 +1573,9 @@ function openSheet(id) {
     close();
     const ok = await alertBox({
       title: T(`删除"${c.name}"？`, `Remove "${c.name}"?`),
-      message: isWin
-        ? T('会在电脑上取消这台 iPad 的配对。以后要用需重新添加。', 'This unpairs this iPad from this PC. You will need to pair again to reconnect.')
-        : T('会在 Mac 上取消这台 iPad 的配对，并删掉本机保存的密码。以后要用需重新添加。', 'This unpairs this iPad from the Mac and deletes the saved password on this iPad. You will need to pair again to reconnect.'),
+      message: c.password_saved
+        ? T('会在电脑上取消配对，并删掉本机保存的密码。以后要用需重新添加。', 'This unpairs from this PC and deletes the saved password on this device. You will need to pair again to reconnect.')
+        : T('会在电脑上取消配对。以后要用需重新添加。', 'This unpairs from this PC. You will need to pair again to reconnect.'),
       buttons: [{ text: T('取消', 'Cancel'), value: false }, { text: T('删除', 'Remove'), value: true, danger: true }], row: true,
     });
     if (!ok) return;
@@ -1710,7 +1790,7 @@ async function keyboardPairHelp(c) {
 }
 
 function restartBlocked(c) {
-  if (isWindowsHost(c)) {
+  if (!isMacHost(c)) {
     return alertBox({
       title: T('电脑没有重启', 'PC Did Not Restart'), long: true,
       message: T(
@@ -1731,33 +1811,37 @@ function restartBlocked(c) {
 }
 
 // 首次设置的教程（实机截图收齐后逐步配图，见 TEST-REQUEST-2026-11-09-screenshots.md）
-// Mac 端下载地址：官网建好后填上（填了会写进给 AI 的提示词里）
-const MAC_DOWNLOAD_URL = 'https://github.com/dm-mdz/afar/releases/latest';
+// 电脑端下载地址：官网建好后填上（填了会写进给 AI 的提示词里）
+const DOWNLOAD_URL = 'https://github.com/dm-mdz/afar/releases/latest';
 
-// 给 Mac 上的 AI 助手（Claude、ChatGPT 等能操作电脑的）的提示词：让它替用户装好 Mac 端。不让 AI 代输密码。
+// 给电脑上的 AI 助手（Claude、ChatGPT 等能操作电脑的）的提示词：让它按本机系统替用户装好电脑端。不让 AI 代输密码。
 function aiInstallPrompt() {
   if (!isZh()) {
     return [
-      'Please help me install Afar on this Mac (Afar turns my iPad into a display for this Mac). Follow these steps in order and report each result:',
-      `1. Download the latest macOS installer (Afar-*.dmg) from ${MAC_DOWNLOAD_URL}; if a recent one is already in Downloads, use it.`,
-      '2. Mount the dmg, copy Afar.app into /Applications (replace any older version), and eject the dmg.',
-      '3. Open Afar from /Applications.',
-      '4. Remind me to click Allow if macOS asks about incoming network connections.',
-      '5. Walk me through the "Set Up Afar" window; let me type any administrator password myself—never type passwords for me.',
-      '6. Confirm the Afar icon appears in the top-right menu bar, and show me how to click "Pair New iPad…" for the 6-digit pairing code.',
-      'Also verify both devices are on the same Wi-Fi (if using Mac Pro Draw / Sidecar mode, also check same Apple Account, Bluetooth, and Handoff).',
+      'Please help me install Afar on this PC (Windows / Linux / macOS) so I can remotely control or extend this PC’s desktop. Follow these steps in order and report each result:',
+      `1. Detect this PC’s OS and architecture, then download the matching latest installer from ${DOWNLOAD_URL} (Windows: .exe, Linux: .deb, macOS: .dmg); if a recent one is already in Downloads, use it.`,
+      '2. Install Afar for this OS (Windows: run the .exe installer; Linux: install the .deb package; macOS: mount the .dmg, copy Afar.app into /Applications replacing any older version, and eject the .dmg).',
+      '3. Launch Afar.',
+      '4. Remind me to click Allow if the system firewall asks about incoming network connections.',
+      '5. Walk me through initial setup and screen/input permissions; let me type any administrator password myself — never type passwords for me.',
+      '6. Confirm the Afar icon appears in the system tray or menu bar, and show me how to open "Pair New Device…" for the 6-digit pairing code.',
+      S.caps.is_desktop
+        ? 'Also verify both computers are on the same local network / Wi-Fi.'
+        : 'Also verify both devices are on the same local network / Wi-Fi (if using Mac Pro Draw / Sidecar mode with an iPad, also check same Apple Account, Bluetooth, and Handoff).',
     ].join('\n');
   }
-  const from = MAC_DOWNLOAD_URL ? `从 ${MAC_DOWNLOAD_URL} 下载` : '从 Afar 官网下载';
+  const from = DOWNLOAD_URL ? `从 ${DOWNLOAD_URL} 下载` : '从 Afar 官网下载';
   return [
-    '请帮我在这台 Mac 上装好 Afar 的 Mac 端（Afar 能把 iPad 变成这台 Mac 的屏幕）。按顺序做，每步做完告诉我结果：',
-    `1. ${from}最新的 Mac 版安装包（Afar-版本号.dmg）；如果"下载"文件夹里已经有，就用最新的那个。`,
-    '2. 打开 dmg，把里面的 Afar.app 复制到"应用程序"文件夹（已有旧版就替换），然后推出 dmg。',
-    '3. 从"应用程序"打开 Afar。',
-    '4. 系统问"是否允许传入网络连接"时，提醒我点"允许"。',
-    '5. 会弹出"设置 Afar"窗口，带我跟着它做完；要输管理员密码的地方让我自己输，不要替我输任何密码。',
-    '6. 最后确认屏幕右上角菜单栏里有 Afar 图标，告诉我点它里面的"配对新 iPad…"就能看到 6 位配对码。',
-    '另外帮我检查：电脑和 iPad 连在同一个 Wi-Fi（如果还要用 Mac 原生随航画板模式，再检查同一 Apple 账户、蓝牙和接力）。',
+    '请帮我在这台电脑（Windows / Linux / Mac）上装好 Afar 电脑端，以便从另一台设备远程控屏或扩展屏幕。按顺序做，每步做完告诉我结果：',
+    `1. 先识别本机操作系统和架构，${from}对应的最新安装包（Windows 选 .exe，Linux 选 .deb，Mac 选 .dmg）；如果"下载"文件夹里已经有最新版，就直接用。`,
+    '2. 按本机系统完成安装（Windows 运行 .exe 安装向导；Linux 安装 .deb 包；Mac 打开 .dmg 把 Afar.app 复制到"应用程序"替换旧版后推出 dmg）。',
+    '3. 启动 Afar。',
+    '4. 系统防火墙询问"是否允许传入网络连接"或弹出放行提示时，提醒我点"允许"。',
+    '5. 带我完成初始设置及所需的录屏/输入权限；要输管理员密码或系统授权的地方让我自己操作，不要替我输任何密码。',
+    '6. 最后确认系统托盘或顶部菜单栏里出现 Afar 图标，告诉我点它里面的"配对新设备…"就能看到 6 位配对码。',
+    S.caps.is_desktop
+      ? '另外帮我检查：两台电脑连在同一个局域网 / Wi-Fi。'
+      : '另外帮我检查：两台设备连在同一个局域网 / Wi-Fi（如果还要在 iPad 上用 Mac 原生随航画板模式，再检查同一 Apple 账户、蓝牙和接力）。',
   ].join('\n');
 }
 
@@ -1782,10 +1866,10 @@ async function showAiInstall() {
   const text = aiInstallPrompt();
   let copied = null;
   const go = await alertBox({
-    title: T('用 AI 一键装好 Mac 端', 'Install Mac App with AI'), long: true,
+    title: T('用 AI 一键装好电脑端', 'Install PC App with AI'), long: true,
     message: T(
-      `把下面这段话复制给 Mac 上能操作电脑的 AI 助手（比如 Claude、ChatGPT），它会一步步替你装好。复制后在 Mac 上直接粘贴就行（同一个 Apple 账户、开着接力时，iPad 复制的内容 Mac 能直接粘贴）。\n\n${text}`,
-      `Copy this prompt and paste it into an AI assistant on your Mac (like Claude or ChatGPT) to walk through installing Afar. With Universal Clipboard enabled, you can paste directly on your Mac.\n\n${text}`
+      `把下面这段话复制给目标电脑（Windows / Linux / Mac）上能操作电脑的 AI 助手（比如 Claude、ChatGPT 等），它会自动识别系统并一步步替你装好。\n\n${text}`,
+      `Copy this prompt and paste it into an AI assistant on your target PC (Windows / Linux / macOS, such as Claude or ChatGPT) to detect the OS and install Afar step by step.\n\n${text}`
     ),
     buttons: [{ text: T('关闭', 'Close'), value: false }, { text: T('复制提示词', 'Copy Prompt'), value: true, bold: true, onTap: () => { copied = copyText(text); } }],
     row: true,
@@ -1795,7 +1879,7 @@ async function showAiInstall() {
   await alertBox({
     title: ok ? T('已复制', 'Copied') : T('没能复制', 'Copy Failed'),
     message: ok
-      ? T('到 Mac 上打开 AI 助手，粘贴发送即可。装好后回到这里点"已装好，下一步"。', 'Paste this into an AI assistant on your Mac. Once installed, return here and tap "Installed, Next".')
+      ? T('到目标电脑上打开 AI 助手，粘贴发送即可。装好后回到这里点"已装好，下一步"。', 'Paste this into an AI assistant on your target PC. Once installed, return here and tap "Installed, Next".')
       : T('请长按上一页的文字手动选中复制。', 'Please select and copy the text manually.'),
   });
 }
@@ -1803,10 +1887,15 @@ async function showAiInstall() {
 function showSetupGuide() {
   return alertBox({
     title: T('开始前要设好的几项', 'Before You Begin'), long: true,
-    message: T(
-      '1. 同一局域网：Mac 或 Windows 电脑与 iPad 连同一个 Wi-Fi（或通过 USB-C 直连）。\n2. 防火墙放行：首次运行 Afar 询问"是否允许传入网络连接"或 Windows 防火墙弹窗时，请点"允许"。\n3. iPad 本地网络权限：若未自动发现电脑，请到 iPad 设置 › 隐私与安全性 › 本地网络 中打开 Afar。\n4. 仅 Mac 原生随航画板模式（可选）：需要 Mac 和 iPad 登录同一个 Apple 账户、开启蓝牙与接力，并保持在 10 米以内。',
-      '1. Same network: Connect your Mac or Windows computer and iPad to the same Wi-Fi network (or via USB-C).\n2. Firewall: Click "Allow" when macOS or Windows Firewall asks about incoming network connections for Afar.\n3. iPad Local Network: If your computer is not discovered automatically, enable Afar under iPad Settings › Privacy & Security › Local Network.\n4. Mac Pro Draw / Sidecar mode only (optional): Sign in to the same Apple Account on Mac and iPad with Bluetooth and Handoff enabled within 10 meters.'
-    ),
+    message: S.caps.is_desktop
+      ? T(
+        '1. 同一局域网：目标电脑（Windows / Linux / Mac）与本机连同一个局域网或 Wi-Fi。\n2. 防火墙放行：首次运行 Afar 遇到系统防火墙询问"是否允许传入网络连接"时，请点"允许"。\n3. 系统权限：在目标电脑上按提示开启屏幕录制与输入控制权限。',
+        '1. Same network: Connect your target PC (Windows / Linux / macOS) and this computer to the same local network or Wi-Fi.\n2. Firewall: Click "Allow" when the OS firewall asks about incoming network connections for Afar.\n3. System permissions: Grant screen capture and input control permissions on the target PC when prompted.'
+      )
+      : T(
+        '1. 同一局域网：目标电脑（Windows / Linux / Mac）与本机连同一个局域网或 Wi-Fi（iPad 也支持 USB-C 直连）。\n2. 防火墙放行：首次运行 Afar 遇到系统防火墙询问"是否允许传入网络连接"时，请点"允许"。\n3. 本地网络与系统权限：iPad 若未自动发现电脑，请到 iPad 设置 › 隐私与安全性 › 本地网络 中打开 Afar；目标电脑按提示开启录屏与输入权限。\n4. 仅 Mac 原生随航画板模式（可选）：需要 Mac 和 iPad 登录同一个 Apple 账户、开启蓝牙与接力，并保持在 10 米以内。',
+        '1. Same network: Connect your target PC (Windows / Linux / macOS) and this device to the same local network or Wi-Fi (iPad also supports direct USB-C).\n2. Firewall: Click "Allow" when the OS firewall asks about incoming network connections for Afar.\n3. Local Network & permissions: If iPad does not discover your PC automatically, enable Afar under iPad Settings › Privacy & Security › Local Network; grant screen capture and input permissions on the target PC when prompted.\n4. Mac Pro Draw / Sidecar mode only (optional): Sign in to the same Apple Account on Mac and iPad with Bluetooth and Handoff enabled within 10 meters.'
+      ),
     buttons: [{ text: T('好', 'OK') }],
   });
 }
@@ -1817,7 +1906,7 @@ async function askPassword(c, message, after) {
     const pw = await alertBox({
       title: T(`"${c.name}" 的登录密码`, `Login Password for "${c.name}"`),
       message: note,
-      input: { type: 'password', placeholder: T('Mac 登录密码', 'Mac login password') },
+      input: { type: 'password', placeholder: T('电脑登录密码', 'PC login password') },
       buttons: [{ text: T('取消', 'Cancel'), value: null }, { text: T('验证', 'Verify'), value: 'input', bold: true }], row: true,
     });
     if (pw == null) return false;
@@ -1828,7 +1917,7 @@ async function askPassword(c, message, after) {
       return true;
     } catch (e) {
       note = msg(e);
-      if (e && e.code === 'offline') return alertBox({ title: T('连不上这台 Mac', 'Cannot Reach This Mac'), message: T('更新密码需要 Mac 开着并运行 Afar。', 'Your Mac must be awake and running Afar to update the password.'), buttons: [{ text: T('好', 'OK') }] });
+      if (e && e.code === 'offline') return alertBox({ title: T('连不上这台电脑', 'Cannot Reach This PC'), message: T('更新密码需要电脑开着并运行 Afar。', 'Your PC must be awake and running Afar to update the password.'), buttons: [{ text: T('好', 'OK') }] });
     }
   }
 }
@@ -1903,24 +1992,35 @@ function renderFlow() {
   let body = '';
   switch (step) {
     case 'welcome':
-      body = `${art('big-art', 'on')}<h2>${T('把 iPad 变成电脑的扩展屏', 'Turn your iPad into a display for your computer')}</h2>
-        <p>${T('支持 Mac 和 Windows，不用接实体显示器。点一下，iPad 就显示电脑桌面，支持触控、键盘与 Apple Pencil。', 'Works with Mac and Windows — no physical monitor needed. Tap once to bring your desktop to iPad with Touch, keyboard, and Apple Pencil support.')}</p>
-        <button class="cta" id="next">${T('开始', 'Get Started')}</button>`;
+      body = S.caps.is_desktop
+        ? `${art('big-art', 'on')}<h2>${T('用这台电脑控制局域网设备', 'Control your computers from this PC')}</h2>
+          <p>${T('支持 Mac、Windows 和 Linux，点一下即可低延迟远程控屏，自带音频与剪贴板同步。', 'Works with Mac, Windows, and Linux — click once for low-latency desktop control with audio and clipboard sync.')}</p>
+          <button class="cta" id="next">${T('开始', 'Get Started')}</button>`
+        : `${art('big-art', 'on')}<h2>${T('把 iPad 变成电脑的扩展屏', 'Turn your iPad into a display for your computer')}</h2>
+          <p>${T('支持 Windows、Linux 和 Mac，不用接实体显示器。点一下，iPad 就显示电脑桌面，支持触控、键盘与 Apple Pencil。', 'Works with Windows, Linux, and Mac — no physical monitor needed. Tap once to bring your desktop to iPad with Touch, keyboard, and Apple Pencil support.')}</p>
+          <button class="cta" id="next">${T('开始', 'Get Started')}</button>`;
       break;
     case 'install':
       body = `<h2>${T('先在电脑上装好 Afar', 'Install Afar on your computer')}</h2>
-        <p>${T('在 Mac 或 Windows 电脑上从 GitHub Releases 下载并安装 Afar，运行后菜单栏或系统托盘会出现 Afar 图标。<br>让电脑和 iPad 连同一个 Wi-Fi（或 USB-C 直连）；仅 Mac 原生随航画板模式需要同一 Apple 账户、蓝牙与接力。', 'Download and install Afar for Mac or Windows from GitHub Releases so the Afar icon appears in your menu bar or system tray.<br>Connect both devices to the same Wi-Fi (or USB-C). Same Apple Account, Bluetooth, and Handoff are only required for Mac Pro Draw (Sidecar) mode.')}</p>
+        <p>${S.caps.is_desktop
+          ? T('在被控的 Windows、Linux 或 Mac 电脑上安装并运行 Afar，系统托盘或菜单栏会出现 Afar 图标。<br>确保目标电脑与本机连在同一局域网，并放行防火墙传入连接。', 'Install and run Afar on the target Windows, Linux, or Mac computer so the Afar icon appears in the system tray or menu bar.<br>Make sure both computers are on the same local network and allow incoming firewall connections.')
+          : T('在 Windows、Linux 或 Mac 电脑上从 GitHub Releases 下载并安装 Afar，运行后系统托盘或菜单栏会出现 Afar 图标。<br>让电脑和 iPad 连同一个 Wi-Fi（或 USB-C 直连）；仅 Mac 原生随航画板模式需要同一 Apple 账户、蓝牙与接力。', 'Download and install Afar for Windows, Linux, or Mac from GitHub Releases so the Afar icon appears in your system tray or menu bar.<br>Connect both devices to the same Wi-Fi (or USB-C). Same Apple Account, Bluetooth, and Handoff are only required for Mac Pro Draw (Sidecar) mode.')}</p>
         <button class="cta" id="next">${T('已装好，下一步', 'Installed, Next')}</button>
         <button class="ghost" id="aiinstall">${T('用 AI 一键装好（复制提示词）', 'Install via AI Assistant (Copy Prompt)')}</button>
         <button class="ghost" id="howto">${T('不会设置？看教程', 'Setup Checklist')}</button>`;
       break;
     case 'find': {
       const list = f.found.length
-        ? f.found.map((m, i) => `<button class="found" data-f="${i}">${art()}<div><b>${esc(m.name)}</b><small>${esc(m.addr)}</small></div></button>`).join('')
+        ? f.found.map((m, i) => {
+          const self = isSelfTarget(m);
+          return `<button class="found${self ? ' is-self' : ''}" data-f="${i}"${self ? ' disabled aria-disabled="true"' : ''}>${art()}<div><b>${esc(m.name)}</b><small>${esc(m.addr)}</small></div>${self ? `<span class="card-self-badge">${T('本机', 'This PC')}</span>` : ''}</button>`;
+        }).join('')
         : `<p>${f.searching
-          ? T('正在查找同一网络里的电脑…', 'Searching for computers on your Wi-Fi…')
-          : T('没找到。请确认：① 电脑上 Afar 在运行；② 两台设备连同一个 Wi-Fi；③ 允许了 Afar 使用"本地网络"——之前点过"不允许"的话，到 iPad 设置 › 隐私与安全 › 本地网络 里打开 Afar。', 'No computer found. Check that: 1) Afar is running on your computer; 2) both devices are on the same Wi-Fi; 3) Local Network access is enabled for Afar in iPad Settings › Privacy & Security › Local Network.')}</p>`;
-      body = `<h2>${T('找到你的电脑', 'Find Your Computer')}</h2><p>${T('同一 Wi-Fi 下自动发现，点一下选择', 'Discovered automatically on the same Wi-Fi — tap to select')}</p>
+          ? T('正在查找同一网络里的电脑…', 'Searching for computers on your network…')
+          : S.caps.is_desktop
+            ? T('没找到。请确认：① 目标电脑上 Afar 正在运行；② 目标电脑与本机连在同一局域网；③ 系统防火墙已放行 Afar。', 'No computer found. Check that: 1) Afar is running on the target computer; 2) both computers are on the same local network; 3) the firewall allows Afar.')
+            : T('没找到。请确认：① 电脑上 Afar 在运行；② 两台设备连同一个 Wi-Fi；③ 允许了 Afar 使用"本地网络"——之前点过"不允许"的话，到 iPad 设置 › 隐私与安全 › 本地网络 里打开 Afar。', 'No computer found. Check that: 1) Afar is running on your computer; 2) both devices are on the same Wi-Fi; 3) Local Network access is enabled for Afar in iPad Settings › Privacy & Security › Local Network.')}</p>`;
+      body = `<h2>${T('找到你的电脑', 'Find Your Computer')}</h2><p>${S.caps.is_desktop ? T('同一局域网下自动发现，点一下选择', 'Discovered automatically on the same network — click to select') : T('同一 Wi-Fi 下自动发现，点一下选择', 'Discovered automatically on the same Wi-Fi — tap to select')}</p>
         <div class="found-list">${list}</div>
         <div class="err">${esc(f.err)}</div>
         <button class="ghost" id="rescan">${T('重新查找', 'Search Again')}</button>
@@ -1928,25 +2028,27 @@ function renderFlow() {
       break;
     }
     case 'code':
-      body = `<h2>${T('输入配对码', 'Enter Pairing Code')}</h2><p>${T(`在 ${esc(f.macName || '电脑')} 的菜单栏或托盘点 Afar › 配对新 iPad…，输入出现的 6 位数字`, `On ${esc(f.macName || 'your computer')}, click Afar › Pair New iPad… in the menu bar or system tray and enter the 6-digit code`)}</p>
+      body = `<h2>${T('输入配对码', 'Enter Pairing Code')}</h2><p>${S.caps.is_desktop
+        ? T(`在 ${esc(f.macName || '目标电脑')} 的菜单栏或托盘点 Afar › 配对新设备…，输入出现的 6 位数字`, `On ${esc(f.macName || 'the target computer')}, click Afar › Pair New Device… in the menu bar or system tray and enter the 6-digit code`)
+        : T(`在 ${esc(f.macName || '电脑')} 的菜单栏或托盘点 Afar › 配对新设备…，输入出现的 6 位数字`, `On ${esc(f.macName || 'your computer')}, click Afar › Pair New Device… in the menu bar or system tray and enter the 6-digit code`)}</p>
         <label class="code" id="codebox">${'<span></span>'.repeat(6)}
           <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" aria-label="${T('配对码', 'Pairing code')}"></label>
         <div class="err">${esc(f.err)}</div>`;
       break;
     case 'password':
-      body = `<h2>${T('输入 Mac 登录密码', 'Enter Mac Login Password')}</h2>
-        <p>${T('只输这一次。断电重启后用它在 iPad 上解锁 Mac。加密保存在本机和 Mac 的钥匙串里，不上传。', 'Entered only once — used to remotely unlock your Mac after a reboot. Stored encrypted in Keychain on this iPad only.')}</p>
-        <input class="field" id="pw" type="password" placeholder="${T('Mac 登录密码', 'Mac login password')}" autocomplete="off">
+      body = `<h2>${T('输入电脑登录密码', 'Enter PC Login Password')}</h2>
+        <p>${T('只输这一次。断电重启后用于远程解锁这台电脑。加密保存在本机和电脑的密钥存储中，不上传。', 'Entered only once — used to remotely unlock this PC after a reboot. Stored encrypted locally only and never uploaded.')}</p>
+        <input class="field" id="pw" type="password" placeholder="${T('电脑登录密码', 'PC login password')}" autocomplete="off">
         <div class="err">${esc(f.err)}</div>
         <button class="cta" id="next">${T('验证并完成', 'Verify & Finish')}</button>
-        <p class="small">${T('输错会当场提示，不会进入下一步', 'Verified immediately with your Mac before continuing')}</p>`;
+        <p class="small">${T('输错会当场提示，不会进入下一步', 'Verified immediately with your PC before continuing')}</p>`;
       break;
   }
   $app.innerHTML = `<div class="flow">${top}<div class="ob">${body}</div>${dots}</div>`;
   if (step === 'welcome' && !S.splashed) pcAnimate($app.querySelector('.big-art'));
   const q = (s) => $app.querySelector(s);
   if (q('#back')) q('#back').onclick = () => { f.i -= 1; f.err = ''; renderFlow(); };
-  if (q('#langbtn')) q('#langbtn').onclick = () => { toggleLang(); S.splashed = true; renderFlow(); };
+  if (q('#langbtn')) q('#langbtn').onclick = () => { toggleLang(); invoke('set_language', { use_zh: isZh() }).catch(() => {}); S.splashed = true; renderFlow(); };
   if (q('#close')) q('#close').onclick = endFlow;
 
   if (q('#howto')) q('#howto').onclick = showSetupGuide;
@@ -1958,14 +2060,18 @@ function renderFlow() {
     q('#manual').onclick = async () => {
       const a = await alertBox({
         title: T('输入电脑的地址', 'Enter Computer Address'),
-        message: T('电脑的 IP 地址或主机名（Mac 在系统设置 › Wi-Fi › 详细信息，Windows 在 Afar 状态窗顶部可见）', 'IP address or hostname of your computer (Mac: System Settings › Wi-Fi › Details; Windows: shown at the top of the Afar window)'),
+        message: T('电脑的 IP 地址或主机名（Windows / Linux 在 Afar 状态窗顶部或网络设置可见，Mac 在系统设置 › Wi-Fi › 详细信息）', 'IP address or hostname of your PC (Windows / Linux: shown in Afar or network settings; macOS: System Settings › Wi-Fi › Details)'),
         input: { placeholder: T('例如 192.168.1.20', 'e.g. 192.168.1.20') },
         buttons: [{ text: T('取消', 'Cancel'), value: null }, { text: T('下一步', 'Next'), value: 'input', bold: true }], row: true,
       });
       if (a && a.trim()) { f.addr = a.trim(); f.macName = ''; go('code'); }
     };
     $app.querySelectorAll('[data-f]').forEach((b) => {
-      b.onclick = () => { const m = f.found[+b.dataset.f]; f.addr = m.addr; f.macName = m.name; go('code'); };
+      b.onclick = () => {
+        const m = f.found[+b.dataset.f];
+        if (!m || isSelfTarget(m)) return;
+        f.addr = m.addr; f.macName = m.name; go('code');
+      };
     });
   }
   if (step === 'code') {
@@ -1995,6 +2101,13 @@ function renderFlow() {
         inp.value = '';
         paint();
         q('.err').textContent = msg(e);
+        if (e && e.code === 'self_loop') {
+          await alertBox({
+            title: T('不能连接本机', 'Cannot Connect to This Computer'),
+            message: msg(e),
+            buttons: [{ text: T('好', 'OK'), bold: true }],
+          });
+        }
       }
       f.pairing = false;
     };
@@ -2033,7 +2146,8 @@ async function scan() {
   f.err = '';
   renderFlow();
   try {
-    f.found = await invoke('discover');
+    const found = await invoke('discover');
+    f.found = Array.isArray(found) ? found : [];
   } catch (e) {
     f.found = [];
     f.err = msg(e);
@@ -2049,9 +2163,20 @@ async function boot() {
   // 告诉核心这台 iPad 的屏幕物理像素：连接时转给 Mac，Mac 按它算三档显示大小（不同型号 iPad 屏幕不一样大）
   const dpr = window.devicePixelRatio || 2;
   invoke('set_screen', { px: [Math.round(screen.width * dpr), Math.round(screen.height * dpr)] }).catch(() => {});
+  const capsReady = Promise.race([
+    invoke('get_capabilities').then((c) => {
+      if (c && typeof c === 'object') Object.assign(S.caps, c);
+    }).catch(() => {}),
+    sleep(150),
+  ]);
   // 清除旧版遗留的跨进程自动重连标记，冷启动始终停留在断开主页由用户按需新建连接
   try { localStorage.removeItem('afar.mine'); } catch (_) {}
-  // 冷启动必播开屏动效（热切回前台不重跑 boot）；仅遵守系统"减弱动态效果"
+  const isDesktop = Boolean(
+    (document.documentElement && document.documentElement.hasAttribute('data-desktop-chrome'))
+    || S.caps.is_desktop
+    || window.__AFAR_DESKTOP__
+  );
+  // 桌面与 iPad 冷启动统一保留开屏动效（仅遵守系统"减弱动态效果"）
   const splash = reduceMotion() ? null : startSplash();
   // 不播开屏（减弱动态效果）：静态的那一帧电脑先留着挡住空白，卡片画好再淡出
   const still = splash ? null : document.getElementById('splash');
@@ -2062,6 +2187,41 @@ async function boot() {
     setTimeout(() => still.remove(), 220);
   };
   if (still) setTimeout(dropStill, 15000); // 兜底：卡片一直加载不出来也要拿掉
+  let uiReadySent = false;
+  const signalUiReady = () => {
+    if (uiReadySent) return;
+    uiReadySent = true;
+    requestAnimationFrame(() => invoke('win_chrome', { action: 'ui_ready' }).catch(() => {}));
+  };
+  if (isDesktop) signalUiReady();
+  window.__afarConsoleVis = (vis) => {
+    S.consoleVisible = !!vis;
+    if (vis && S.view === 'home' && !S.directActive) refresh();
+  };
+  window.__afarOnWake = () => {
+    S.consoleVisible = true;
+    if (S.view === 'home' && !S.directActive) refresh();
+  };
+  window.__afarOpenArrange = async (id) => {
+    const cid = id ? String(id) : '';
+    if (!cid) return;
+    let c = cardOf(cid);
+    if (!c) {
+      try { await refresh(); } catch (_) {}
+      c = cardOf(cid);
+    }
+    if (!c) return;
+    if (S.view !== 'home') {
+      S.view = 'home';
+      renderHome();
+    }
+    if (!c.version || (!c.display_mirrored && (Number(c.display_count) || 0) < 2)) {
+      try { await refreshOne(cid); } catch (_) {}
+    }
+    openSheet(cid);
+    const arrBtn = $layer.querySelector('#openArrange');
+    if (arrBtn && !arrBtn.classList.contains('hidden')) arrBtn.click();
+  };
   window.__afarDirectMinimized = (info) => {
     const cid = info && info.id ? String(info.id) : '';
     S.directActive = false;
@@ -2118,11 +2278,23 @@ async function boot() {
     if (cid) refreshOne(cid);
     if (S.view === 'home') refresh();
   };
-  try {
-    S.cards = await invoke('cards');
-  } catch (e) {
-    S.cards = [];
+  let needBgRefresh = false;
+  if (isDesktop) {
+    try {
+      S.cards = await invoke('cards_cached');
+      needBgRefresh = true;
+    } catch (_) {
+      try { S.cards = await invoke('cards'); } catch (__) { S.cards = []; }
+    }
+  } else {
+    try {
+      S.cards = await invoke('cards');
+    } catch (e) {
+      S.cards = [];
+    }
   }
+  await capsReady;
+  const desktopNow = isDesktop || Boolean(S.caps.is_desktop);
   for (const c of S.cards) track(c);
   if (S.cards.length) {
     S.view = 'home';
@@ -2131,14 +2303,19 @@ async function boot() {
     S.splashed = !!splash; // 欢迎页就不再从头播一遍 logo
     startFlow('onboard');
   }
-  if (splash) splash.go(S.cards.length > 0);
-  else requestAnimationFrame(dropStill); // 等新画面排好版再淡出
-  // 主页每 5 秒刷新一次；直连串流与拖拽排序期间暂停轮询，切回 App 时立即刷新
+  if (desktopNow) signalUiReady();
+  if (splash) {
+    splash.go(S.cards.length > 0);
+  } else {
+    requestAnimationFrame(dropStill); // 等新画面排好版再淡出
+  }
+  if (needBgRefresh && S.cards.length) refresh();
+  // 主页每 5 秒刷新一次；隐藏态、直连串流与拖拽排序期间暂停轮询，切回前台时立即刷新
   setInterval(() => {
-    if (S.view === 'home' && !S.directActive && !S.reordering && !S.persistingOrder && !$layer.innerHTML && document.visibilityState === 'visible') refresh();
+    if (S.view === 'home' && S.consoleVisible && !S.directActive && !S.reordering && !S.persistingOrder && !$layer.innerHTML && document.visibilityState === 'visible') refresh();
   }, 5000);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || S.directActive) return;
+    if (document.visibilityState !== 'visible' || !S.consoleVisible || S.directActive) return;
     if (S.view === 'home') refresh();
   });
 }

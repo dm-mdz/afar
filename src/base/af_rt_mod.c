@@ -6,7 +6,6 @@
 #include "base/af_rt_int.h"
 
 #include <dm/flock.h>
-#include <dm/fs_util.h>
 #include <dm/log.h>
 #include <dm/mem.h>
 
@@ -150,7 +149,7 @@ static int af__rt_acquire_lock(const af_rt_cfg_st *pstCfg) {
   if ((NULL == pstCfg->pcDataDir) || ('\0' == pstCfg->pcDataDir[0])) {
     return DM_SUCCESS;
   }
-  iRc = dm_fs_mkdir_p(pstCfg->pcDataDir, 0700);
+  iRc = af_rt_mkdir_private(pstCfg->pcDataDir);
   if (DM_SUCCESS != iRc) { return iRc; }
   pcLock = (NULL != pstCfg->pcLockName) ? pstCfg->pcLockName : "agent.lock";
   iLen = snprintf(acPath, sizeof(acPath), "%s/%s", pstCfg->pcDataDir, pcLock);
@@ -298,16 +297,29 @@ int af_rt_run(dm_in const af_rt_cfg_st *pstCfg, dm_in const af_rt_module_st *pas
   dm_set_init_phase(DM_TRUE);
   af__rt_reg_base_tags();
 
-  iRc = af__rt_validate_mods(pastMods, uiModCount);
-  if (DM_SUCCESS == iRc) { iRc = af__rt_acquire_lock(&stCfg); }
-  if (DM_SUCCESS == iRc) { iRc = af__rt_init_subsystems(&stCfg); }
-  if (DM_SUCCESS == iRc) { iRc = af__rt_start_modules(&stCfg); }
-  dm_set_init_phase(DM_FALSE);
-  if (DM_SUCCESS != iRc) {
-    g_stRt.iLastErr = iRc;
-    atomic_store(&g_stRt.aQuitting, 1);
-    af__rt_finalize_all();
-    return 1;
+  {
+    const char *pcStage = "validate_mods";
+    iRc = af__rt_validate_mods(pastMods, uiModCount);
+    if (DM_SUCCESS == iRc) { pcStage = "acquire_lock"; iRc = af__rt_acquire_lock(&stCfg); }
+    if (DM_SUCCESS == iRc) { pcStage = "init_subsystems"; iRc = af__rt_init_subsystems(&stCfg); }
+    if (DM_SUCCESS == iRc) { pcStage = "start_modules"; iRc = af__rt_start_modules(&stCfg); }
+    dm_set_init_phase(DM_FALSE);
+    if (DM_SUCCESS != iRc) {
+      if (g_stRt.bLogInited) {
+        DM_LOG_ERROR("af_rt_run failed at stage=%s rc=%d data_dir=%s", pcStage, iRc,
+                     (NULL != stCfg.pcDataDir) ? stCfg.pcDataDir : "(none)");
+      }
+      {
+        char acDbg[384];
+        (void)snprintf(acDbg, sizeof(acDbg), "[af_rt] startup failed stage=%s rc=%d data_dir=%s\n",
+                       pcStage, iRc, (NULL != stCfg.pcDataDir) ? stCfg.pcDataDir : "(none)");
+        af_rt_debug_output(acDbg);
+      }
+      g_stRt.iLastErr = iRc;
+      atomic_store(&g_stRt.aQuitting, 1);
+      af__rt_finalize_all();
+      return 1;
+    }
   }
 
   g_stRt.bLoopEntered = DM_TRUE;

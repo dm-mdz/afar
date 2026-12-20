@@ -1,0 +1,245 @@
+name: Release Draft
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.6.4; leave empty to use v<AF_VERSION>)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Preflight & Version Lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run L0 static gate
+        run: python3 build.py check
+
+      - name: Validate tag matches AF_VERSION
+        id: ver
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          AF_VER="$(sed -n 's/^#define[[:space:]]\+AF_VERSION[[:space:]]\+"\([0-9]\+\.[0-9]\+\.[0-9]\+\)".*/\1/p' src/af_modules.h | head -n 1)"
+          if [ -z "${AF_VER}" ]; then
+            echo "ERROR: failed to read AF_VERSION from src/af_modules.h" >&2
+            exit 1
+          fi
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="v${AF_VER}"
+          fi
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: invalid release tag '${TAG}' (expected vX.Y.Z)" >&2
+            exit 1
+          fi
+          TAG_VER="${TAG#v}"
+          if [ "${TAG_VER}" != "${AF_VER}" ]; then
+            echo "ERROR: tag version '${TAG_VER}' does not match src/af_modules.h AF_VERSION '${AF_VER}'" >&2
+            exit 1
+          fi
+          echo "Verified release tag=${TAG} version=${AF_VER}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${AF_VER}" >> "${GITHUB_OUTPUT}"
+
+  package-linux:
+    name: Package Linux (.deb)
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config python3 \
+            libgtk-4-dev libwebkitgtk-6.0-dev libpipewire-0.3-dev \
+            libavahi-client-dev libei-dev libxkbcommon-dev \
+            libva-dev libdrm-dev libegl-dev
+
+      - name: Build Linux host agent (Release)
+        run: |
+          python3 build.py build release
+          ./build/linux-release/bin/afar-agent --version
+
+      - name: Build Debian package & SHA-256 checksum
+        env:
+          AF_VER: ${{ needs.preflight.outputs.version }}
+        run: |
+          ./packaging/linux/build_deb.sh build/linux-release/bin/afar-agent dist-linux
+          DEB_NAME="afar-agent_${AF_VER}_amd64.deb"
+          test -f "dist-linux/${DEB_NAME}"
+          dpkg-deb --info "dist-linux/${DEB_NAME}"
+          (cd dist-linux && sha256sum "${DEB_NAME}" > "${DEB_NAME}.sha256")
+          cat "dist-linux/${DEB_NAME}.sha256"
+
+      - name: Upload Linux package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: dist-linux/
+          retention-days: 7
+          if-no-files-found: error
+
+  package-windows:
+    name: Package Windows (Core Installer, no VDD)
+    needs: preflight
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Windows host agent (Release)
+        run: |
+          python build.py build release
+          & .\build\release\bin\afar-agent.exe --version
+
+      - name: Ensure NSIS compiler is available
+        run: |
+          $nsis = @(
+            'C:\Program Files (x86)\NSIS\makensis.exe',
+            'C:\Program Files\NSIS\makensis.exe'
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $nsis -and -not (Get-Command makensis.exe -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+          }
+
+      - name: Build NSIS core installer (HAS_VDD=0) & SHA-256 checksum
+        env:
+          AF_VER: ${{ needs.preflight.outputs.version }}
+        run: |
+          node tool/build_win_installer.mjs --exe build/release/bin/afar-agent.exe --version $env:AF_VER
+          $srcExe = "release\Afar Setup $($env:AF_VER).exe"
+          if (-not (Test-Path $srcExe)) {
+            throw "Missing NSIS installer output: $srcExe"
+          }
+          New-Item -ItemType Directory -Force -Path dist-win | Out-Null
+          $outName = "Afar-Setup-$($env:AF_VER)-no-vdd.exe"
+          $outExe = Join-Path dist-win $outName
+          Copy-Item -LiteralPath $srcExe -Destination $outExe -Force
+          $hash = (Get-FileHash -LiteralPath $outExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $shaPath = Join-Path dist-win "$outName.sha256"
+          [System.IO.File]::WriteAllText($shaPath, "$hash  $outName`n", [System.Text.UTF8Encoding]::new($false))
+          Get-Content -LiteralPath $shaPath
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist-win/
+          retention-days: 7
+          if-no-files-found: error
+
+  draft-release:
+    name: Create or Update Draft Release
+    needs: [preflight, package-linux, package-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download built release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-all
+          merge-multiple: true
+
+      - name: Verify downloaded SHA-256 checksums
+        env:
+          AF_VER: ${{ needs.preflight.outputs.version }}
+        run: |
+          ls -la dist-all
+          (
+            cd dist-all
+            sha256sum -c "afar-agent_${AF_VER}_amd64.deb.sha256"
+            sha256sum -c "Afar-Setup-${AF_VER}-no-vdd.exe.sha256"
+          )
+
+      - name: Generate Draft Release notes
+        env:
+          TAG: ${{ needs.preflight.outputs.tag }}
+          AF_VER: ${{ needs.preflight.outputs.version }}
+        run: |
+          DEB_SHA="$(cat "dist-all/afar-agent_${AF_VER}_amd64.deb.sha256")"
+          WIN_SHA="$(cat "dist-all/Afar-Setup-${AF_VER}-no-vdd.exe.sha256")"
+          cat > release_notes.md <<EOF
+          ## Afar ${TAG} (Draft Release)
+
+          > This draft release was assembled automatically by zero-certificate CI without any signing keys or custom tokens.
+
+          ### Automatically Built Assets
+          - **Linux (Ubuntu 24.04+ amd64)**: \`afar-agent_${AF_VER}_amd64.deb\` (and \`.sha256\`)
+          - **Windows (x64 Core Installer, without AfarVDD)**: \`Afar-Setup-${AF_VER}-no-vdd.exe\` (and \`.sha256\`)
+            - Note: Built on \`windows-latest\` without WDK (\`HAS_VDD=0\`). Core host agent and optional Windows service install normally; the optional \`AfarVDD\` virtual display driver component is omitted in this CI build.
+
+          ### Checksums (CI Assets)
+          \`\`\`text
+          ${DEB_SHA}
+          ${WIN_SHA}
+          \`\`\`
+
+          ### Maintainer Pre-Publish Checklist
+          - [ ] Build, sign, and notarize \`Afar-${AF_VER}.dmg\` on local macOS using \`./script/make-app.sh\` (see \`README.md\` for local release options) and upload it to this draft.
+          - [ ] (Optional / Full Windows Virtual Display) Build \`AfarVDD\` with WDK on local Windows (\`.\\driver\\win\\AfarVDD\\build_vdd.ps1\` + \`node tool/build_win_installer.mjs --exe build/release/bin/afar-agent.exe\`), upload the full \`Afar-Setup-${AF_VER}.exe\`, and remove \`Afar-Setup-${AF_VER}-no-vdd.exe\` if superseded.
+          - [ ] Generate and upload the final merged \`SHA256SUMS.txt\` covering all published assets.
+          - [ ] Review release notes and manually publish this draft release.
+          EOF
+
+      - name: Create or update GitHub Draft Release (refuse published releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+          AF_VER: ${{ needs.preflight.outputs.version }}
+        run: |
+          ASSETS=(
+            "dist-all/afar-agent_${AF_VER}_amd64.deb"
+            "dist-all/afar-agent_${AF_VER}_amd64.deb.sha256"
+            "dist-all/Afar-Setup-${AF_VER}-no-vdd.exe"
+            "dist-all/Afar-Setup-${AF_VER}-no-vdd.exe.sha256"
+          )
+          if DRAFT_FLAG="$(gh release view "${TAG}" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
+            if [ "${DRAFT_FLAG}" != "true" ]; then
+              echo "ERROR: release '${TAG}' is already published (isDraft=${DRAFT_FLAG}); refusing to modify." >&2
+              exit 1
+            fi
+            echo "Updating existing draft release ${TAG}..."
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
+            gh release edit "${TAG}" --draft --notes-file release_notes.md
+          else
+            echo "Creating new draft release ${TAG}..."
+            gh release create "${TAG}" "${ASSETS[@]}" \
+              --draft \
+              --target "${GITHUB_SHA}" \
+              --title "Afar ${TAG}" \
+              --notes-file release_notes.md
+          fi

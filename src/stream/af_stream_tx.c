@@ -192,7 +192,7 @@ static void af__tx_on_udp_recv(dm_io dm_udp_st *pstUdp, dm_in ssize_t nRead,
 
 /* ============================ 分片、XOR FEC 与 1ms Pacing 泵 ============================ */
 
-static uint16 af__tx_calc_batch(dm_in uint16 u16Total)
+uint16 af__tx_calc_batch(dm_in uint16 u16Total)
 {
   uint32 u32Batch = 0u;
   if (u16Total <= AF_STREAM_TX_BURST_MAX) { return u16Total; }
@@ -428,6 +428,21 @@ static void af__tx_on_async(dm_io dm_async_st *pstAsync)
   }
 }
 
+static void af__tx_tune_udp_bufs(dm_io dm_udp_st *pstUdp) {
+  static const int k_aiSnd[3] = {(int)AF_STREAM_UDP_SNDBUF, (int)(AF_STREAM_UDP_SNDBUF / 2u),
+                                 (int)(AF_STREAM_UDP_SNDBUF / 4u)};
+  int iReq = 0, iSnd = 0, iRcv = (int)AF_STREAM_UDP_RCVBUF;
+  for (size_t i = 0u; i < 3u; i++) {
+    iReq = k_aiSnd[i];
+    if (DM_SUCCESS == dm_send_buffer_size((dm_handle_st *)pstUdp, &iReq)) { break; }
+  }
+  (void)dm_send_buffer_size((dm_handle_st *)pstUdp, &iSnd);
+  (void)dm_recv_buffer_size((dm_handle_st *)pstUdp, &iRcv);
+  iRcv = 0; (void)dm_recv_buffer_size((dm_handle_st *)pstUdp, &iRcv);
+  atomic_store(&g_stAfTx.i32UdpSndBuf, (int32)iSnd); atomic_store(&g_stAfTx.i32UdpRcvBuf, (int32)iRcv);
+  DM_LOG_INFO("[stream_tx] udp sndbuf req=%d got=%d rcvbuf=%d", iReq, iSnd, iRcv);
+}
+
 static int af__tx_bind_udp(dm_out uint16 *pu16Port)
 {
   struct sockaddr_in6 stBind6;
@@ -456,6 +471,7 @@ static int af__tx_bind_udp(dm_out uint16 *pu16Port)
     }
   }
   if (DM_SUCCESS != iErr) { return iErr; }
+  af__tx_tune_udp_bufs(&g_stAfTx.stUdp);
   memset(&stLocal, 0, sizeof(stLocal));
   iErr = dm_udp_getsockname(&g_stAfTx.stUdp, (struct sockaddr *)&stLocal, &iNameLen);
   if (DM_SUCCESS == iErr) { *pu16Port = af__tx_addr_port((const struct sockaddr *)&stLocal); }
@@ -766,6 +782,7 @@ void af__stream_tx_get_stats(dm_out af__stream_tx_stats_st *pstOut)
          dm_crypto_const_eq(g_stAfTx.au8VidAuthKey, kZero, sizeof(g_stAfTx.au8VidAuthKey)))
             ? DM_TRUE
             : DM_FALSE;
+    pstOut->i32UdpSndBuf = atomic_load(&g_stAfTx.i32UdpSndBuf); pstOut->i32UdpRcvBuf = atomic_load(&g_stAfTx.i32UdpRcvBuf);
   }
 }
 

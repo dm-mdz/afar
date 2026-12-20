@@ -13,6 +13,7 @@
 #include "plat/af_plat.h"
 #include "af_shell_menu.h"
 #include "af_shell_win.h"
+#include "af_win_wnd_ui.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -34,6 +35,7 @@
 #define IDM_LANG_ZH         1007u
 #define IDM_LANG_EN         1008u
 #define IDM_QUIT            1009u
+#define IDM_OPEN_CONTROLLER 1010u
 #define IDM_DISP_BASE       1100u
 
 #define AF_REG_APP_KEY      L"Software\\Afar"
@@ -45,6 +47,7 @@ extern bool_t af_win_app_is_ui_thread(void);
 extern void af_win_app_request_quit(void);
 extern HANDLE af_win_svc_stop_event(void);
 extern void af_win_wnd_on_menu_snap(const af_menu_snap_st *pstSnap);
+extern void af_win_open_controller(void);
 
 static af_menu_snap_st g_stTraySnap;
 static bool_t g_bTrayEnabled = DM_FALSE;
@@ -464,6 +467,9 @@ static void af__show_context_menu(void)
   (void)AppendMenuW(hMenu, MF_STRING | MF_GRAYED, 0u, awcHeader);
   (void)AppendMenuW(hMenu, MF_SEPARATOR, 0u, NULL);
 
+  (void)AppendMenuW(hMenu, MF_STRING, IDM_OPEN_CONTROLLER,
+                    bZh ? L"打开主控台" : L"Open Controller");
+  (void)SetMenuDefaultItem(hMenu, IDM_OPEN_CONTROLLER, FALSE);
   (void)AppendMenuW(hMenu, MF_STRING, IDM_OPEN_SETUP,
                     bZh ? L"打开状态与配对窗…" : L"Status & Pairing…");
   (void)AppendMenuW(hMenu, MF_STRING, IDM_PAIR_NEW,
@@ -538,6 +544,9 @@ void af_win_tray_on_command(UINT uCmdId)
   }
   switch (uCmdId)
   {
+    case IDM_OPEN_CONTROLLER:
+      af_win_open_controller();
+      break;
     case IDM_OPEN_SETUP:
       af__post_ui_action(AF_MENU_OPEN_SETUP, DM_FALSE, 0u);
       break;
@@ -586,7 +595,7 @@ void af_win_tray_on_icon_msg(WPARAM wParam, LPARAM lParam)
   }
   else if (WM_LBUTTONDBLCLK == lParam)
   {
-    af__post_ui_action(AF_MENU_OPEN_SETUP, DM_FALSE, 0u);
+    af_win_open_controller();
   }
   else if (NIN_BALLOONUSERCLICK == lParam)
   {
@@ -641,6 +650,36 @@ void af_win_tray_get_snap(af_menu_snap_st *pstOut)
   if (NULL != pstOut)
   {
     *pstOut = g_stTraySnap;
+  }
+}
+
+void af_win_tray_quit_viewer(void)
+{
+  char acCfgDir[AF_PATH_MAX];
+  char acDataDir[AF_PATH_MAX];
+  char acResp[128];
+  HANDLE hUserTok = NULL;
+
+  acCfgDir[0] = '\0';
+  acDataDir[0] = '\0';
+  (void)af_plat_default_data_dir(acCfgDir, sizeof(acCfgDir));
+  (void)af_win_query_session_user_token(&hUserTok);
+  if ((DM_SUCCESS == af_win_resolve_viewer_data_dir(acCfgDir, hUserTok, acDataDir, sizeof(acDataDir))) &&
+      ('\0' != acDataDir[0]) && (!af_win_path_is_systemprofile(acDataDir)))
+  {
+    af_rt_ipc_req_st stReq;
+    memset(&stReq, 0, sizeof(stReq));
+    stReq.pcDataDir = acDataDir;
+    stReq.pcIpcName = "viewer";
+    stReq.pcIface = "viewer.quit";
+    stReq.u16OpID = AF_IPC_OP_VIEWER_QUIT;
+    stReq.pcJsonBody = "{}";
+    stReq.u32TimeoutMs = 300u;
+    (void)af_rt_ipc_call(&stReq, acResp, sizeof(acResp));
+  }
+  if (NULL != hUserTok)
+  {
+    (void)CloseHandle(hUserTok);
   }
 }
 
