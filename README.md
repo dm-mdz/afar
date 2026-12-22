@@ -127,6 +127,7 @@ cmake --build build --target afar-agent
 sudo apt install build-essential cmake ninja-build pkg-config python3 \
   libgtk-4-dev libwebkitgtk-6.0-dev libpipewire-0.3-dev \
   libavahi-client-dev libei-dev libxkbcommon-dev \
+  libsecret-1-dev libwayland-dev \
   libva-dev libdrm-dev libegl-dev
 
 python3 build.py check                    # L0 静态门禁检查
@@ -225,6 +226,7 @@ All C dependencies (`DM v3.5.1` with deduplicated `libuv 1.52.2`, `mbedTLS 3.6.8
   sudo apt install build-essential cmake ninja-build pkg-config python3 \
     libgtk-4-dev libwebkitgtk-6.0-dev libpipewire-0.3-dev \
     libavahi-client-dev libei-dev libxkbcommon-dev \
+    libsecret-1-dev libwayland-dev \
     libva-dev libdrm-dev libegl-dev
 
   python3 build.py check

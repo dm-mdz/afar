@@ -100,6 +100,7 @@ jobs:
             build-essential cmake ninja-build pkg-config python3 \
             libgtk-4-dev libwebkitgtk-6.0-dev libpipewire-0.3-dev \
             libavahi-client-dev libei-dev libxkbcommon-dev \
+            libsecret-1-dev libwayland-dev \
             libva-dev libdrm-dev libegl-dev
 
       - name: Run L0 static gate
