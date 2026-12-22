@@ -154,7 +154,7 @@ static void af__setup_lanes(dm_in const af_https_cfg_st *pstHttps)
 
 static void af__fill_modules(dm_out af_rt_module_st astMods[11])
 {
-  /* L2 全部早于 L3 初始化（DD v2.1 §1 / AF-016） */
+  /* L2 全部早于 L3 初始化 */
   astMods[0] = *af_auth_module();
   astMods[1] = *af_env_module();
   astMods[2] = *af_display_module();

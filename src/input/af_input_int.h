@@ -28,7 +28,7 @@ extern "C"
 {
 #endif
 
-/* 常量定义（与 DD v2.1 §4.2 / §6.2 对齐） */
+/* 常量定义（与 / §6.2 对齐） */
 #define AF_INPUT_SPSC_CAP 1024u
 #define AF_INPUT_SPSC_MASK (AF_INPUT_SPSC_CAP - 1u)
 #define AF_INPUT_WD_DEFAULT_MS 1500u
@@ -209,7 +209,7 @@ typedef struct af_input_sess
   /* T_core 独占状态 */
   bool_t bLastSecInput;
 
-  /* AF-094 L1 无锁诊断计数与 L2 限流时间戳 */
+  /* L1 无锁诊断计数与 L2 限流时间戳 */
   dm_diag_u64_st u64UdpRxPkts;
   dm_diag_u64_st u64AeadFail;
   dm_diag_u64_st u64ReplayDrop;

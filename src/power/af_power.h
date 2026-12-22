@@ -3,7 +3,7 @@
  * @file    af_power.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   服务层 af_power（ModID 19）公共契约：Q8 保活、屏保先落盘再改 0 与离线恢复（DD-03 §3）。
+ * @brief   服务层 af_power（ModID 19）公共契约：Q8 保活、屏保先落盘再改 0 与离线恢复。
  ******************************************************************************
  */
 #ifndef AF_POWER_H

@@ -3,7 +3,7 @@
  * @file    af_plat_inject.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   macOS 极薄键鼠/Pencil/Unicode 注入与辅助功能/安全输入平台适配（DD v2.1 §6.2）。
+ * @brief   macOS 极薄键鼠/Pencil/Unicode 注入与辅助功能/安全输入平台适配。
  ******************************************************************************
  */
 

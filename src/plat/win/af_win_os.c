@@ -262,7 +262,7 @@ uint32 af_win_power_owner_tid(void)
   return atomic_load_explicit(&g_u32WinPowerTid, memory_order_acquire);
 }
 
-/* ============================ LocalSystem 身份与安全桌面切换（AF-018） ============================ */
+/* ============================ LocalSystem 身份与安全桌面切换 ============================ */
 
 static BOOL CALLBACK af__win_local_sys_cb(PINIT_ONCE pOnce, PVOID pvParam, PVOID *ppvCtx)
 {

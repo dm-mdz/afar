@@ -7,7 +7,7 @@ param(
     [string]$StageDir = 'dist\win-stage',
     [string]$OutInstaller = '',
     [string]$WebView2Loader = '',
-    [string]$AppVersion = '0.6.4',
+    [string]$AppVersion = '0.6.5',
     [ValidateSet('0','1')][string]$HasVdd = '0'
 )
 

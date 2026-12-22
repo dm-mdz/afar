@@ -1,7 +1,7 @@
 /**
  * @file AFShim.js
  * @brief WKUserScript (AtDocumentStart) shim bridging window.__TAURI__.core.invoke
- *        to WKScriptMessageHandlerWithReply (afarBridge). Matches DD-06 §2.1 verbatim.
+ *        to WKScriptMessageHandlerWithReply (afarBridge).verbatim.
  */
 'use strict';
 

@@ -3,7 +3,7 @@
  * @file    af_cli.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   afar-agent 10 条命令行子命令、沙箱化 install/uninstall 与本机 dmc 协同实现（DD-05 §3）。
+ * @brief   afar-agent 10 条命令行子命令、沙箱化 install/uninstall 与本机 dmc 协同实现。
  ******************************************************************************
  */
 

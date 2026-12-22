@@ -3,7 +3,7 @@
  * @file    af_display.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   服务层 af_display（ModID 17）公共契约与纯 C 状态机/算法接口（DD-03 §1）。
+ * @brief   服务层 af_display（ModID 17）公共契约与纯 C 状态机/算法接口。
  ******************************************************************************
  */
 #ifndef AF_DISPLAY_H

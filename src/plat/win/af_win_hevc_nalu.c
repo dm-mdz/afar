@@ -3,7 +3,7 @@
  * @file    af_win_hevc_nalu.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   Windows HEVC Annex-B→HVCC 转换器与 RBSP SPS 4:4:4 位流解析器（AF-020）。
+ * @brief   Windows HEVC Annex-B→HVCC 转换器与 RBSP SPS 4:4:4 位流解析器。
  ******************************************************************************
  */
 
@@ -450,7 +450,7 @@ bool_t af_win_hevc_sps_is_444(dm_in const uint8 *pu8AnnexB, dm_in uint32 u32Len)
   return DM_FALSE;
 }
 
-/* ============================ 真实 GPU HEVC 4:4:4 实证探活 (AF-020) ============================ */
+/* ============================ 真实 GPU HEVC 4:4:4 实证探活  ============================ */
 
 typedef struct af__probe444_res
 {

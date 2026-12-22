@@ -3,7 +3,7 @@
  * @file    af_shell_app.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   B2 [NSApp run] 唯一主控代理与 DMG 自升级顺序实现（DD-01 §3）。
+ * @brief   B2 [NSApp run] 唯一主控代理与 DMG 自升级顺序实现。
  ******************************************************************************
  */
 

@@ -3,7 +3,7 @@
  * @file    af_win_touch.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-040 Windows 原生多点触控透传（动态解析 SyntheticPointer API、10 指帧同步与防鬼触点）。
+ * @brief   Windows 原生多点触控透传（动态解析 SyntheticPointer API、10 指帧同步与防鬼触点）。
  ******************************************************************************
  */
 
@@ -439,7 +439,7 @@ static void af__win_touch_fill_entry(dm_out POINTER_TYPE_INFO *pstOut, dm_in uin
   LONG lRight = 0L;
   LONG lBottom = 0L;
 
-  /* AF-077: InjectSyntheticPointerInput 要求 ptPixelLocation/rcContact 为相对虚拟桌面原点的非负偏移 */
+  /* InjectSyntheticPointerInput 要求 ptPixelLocation/rcContact 为相对虚拟桌面原点的非负偏移 */
   af__win_touch_vdesk_origin_locked(&lVdeskX, &lVdeskY);
   i64RelX = (int64)lX - (int64)lVdeskX;
   i64RelY = (int64)lY - (int64)lVdeskY;
@@ -692,8 +692,8 @@ static void af__win_touch_sync_cursor_locked(dm_in LONG lX, dm_in LONG lY)
   }
   if ((NULL == g_stTouch.pfInjectHook) && af__win_touch_ensure_dev_locked())
   {
-    /* AF-068: 单指主触点 DOWN 同步系统逻辑光标坐标，供 Electron/Chromium 长按菜单定位；
-     * 先刷新远端输入时间戳避免触发 AF-027 物理鼠标唤醒，SetCursorPos 不会解除触控光标隐藏。 */
+    /* 单指主触点 DOWN 同步系统逻辑光标坐标，供 Electron/Chromium 长按菜单定位；
+     * 先刷新远端输入时间戳避免触发 物理鼠标唤醒，SetCursorPos 不会解除触控光标隐藏。 */
     af_plat_stream_note_remote_input();
     (void)SetCursorPos((int)lX, (int)lY);
   }
@@ -752,7 +752,7 @@ void af_plat_inject_touch(dm_in const af_inject_touch_st *pstEv)
   if (bDeactivate) { g_stTouch.astSlots[pstEv->u8ContactId].bActive = DM_FALSE; }
   if (af__win_touch_should_sync_cursor(bWasIdle, pstEv->u8Phase, u32ChangedFlags, u32Cnt))
   {
-    /* AF-068/AF-077: SetCursorPos 须使用未偏移的原始全局桌面坐标，严禁传偏移后的 ptPixelLocation */
+    /* SetCursorPos 须使用未偏移的原始全局桌面坐标，严禁传偏移后的 ptPixelLocation */
     af__win_touch_sync_cursor_locked(g_stTouch.astSlots[pstEv->u8ContactId].lX,
                                      g_stTouch.astSlots[pstEv->u8ContactId].lY);
   }

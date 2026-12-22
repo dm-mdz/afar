@@ -293,7 +293,7 @@ SCStreamConfiguration *af__ps_make_sc_cfg(dm_in const af_plat_stream_cfg_st *pst
   oCfg.colorSpaceName = kCGColorSpaceSRGB;
   if (@available(macOS 13.0, *))
   {
-    /* AF-058: 创建即常开系统音频采集（未推流时音频回调 O(1) 早退），规避运行时 updateConfiguration 静默无声 */
+    /* 创建即常开系统音频采集（未推流时音频回调 O(1) 早退），规避运行时 updateConfiguration 静默无声 */
     oCfg.capturesAudio = YES;
     oCfg.excludesCurrentProcessAudio = YES;
     oCfg.sampleRate = 48000;
@@ -453,7 +453,7 @@ void af__ps_apply_sc_cursor_on_q(dm_in bool_t bShowCursor)
 
 void af__ps_audio_apply_enabled(dm_in bool_t bEnable)
 {
-  /* AF-058: SCStream 创建即固定 capturesAudio=YES，无需运行时 updateConfiguration 切换 */
+  /* SCStream 创建即固定 capturesAudio=YES，无需运行时 updateConfiguration 切换 */
   (void)bEnable;
 }
 

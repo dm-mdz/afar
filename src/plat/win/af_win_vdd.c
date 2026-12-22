@@ -3,7 +3,7 @@
  * @file    af_win_vdd.c
  * @author  Afar_C
  * @version 2.0.0
- * @brief   Windows AfarVDD UMDF2/IddCx 虚拟显示器命名管道 v2 发现、热插拔与生命周期管理（AF-037）。
+ * @brief   Windows AfarVDD UMDF2/IddCx 虚拟显示器命名管道 v2 发现、热插拔与生命周期管理。
  ******************************************************************************
  */
 

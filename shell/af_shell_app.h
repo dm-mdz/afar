@@ -3,7 +3,7 @@
  * @file    af_shell_app.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   B2 [NSApp run] 唯一主控壳入口与 DMG 自升级纯逻辑契约（DD-01 §3）。
+ * @brief   B2 [NSApp run] 唯一主控壳入口与 DMG 自升级纯逻辑契约。
  ******************************************************************************
  */
 #ifndef AF_SHELL_APP_H

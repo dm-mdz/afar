@@ -3,7 +3,7 @@
  * @file    af_input.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   服务层 af_input（ModID 25）公共契约：UDP AEAD 实时输入会话与键鼠/Pencil/中文注入（DD v2.1 §6.2）。
+ * @brief   服务层 af_input（ModID 25）公共契约：UDP AEAD 实时输入会话与键鼠/Pencil/中文注入。
  ******************************************************************************
  */
 #ifndef AF_INPUT_H

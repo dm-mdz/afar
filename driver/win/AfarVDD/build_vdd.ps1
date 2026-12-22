@@ -3,7 +3,7 @@ param(
     [string]$WdkRoot = 'C:\Program Files (x86)\Windows Kits\10',
     [string]$SdkVersion = '10.0.26100.0',
     [string]$OutDir = '',
-    [string]$DriverVersion = '0.6.4.0'
+    [string]$DriverVersion = '0.6.5.0'
 )
 
 $ErrorActionPreference = 'Stop'

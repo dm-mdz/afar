@@ -3,7 +3,7 @@
  * @file    af_store.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   基础层唯一 config.json / state.json 内存与原子落盘实现（DD-01 §2.2）。
+ * @brief   基础层唯一 config.json / state.json 内存与原子落盘实现。
  ******************************************************************************
  */
 

@@ -54,7 +54,7 @@ typedef struct af_ev_display
   int32 i32VdY;
   uint32 u32LayoutGen;
   uint32 u32DirectSourceId; /* 当前日常画面的源屏；0 表示无源。VD 身份、几何仍由上列字段表示。 */
-  uint64 u64EmitNs;         /* AF-026: dm_hrtime() 发布时间戳，过滤流启动前入队的陈旧事件 */
+  uint64 u64EmitNs;         /* dm_hrtime 发布时间戳，过滤流启动前入队的陈旧事件 */
 } af_ev_display_st;
 
 typedef enum af_sc_state

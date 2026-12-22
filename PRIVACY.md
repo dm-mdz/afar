@@ -1,10 +1,10 @@
 # Afar 隐私政策 / Privacy Policy
 
-最后更新：2026 年 12 月 15 日（v0.6.4） · Last updated: December 15, 2026 (v0.6.4)
+最后更新：2026 年 12 月 21 日（v0.6.5） · Last updated: December 21, 2026 (v0.6.5)
 
 ## 中文
 
-Afar（iPad App 以及 macOS / Windows / Linux 宿主端）**不收集、不上传、不出售任何个人数据**，也没有任何追踪、广告或统计分析。
+Afar（iPad App、Windows / macOS / Linux 桌面控端以及 macOS / Windows / Linux 宿主端）**不收集、不上传、不出售任何个人数据**，也没有任何追踪、广告或统计分析。
 
 - **只在你的局域网或 USB 直连中工作（零云端中转）**：iPad App 只和你自己配对过的 Mac、Windows 或 Linux 宿主机在本地局域网或 USB-C 有线直连内点对点加密通信，不经过我们或任何第三方服务器。
 - **保存在你设备上的信息**：已配对的宿主机列表（Mac / Windows / Linux）、配对令牌（宿主端仅存哈希）、你选择保存的 Mac 登录密码，只存在你设备的系统钥匙串与 App 本地存储里，用于连接和远程解锁；在 App 里删除设备或取消配对即可清除。Linux 端可选本地 PAM 解锁仅在你主动输入密码时在内存中即时校验，**绝不落盘存储密码**。
@@ -28,7 +28,7 @@ Afar（iPad App 以及 macOS / Windows / Linux 宿主端）**不收集、不上�
 
 ## English
 
-Afar (the iPad app and the macOS / Windows / Linux host agents) **does not collect, upload, or sell any personal data**. There is no tracking, advertising, or analytics.
+Afar (the iPad app, Windows / macOS / Linux desktop controllers, and the macOS / Windows / Linux host agents) **does not collect, upload, or sell any personal data**. There is no tracking, advertising, or analytics.
 
 - **Local network or USB-C direct only (zero cloud relay)**: the iPad app communicates exclusively with Mac, Windows, or Linux hosts you have paired, over encrypted peer-to-peer LAN or USB-C connections. Nothing passes through our servers or any third party.
 - **Stored on your device**: the list of paired hosts (Mac / Windows / Linux), pairing tokens (stored hashed on the host), and—if you choose to save it—your Mac login password are kept only in your device's Keychain and local app storage to connect to and remotely unlock your host. Removing or unpairing a device erases them. On Linux, optional local PAM unlock runs only when you actively enter your password, validates it in memory via local PAM, and **never persists passwords to disk**.

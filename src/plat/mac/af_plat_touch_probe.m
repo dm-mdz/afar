@@ -3,7 +3,7 @@
  * @file    af_plat_touch_probe.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-069/AF-100R macOS 锁外 WindowServer 窗口采集与 AXUIElement 语义探测子系统。
+ * @brief   macOS 锁外 WindowServer 窗口采集与 AXUIElement 语义探测子系统。
  ******************************************************************************
  */
 

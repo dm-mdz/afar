@@ -489,7 +489,7 @@ void af__disp_algo_sync_scale(dm_in const af_disp_info_st *pstVdInfo, dm_in cons
   }
 }
 
-/* ============================ AF-002 布局持久化 LRU、摘要与 JSON 序列化 ============================ */
+/* ============================ 布局持久化 LRU、摘要与 JSON 序列化 ============================ */
 
 const af_layout_save_entry_st *af_disp_layout_store_find(dm_in const af_state_st *pstState,
                                                          dm_in const char *pcComboKey)

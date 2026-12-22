@@ -3,7 +3,7 @@
  * @file    af_mac_touch_fsm.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-069 Mac 端纯 C11 跨平台多点触控语义分流状态机（零 OS 头依赖，双端可单测）。
+ * @brief   Mac 端纯 C11 跨平台多点触控语义分流状态机（零 OS 头依赖，双端可单测）。
  ******************************************************************************
  */
 #ifndef AF_MAC_TOUCH_FSM_H

@@ -589,8 +589,12 @@ static void AFConfigureHudCapsuleBtn(UIButton * _Nullable btn, NSString *title, 
 }
 
 - (void)syncAudioOverlaySwitches {
-  [self.audioOverlay syncAudioDown:[self.delegate hudControllerUserWantsAudioDown:self]
-                             micOn:[self.delegate hudControllerUserWantsAudioUp:self]];
+  id<AFStreamHudControllerDelegate> d = self.delegate;
+  [self.audioOverlay syncAudioDown:[d hudControllerUserWantsAudioDown:self]
+                             micOn:[d hudControllerUserWantsAudioUp:self]
+                       micUserMode:[d hudControllerMicUserMode:self]
+                  effectiveMicMode:[d hudControllerEffectiveMicCaptureMode:self]
+              builtInAcousticRoute:[d hudControllerEffectiveRouteIsBuiltInAcoustic:self]];
 }
 
 - (void)presentAudioOverlay {
@@ -598,17 +602,22 @@ static void AFConfigureHudCapsuleBtn(UIButton * _Nullable btn, NSString *title, 
   if (host == nil || self.hostClosed || cfg.audioPort == 0u) { return; }
   if (self.audioOverlayVisible) { [self dismissAudioOverlayAnimated:YES]; return; }
   [self cancelAutoCollapseTimer]; self.audioOverlayVisible = YES;
-  [self.delegate hudControllerWillPresentAudioOverlay:self];
+  id<AFStreamHudControllerDelegate> d = self.delegate;
+  [d hudControllerWillPresentAudioOverlay:self];
 
   AFStreamAudioOverlayView *ov =
       [[AFStreamAudioOverlayView alloc] initWithChineseUI:cfg.useChineseUI
-                                              audioDownOn:[self.delegate hudControllerUserWantsAudioDown:self]
+                                              audioDownOn:[d hudControllerUserWantsAudioDown:self]
                                              micAvailable:cfg.audioUpAvailable
-                                                    micOn:[self.delegate hudControllerUserWantsAudioUp:self]];
+                                                    micOn:[d hudControllerUserWantsAudioUp:self]
+                                              micUserMode:[d hudControllerMicUserMode:self]
+                                         effectiveMicMode:[d hudControllerEffectiveMicCaptureMode:self]
+                                     builtInAcousticRoute:[d hudControllerEffectiveRouteIsBuiltInAcoustic:self]];
   __weak __typeof__(self) weakSelf = self;
   ov.onRequestClose = ^{ [weakSelf dismissAudioOverlayAnimated:YES]; };
   ov.onToggleAudioDown = ^(BOOL en) { __strong __typeof__(weakSelf) s = weakSelf; if (s != nil) { [s.delegate hudController:s setAudioDownEnabled:en]; } };
   ov.onToggleMicUp = ^(BOOL en) { __strong __typeof__(weakSelf) s = weakSelf; if (s != nil) { [s.delegate hudController:s setMicUplinkEnabled:en]; } };
+  ov.onSelectMicUserMode = ^(AFStreamMicUserMode mode) { __strong __typeof__(weakSelf) s = weakSelf; if (s != nil) { [s.delegate hudController:s setMicUserMode:mode]; } };
   [host addSubview:ov]; AFGlassPinEdges(ov, host, 0.0, 0.0);
   [host bringSubviewToFront:ov]; [self bringBannerToFront];
   self.audioOverlay = ov;

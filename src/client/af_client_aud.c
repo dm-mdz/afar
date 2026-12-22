@@ -46,6 +46,17 @@ typedef struct af__aud_ctx {
 
 static af__aud_ctx_st g_stAud;
 
+#ifdef AF_CLIENT_TEST_HOOKS
+static af_cli_aud_tx_hook_fn g_pfAudTestTxHook = NULL;
+static bool_t g_bAudTestBypassLoopback = DM_FALSE;
+
+void af_cli_aud_test_set_tx_hook(dm_in af_cli_aud_tx_hook_fn pfHook,
+                                 dm_in bool_t bBypassLoopbackGuard) {
+  g_pfAudTestTxHook = pfHook;
+  g_bAudTestBypassLoopback = bBypassLoopbackGuard;
+}
+#endif
+
 static bool_t af__aud_is_local_ip(dm_in const char *pcAddr, dm_in const struct sockaddr_storage *pstPeer, dm_in bool_t bIpv6) {
   dm_interface_address_st *pstIf = NULL;
   int iCnt = 0, i = 0;
@@ -220,6 +231,9 @@ static void af__aud_drain_mic(void) {
     if (NULL == g_stAud.pstEnc) { continue; }
     iEnc = opus_encode(g_stAud.pstEnc, stS.ai16Pcm, (int)AF_CLI_AUD_FRAME_SMPS, au8O, (opus_int32)sizeof(au8O));
     if (iEnc <= 0) { continue; }
+#ifdef AF_CLIENT_TEST_HOOKS
+    if (NULL != g_pfAudTestTxHook) { g_pfAudTestTxHook(au8O, (size_t)iEnc); }
+#endif
     g_stAud.u32UpSeq = af__aud_seq_next(g_stAud.u32UpSeq);
     stH.flags = (uint8)(AF_AUD_FLAG_MONO | (stS.bDiscont ? AF_AUD_FLAG_DISCONTINUITY : 0u));
     stH.channels = AF_CLI_AUD_UP_CH; stH.sample_count = AF_CLI_AUD_FRAME_SMPS;
@@ -304,10 +318,14 @@ static int af__aud_init_codecs(void) {
   g_stAud.pstEnc = (OpusEncoder *)dm_malloc_tag((size_t)iEncSz, AF_TAG_CLIENT_AUD);
   if ((NULL == g_stAud.pstDec) || (NULL == g_stAud.pstEnc)) { return DM_ALLOC; }
   if ((OPUS_OK != opus_decoder_init(g_stAud.pstDec, (opus_int32)AF_CLI_AUD_RATE, (int)AF_CLI_AUD_DOWN_CH)) ||
-      (OPUS_OK != opus_encoder_init(g_stAud.pstEnc, (opus_int32)AF_CLI_AUD_RATE, (int)AF_CLI_AUD_UP_CH, OPUS_APPLICATION_VOIP))) { return DM_FAILD; }
-  (void)opus_encoder_ctl(g_stAud.pstEnc, OPUS_SET_BITRATE(32000));
-  (void)opus_encoder_ctl(g_stAud.pstEnc, OPUS_SET_COMPLEXITY(5));
-  (void)opus_encoder_ctl(g_stAud.pstEnc, OPUS_SET_INBAND_FEC(1));
+      (OPUS_OK != opus_encoder_init(g_stAud.pstEnc, (opus_int32)AF_CLI_AUD_RATE, (int)AF_CLI_AUD_UP_CH, OPUS_APPLICATION_AUDIO))) { return DM_FAILD; }
+  (void)opus_encoder_ctl(g_stAud.pstEnc, OPUS_SET_BITRATE(64000));
+  (void)opus_encoder_ctl(g_stAud.pstEnc, OPUS_SET_SIGNAL(OPUS_AUTO));
+  (void)opus_encoder_ctl(g_stAud.pstEnc, OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND));
+  (void)opus_encoder_ctl(g_stAud.pstEnc, OPUS_SET_COMPLEXITY(8));
+  (void)opus_encoder_ctl(g_stAud.pstEnc, OPUS_SET_DTX(0));
+  (void)opus_encoder_ctl(g_stAud.pstEnc, OPUS_SET_INBAND_FEC(0));
+  (void)opus_encoder_ctl(g_stAud.pstEnc, OPUS_SET_PACKET_LOSS_PERC(0));
   return DM_SUCCESS;
 }
 
@@ -319,6 +337,9 @@ int af_cli_aud_start(dm_in const af_cli_sess_st *pstSess) {
   memset(&g_stAud, 0, sizeof(g_stAud)); memset(&stB, 0, sizeof(stB));
   if (!af__aud_resolve_peer(pstSess->acPeerAddr, pstSess->u16AudioPort, &g_stAud.stPeer, &g_stAud.bIsIpv6)) { return AF_ERR_CLI_BAD_ARG; }
   g_stAud.bLoopbackGuard = (pstSess->bLoopbackGuard || af__aud_is_local_ip(pstSess->acPeerAddr, &g_stAud.stPeer, g_stAud.bIsIpv6)) ? DM_TRUE : DM_FALSE;
+#ifdef AF_CLIENT_TEST_HOOKS
+  if (g_bAudTestBypassLoopback) { g_stAud.bLoopbackGuard = DM_FALSE; }
+#endif
   g_stAud.bDownOn = pstSess->bAudioDown; g_stAud.bUpOn = g_stAud.bLoopbackGuard ? DM_FALSE : pstSess->bMicOn;
   g_stAud.u64Gen = pstSess->u64Gen; g_stAud.u64TxPktSeq = 1ULL;
   memcpy(g_stAud.au8SidBe, pstSess->au8SidBe, sizeof(g_stAud.au8SidBe));

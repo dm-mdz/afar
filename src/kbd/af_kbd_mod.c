@@ -3,7 +3,7 @@
  * @file    af_kbd_mod.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   af_kbd DM 模块实现：HTTPS 路由、HEAVY 串行接管/松开、配对回调与 pfDrain（DD-04）。
+ * @brief   af_kbd DM 模块实现：HTTPS 路由、HEAVY 串行接管/松开、配对回调与 pfDrain。
  ******************************************************************************
  */
 

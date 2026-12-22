@@ -3,7 +3,7 @@
  * @file    af_win_usb.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-021 Windows 有线直连网卡枚举与排序（GetAdaptersAddresses 零驱动实现）。
+ * @brief   Windows 有线直连网卡枚举与排序（GetAdaptersAddresses 零驱动实现）。
  ******************************************************************************
  */
 

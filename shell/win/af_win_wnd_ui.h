@@ -3,7 +3,7 @@
  * @file    af_win_wnd_ui.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-031 Windows 状态与配对界面纯数据模型、布局命中与 GDI+ 现代卡片渲染内部契约。
+ * @brief   Windows 状态与配对界面纯数据模型、布局命中与 GDI+ 现代卡片渲染内部契约。
  ******************************************************************************
  */
 #ifndef AF_WIN_WND_UI_H

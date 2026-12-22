@@ -1,6 +1,6 @@
 # 安全架构与漏洞报告 / Security Architecture & Vulnerability Reporting
 
-最后更新：2026 年 12 月 15 日（v0.6.4） · Last updated: December 15, 2026 (v0.6.4)
+最后更新：2026 年 12 月 21 日（v0.6.5） · Last updated: December 21, 2026 (v0.6.5)
 
 ## 报告安全问题 / Reporting Security Issues
 
@@ -12,9 +12,9 @@
 
 ---
 
-## v0.6.4 安全与加密模型（中文）
+## v0.6.5 安全与加密模型（中文）
 
-Afar 仅在本地局域网或 USB-C 直连内工作，零云端中转、零落盘录像与录音。v0.6.4 覆盖 **macOS、Windows 与 Linux 三端宿主机**，将 HTTPS 控制面、UDP 视频流、UDP 输入控制面与 UDP 双向音频通道按信道、方向与密钥严格隔离：
+Afar 仅在本地局域网或 USB-C 直连内工作，零云端中转、零落盘录像与录音。v0.6.5 覆盖 **macOS、Windows 与 Linux 三端宿主机及原生桌面控端（`afar-viewer`）与 iPad 客户端**，将 HTTPS 控制面、UDP 视频流、UDP 输入控制面与 UDP 双向音频通道按信道、方向与密钥严格隔离：
 
 1. **HTTPS 控制面（独立线程 + 证书钉扎 + 内存擦零）**
    - 宿主端（macOS / Windows / Linux）由独立 `T_https` 线程运行内嵌 mbedTLS TLS 1.3（向下兼容已配对旧客户端的 TLS 1.2），仅使用本机生成的自签叶证书，通过局域网 Bonjour / mDNS `_afar._tcp`（或 USB-C 直连）发现。
@@ -44,7 +44,7 @@ Afar 仅在本地局域网或 USB-C 直连内工作，零云端中转、零落�
 
 5. **UDP 双向音频与麦克风通道（ChaCha20-Poly1305 AEAD + 独立密钥 + 最小权限桥接）**
    - 宿主系统声音下行（`k_aud_m2i`）与 iPad 麦克风上行（`k_aud_i2m`）均采用 **ChaCha20-Poly1305 AEAD** 认证加密、16B 外层头 AAD、方向隔离 Nonce（`dir=5` 宿主→iPad，`dir=6` iPad→宿主）与 **64-bit 滑动防重放窗口**，并实施加密 `HELLO` / `SET_STATE` / `KEEPALIVE` / `BYE` 握手与单一对端地址锁定。
-   - **默认关闭、按需激活**：下行系统音与上行麦克风均受显式会话状态位（`SET_STATE`）门控，采用内嵌 `libopus 1.5.2` 编码与静音 DTX；会话结束、断线、吊销配对或对端超时后立即停采停播并安全擦零会话音频密钥（`dm_secure_zero`），全程零云端、零落盘录音。
+   - **默认关闭、按需激活**：下行系统音与上行麦克风均受显式会话状态位（`SET_STATE`）门控，采用内嵌 `libopus 1.5.2` 编码（v0.6.5 上行麦克风默认采用纯 CELT 64kbps FULLBAND 原声透传、`DTX=0`，支持可选无 AGC 语音降噪与外放硬件 AEC 防啸叫）；会话结束、断线、吊销配对或对端超时后立即停采停播并安全擦零会话音频密钥（`dm_secure_zero`），全程零云端、零落盘录音。
    - **宿主侧最小权限虚拟麦克风隔离**：
      - **macOS**：`driver/mac/AfarMicDriver` 为纯用户态沙盒安全 CoreAudio `AudioServerPlugIn`（`AudioServerPlugIn_SandboxSafe=true`），零内核扩展（kext）、零跨进程 IPC 与共享内存；
      - **Windows**：`af_win_audio_up.c` 通过 WASAPI 严格白名单/黑名单设备匹配，仅允许写入已签名的虚拟声卡输入口，绝不误走物理扬声器或耳机；
@@ -58,9 +58,9 @@ Afar 仅在本地局域网或 USB-C 直连内工作，零云端中转、零落�
 
 ---
 
-## v0.6.4 Security & Encryption Model (English)
+## v0.6.5 Security & Encryption Model (English)
 
-Afar operates strictly over your local network or USB-C direct link with zero cloud relays and zero on-disk audio/video recording. In v0.6.4, **macOS, Windows, and Linux host agents** cryptographically isolate the HTTPS control plane, UDP video stream, UDP input/control channel, and UDP bidirectional audio channel:
+Afar operates strictly over your local network or USB-C direct link with zero cloud relays and zero on-disk audio/video recording. In v0.6.5, **macOS, Windows, and Linux host agents, native desktop controllers (`afar-viewer`), and the iPad client** cryptographically isolate the HTTPS control plane, UDP video stream, UDP input/control channel, and UDP bidirectional audio channel:
 
 1. **HTTPS Control Plane (Dedicated Thread + Cert Pinning + Zero-on-Free)**
    - Host agents (macOS, Windows & Linux) run an isolated `T_https` thread powered by vendored mbedTLS TLS 1.3 (preserving TLS 1.2 compatibility for already-paired legacy clients) with a local self-signed leaf certificate discovered via Bonjour / mDNS `_afar._tcp` (or USB-C direct).
@@ -90,7 +90,7 @@ Afar operates strictly over your local network or USB-C direct link with zero cl
 
 5. **UDP Bidirectional Audio & Microphone Channel (ChaCha20-Poly1305 AEAD + Least-Privilege Bridges)**
    - Host system audio downlink (`k_aud_m2i`) and iPad microphone uplink (`k_aud_i2m`) are encrypted and authenticated with **ChaCha20-Poly1305 AEAD**, 16-byte outer header AAD, direction-isolated Nonces (`dir=5` host→iPad, `dir=6` iPad→host), and a **64-bit sliding anti-replay window**, with encrypted `HELLO` / `SET_STATE` / `KEEPALIVE` / `BYE` signaling and single-peer address lock.
-   - **Default-off & opt-in**: both audio directions are gated by explicit session state (`SET_STATE`), encoded with vendored `libopus 1.5.2` with silence DTX, and torn down immediately with key zeroing (`dm_secure_zero`) on session end, disconnect, revocation, or peer timeout—zero cloud relay and zero on-disk recording.
+   - **Default-off & opt-in**: both audio directions are gated by explicit session state (`SET_STATE`), encoded with vendored `libopus 1.5.2` (in v0.6.5, microphone uplink defaults to pure CELT 64kbps FULLBAND raw passthrough with `DTX=0`, optional AGC-free voice denoise, and automatic speaker hardware AEC), and torn down immediately with key zeroing (`dm_secure_zero`) on session end, disconnect, revocation, or peer timeout—zero cloud relay and zero on-disk recording.
    - **Least-privilege virtual microphone isolation**:
      - **macOS**: `driver/mac/AfarMicDriver` is a pure user-mode, sandbox-safe CoreAudio `AudioServerPlugIn` (`AudioServerPlugIn_SandboxSafe=true`) with zero kernel extensions (kext), zero IPC, and zero shared memory.
      - **Windows**: `af_win_audio_up.c` enforces a strict WASAPI device allowlist/denylist so microphone audio only writes to signed virtual audio cable inputs and never routes to physical speakers or headphones.

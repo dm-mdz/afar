@@ -3,7 +3,7 @@
  * @file    af_cli.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   afar-agent 命令行子命令分发、安装卸载与本机 dmc 协同契约（DD-05 §3）。
+ * @brief   afar-agent 命令行子命令分发、安装卸载与本机 dmc 协同契约。
  ******************************************************************************
  */
 #ifndef AF_CLI_H

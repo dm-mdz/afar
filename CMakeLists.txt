@@ -458,7 +458,7 @@ if(NOT AF_WAVE0_ONLY)
     af_base af_plat af_direct_proto opus dm_plug_full_static ${AF_DM_LIBS}
   )
 
-  # ---- Desktop Controller: libaf_client + afar-viewer (W1-W4 pre-registered) ----
+  # ---- Desktop Controller: libaf_client + afar-viewer  ----
   if(AF_ENABLE_CONTROLLER)
     if(EXISTS "${AF_ROOT}/src/client/af_client_store.c")
       add_library(af_client STATIC

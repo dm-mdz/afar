@@ -3,7 +3,7 @@
  * @file    af_win_svc.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   Windows LocalSystem SCM 系统服务（AfarService）、Session-N 托管与 UAC/锁屏支持（AF-018）。
+ * @brief   Windows LocalSystem SCM 系统服务（AfarService）、Session-N 托管与 UAC/锁屏支持。
  ******************************************************************************
  */
 

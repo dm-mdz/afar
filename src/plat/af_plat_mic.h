@@ -3,7 +3,7 @@
  * @file    af_plat_mic.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   主机虚拟麦克风平台原语契约（AF-015 上行 48kHz S16LE PCM 写入，纯 C，<= 5 参）。
+ * @brief   主机虚拟麦克风平台原语契约（上行 48kHz S16LE PCM 写入，纯 C，<= 5 参）。
  ******************************************************************************
  */
 #ifndef AF_PLAT_MIC_H

@@ -6,7 +6,7 @@ param(
     [ValidateSet('0','1')][string]$DesktopShortcut = '0',
     [ValidateSet('0','1')][string]$InstallService = '0',
     [ValidateSet('0','1')][string]$InstallVdd = '0',
-    [string]$AppVersion = '0.6.4'
+    [string]$AppVersion = '0.6.5'
 )
 
 $ErrorActionPreference = 'Stop'

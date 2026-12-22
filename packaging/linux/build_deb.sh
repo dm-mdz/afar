@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
-AF_DEB_VER_FALLBACK="0.6.4"
+AF_DEB_VER_FALLBACK="0.6.5"
 AF_VER=""
 if [ -f "${ROOT_DIR}/src/af_modules.h" ]; then
   AF_VER="$(sed -n 's/^#define[[:space:]]\+AF_VERSION[[:space:]]\+"\([0-9]\+\.[0-9]\+\.[0-9]\+\)".*/\1/p' "${ROOT_DIR}/src/af_modules.h" | head -n 1)"
@@ -13,7 +13,7 @@ if [ -z "${AF_VER}" ]; then
   AF_VER="${AF_DEB_VER_FALLBACK}"
 fi
 
-BIN_PATH="${1:-${ROOT_DIR}/build/linux-release/afar-agent}"
+BIN_PATH="${1:-${ROOT_DIR}/build/linux-release/bin/afar-agent}"
 OUT_DIR="${2:-${ROOT_DIR}/dist}"
 VIEWER_BIN_PATH="${3:-$(dirname "${BIN_PATH}")/afar-viewer}"
 ARCH="${AF_DEB_ARCH:-amd64}"
@@ -34,7 +34,7 @@ for req in \
   "${SCRIPT_DIR}/afar-agent.service" \
   "${SCRIPT_DIR}/com.afar.agent.desktop" \
   "${SCRIPT_DIR}/com.afar.agent.svg" \
-  "${ROOT_DIR}/ipad/ios/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"; do
+  "${SCRIPT_DIR}/afar-512.png"; do
   if [ ! -f "${req}" ]; then
     echo "ERROR: missing required file: ${req}" >&2
     exit 1
@@ -94,7 +94,7 @@ install -m 0644 "${SCRIPT_DIR}/afar-agent.service" "${STAGE_DIR}/usr/lib/systemd
 install -m 0644 "${SCRIPT_DIR}/com.afar.agent.desktop" "${STAGE_DIR}/usr/share/applications/com.afar.agent.desktop"
 install -m 0644 "${SCRIPT_DIR}/com.afar.agent.svg" "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/com.afar.agent.svg"
 install -m 0644 "${SCRIPT_DIR}/com.afar.agent.svg" "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/afar.svg"
-install -m 0644 "${ROOT_DIR}/ipad/ios/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png" "${STAGE_DIR}/usr/share/icons/hicolor/512x512/apps/afar.png"
+install -m 0644 "${SCRIPT_DIR}/afar-512.png" "${STAGE_DIR}/usr/share/icons/hicolor/512x512/apps/afar.png"
 
 INSTALLED_KB="$(du -sk "${STAGE_DIR}/usr" | awk '{print $1}')"
 

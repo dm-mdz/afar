@@ -450,7 +450,7 @@ void af_plat_inject_unicode(dm_in const uint16 *pu16Units, dm_in size_t uCount)
   }
 }
 
-/* ============================ 私有源成对修饰快捷键合成（AF-100） ============================ */
+/* ============================ 私有源成对修饰快捷键合成 ============================ */
 
 static uint8 af__read_hid_phys_mod_mask(void)
 {
@@ -583,8 +583,8 @@ void af_mac_post_cmd_key_repeat(dm_in uint16 u16Vk, dm_in int32 i32Cnt)
     af__post_synth_key_ev(pSrc, (CGKeyCode)u16Vk, DM_TRUE, u64KeyFlags, DM_FALSE);
     af__post_synth_key_ev(pSrc, (CGKeyCode)u16Vk, DM_FALSE, u64KeyFlags, DM_FALSE);
   }
-  /* 有意偏离 Yiwei 的 u8PhysAfter 跳过逻辑：Yiwei 面向 holdMs 级按键窗口，而此处为 0us 连发
-   * 微秒窗（小 3~4 个数量级）；实证重读 HIDSystemState 会被在途状态误导而漏发配对 Up 致真卡键。
+  /* 此处为 0us 连发微秒窗（比常规按键按住窗口小 3~4 个数量级），故意不按 u8PhysAfter 跳过：
+   * 实证重读 HIDSystemState 会被在途状态误导而漏发配对 Up 致真卡键。
    * 私有源在 SessionTap 补发伪 Up 不会污染 HIDSystemState，用户若真的按着实体键，下一次真实
    * 键盘事件自带真 flags 自动自愈，故末尾无条件按 u8PhysBefore 成对抬起。 */
   if (0u != u8AddedCmd)

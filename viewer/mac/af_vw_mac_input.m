@@ -28,7 +28,7 @@
 #define AF_MAC_MOD_RALT   0x40u
 #define AF_MAC_MOD_RGUI   0x80u
 
-/* ---- LLD-03 §5.1 符号查表：macOS CGKeyCode (kVK_*) -> USB HID Page 0x07 ----
+/* ---- 符号查表：macOS CGKeyCode (kVK_*) -> USB HID Page 0x07 ----
  * 显式按符号逐项声明，绝不连续数值循环小键盘（0x5A 为 kVK_F20 -> 0x6F，0x5B 为 Keypad8 -> 0x60） */
 static const uint16 k_au16MacVkToHid[128] = {
     /* A - Z (0x04..0x1D) */

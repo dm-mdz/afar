@@ -3,7 +3,7 @@
  * @file    af_win_audio_up.c
  * @author  Afar_C
  * @version 2.0.0
- * @brief   AF-015/AF-081 Windows 虚拟麦克风桥接（341ms SPSC 环 + 独立 WASAPI 渲染线程 + 80ms 预缓冲）。
+ * @brief   Windows 虚拟麦克风桥接（341ms SPSC 环 + 独立 WASAPI 渲染线程 + 80ms 预缓冲）。
  ******************************************************************************
  */
 

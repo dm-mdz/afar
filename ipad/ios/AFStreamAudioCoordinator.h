@@ -14,6 +14,7 @@
 
 #if TARGET_OS_IPHONE
 #import "AFStreamDecoder.h"
+#import "AFStreamMicPolicy.h"
 #import "AFStreamTypes.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -23,6 +24,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign, readonly) BOOL userWantsAudioDown;
 @property (nonatomic, assign, readonly) BOOL userWantsAudioUp;
 @property (nonatomic, assign, readonly) BOOL audioDownActive;
+@property (nonatomic, assign, readonly) AFStreamMicUserMode micUserMode;
+@property (nonatomic, assign, readonly) AFStreamMicCaptureMode effectiveMicCaptureMode;
+@property (nonatomic, assign, readonly) BOOL effectiveRouteIsBuiltInAcoustic;
 
 @property (nonatomic, copy, nullable) BOOL (^isHostClosedPredicate)(void);
 @property (nonatomic, copy, nullable) BOOL (^canAudioBeActivePredicate)(void);
@@ -37,6 +41,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)stopAndReset;
 - (void)applyComputerAudioDownEnabled:(BOOL)enabled;
 - (void)applyMicUplinkUserEnabled:(BOOL)enabled;
+- (void)applyMicUserMode:(AFStreamMicUserMode)mode;
 
 @end
 

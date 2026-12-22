@@ -3,7 +3,7 @@
  * @file    af_plat_touch.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-069 macOS 原生 AF_IN_TOUCH 胶水：AXUIElement 语义探测 + 栈动作缓冲 + GCD 独占惯性/长按 + CGEvent。
+ * @brief   macOS 原生 AF_IN_TOUCH 胶水：AXUIElement 语义探测 + 栈动作缓冲 + GCD 独占惯性/长按 + CGEvent。
  ******************************************************************************
  */
 

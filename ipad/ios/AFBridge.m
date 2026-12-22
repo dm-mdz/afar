@@ -265,7 +265,7 @@ static const uint64_t kAFSidecarDiscGraceSec = 8ULL;
 
 - (NSString *)_reviewAppVersion {
   NSString *v = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-  return ([v isKindOfClass:[NSString class]] && v.length > 0) ? v : @"0.6.4";
+  return ([v isKindOfClass:[NSString class]] && v.length > 0) ? v : @"0.6.5";
 }
 
 - (void)_dispatchReviewPromptIfEligible:(BOOL)eligible {

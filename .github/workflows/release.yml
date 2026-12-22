@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.6.4; leave empty to use v<AF_VERSION>)'
+        description: 'Release tag (e.g. v0.6.5; leave empty to use v<AF_VERSION>)'
         required: false
         type: string
         default: ''

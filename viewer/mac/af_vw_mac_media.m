@@ -53,7 +53,7 @@ static IOPMAssertionID g_u32SleepAssertId = 0u;
 static bool_t g_bSleepAsserted = DM_FALSE;
 static id g_oSleepObs = nil, g_oWakeObs = nil;
 
-/* ---- 1. Keychain 精确错误码映射与读写删（LLD-03 §6 / TC-L1-14） ---- */
+/* ---- 1. Keychain 精确错误码映射与读写删 ---- */
 
 int af_vw_mac_keychain_map_status(dm_in int32 i32OsStatus) {
   if (errSecSuccess == i32OsStatus) { return DM_SUCCESS; }

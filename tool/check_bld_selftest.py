@@ -532,7 +532,7 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
             if any(okf in x for x in e):
                 failures.append(f"self-test T-WIN-L0-01 false positive on {okf}: {e}")
 
-    # Cases 14..17: DE-14 anti-regression gates
+    # Cases 14..17: anti-regression gates
     from check_bld import (
         check_dead_exports,
         check_dual_license,
@@ -542,7 +542,7 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         collect_high_water_files,
     )
 
-    # Case 14: T-DE-01 cross-file version & 27.0 deploy target (positive + negative)
+    # Case 14: T-cross-file version & 27.0 deploy target (positive + negative)
     with tempfile.TemporaryDirectory() as raw_td:
         td = Path(raw_td)
         _write(td, "src/af_modules.h", b'#define AF_VERSION "0.6.2"\n')
@@ -571,7 +571,7 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         e_ok = []
         check_version_and_deploy_target(td, e_ok)
         if e_ok:
-            failures.append(f"self-test T-DE-01 false positive: {e_ok}")
+            failures.append(f"self-test T-GATE-01 false positive: {e_ok}")
 
         _write(td, "shell/win/afar.manifest", b'<assemblyIdentity version="0.6.0.0" name="Afar.Agent"/>\n')
         _write(
@@ -583,10 +583,10 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         e_bad = []
         check_version_and_deploy_target(td, e_bad)
         for needle in ("afar.manifest", "MARKETING_VERSION", "CURRENT_PROJECT_VERSION", "IPHONEOS_DEPLOYMENT_TARGET"):
-            if not any(needle in x and "T-DE-01" in x for x in e_bad):
-                failures.append(f"self-test T-DE-01 missed '{needle}': {e_bad}")
+            if not any(needle in x and "T-GATE-01" in x for x in e_bad):
+                failures.append(f"self-test T-GATE-01 missed '{needle}': {e_bad}")
 
-    # Case 15: T-DE-02 dead export hard gate (FENCE-07 safe, test-only non-blocking, OSS-safe)
+    # Case 15: T-dead export hard gate (FENCE-07 safe, test-only non-blocking, OSS-safe)
     with tempfile.TemporaryDirectory() as raw_td:
         td = Path(raw_td)
         _write(
@@ -618,17 +618,17 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         e_oss = []
         check_dead_exports(td, e_oss)
         if e_oss:
-            failures.append(f"self-test T-DE-02 should skip when test/ absent: {e_oss}")
+            failures.append(f"self-test T-GATE-02 should skip when test/ absent: {e_oss}")
 
         _write(td, "test/unit/t_demo.c", b"void t(void) { af_test_only_fn(); }\n")
         e_full = []
         t_cnt = check_dead_exports(td, e_full)
         if t_cnt != 1:
-            failures.append(f"self-test T-DE-02 expected 1 test-only export, got {t_cnt}")
+            failures.append(f"self-test T-GATE-02 expected 1 test-only export, got {t_cnt}")
         if len(e_full) != 1 or "af_dead_export" not in e_full[0]:
-            failures.append(f"self-test T-DE-02 expected only af_dead_export error, got: {e_full}")
+            failures.append(f"self-test T-GATE-02 expected only af_dead_export error, got: {e_full}")
 
-    # Case 16: T-DE-03 LEGACY_MULTI_PARAM_FUNCS one-way ratchet
+    # Case 16: T-LEGACY_MULTI_PARAM_FUNCS one-way ratchet
     with tempfile.TemporaryDirectory() as raw_td:
         td = Path(raw_td)
         _write(
@@ -643,14 +643,14 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         e_ok = []
         check_legacy_param_ratchet(td, e_ok, legacy_set=frozenset({"af_keep_six"}))
         if e_ok:
-            failures.append(f"self-test T-DE-03 false positive: {e_ok}")
+            failures.append(f"self-test T-GATE-03 false positive: {e_ok}")
         e_bad = []
         check_legacy_param_ratchet(td, e_bad, legacy_set=frozenset({"af_keep_six", "af_now_five", "af_gone"}))
         for needle in ("af_now_five", "af_gone"):
-            if not any(needle in x and "T-DE-03" in x for x in e_bad):
-                failures.append(f"self-test T-DE-03 missed stale entry '{needle}': {e_bad}")
+            if not any(needle in x and "T-GATE-03" in x for x in e_bad):
+                failures.append(f"self-test T-GATE-03 missed stale entry '{needle}': {e_bad}")
 
-    # Case 17: T-DE-04 export-oss.sh path sync & 780-800 high-water mark stats
+    # Case 17: T-export-oss.sh path sync & 780-800 high-water mark stats
     with tempfile.TemporaryDirectory() as raw_td:
         td = Path(raw_td)
         _write(td, "src/ok.c", (banner + "int x;\n" * 785).encode())
@@ -674,10 +674,10 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         e_ok = []
         check_export_oss_sync(td, e_ok)
         if e_ok:
-            failures.append(f"self-test T-DE-04 false positive: {e_ok}")
+            failures.append(f"self-test T-GATE-04 false positive: {e_ok}")
         hwm = collect_high_water_files(td)
         if len(hwm) != 1 or hwm[0][1] != "src/ok.c":
-            failures.append(f"self-test T-DE-04 high-water stats mismatch: {hwm}")
+            failures.append(f"self-test T-GATE-04 high-water stats mismatch: {hwm}")
 
         _write(
             td,
@@ -689,22 +689,22 @@ def run_self_tests(repo_root: Path, check_repo_fn=None) -> list:
         e_bad = []
         check_export_oss_sync(td, e_bad)
         for needle in ("src/deleted_file.c", "missing_dir", "FROZEN_SHARED_UI patch target"):
-            if not any(needle in x and "T-DE-04" in x for x in e_bad):
-                failures.append(f"self-test T-DE-04 missed '{needle}': {e_bad}")
+            if not any(needle in x and "T-GATE-04" in x for x in e_bad):
+                failures.append(f"self-test T-GATE-04 missed '{needle}': {e_bad}")
 
         _write(td, "ipad/LICENSE", b"GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n")
         _write(td, "NOTICE", b"GNU General Public License\nlibssh2 1.11.1\n")
         e_dl_ok = []
         check_dual_license(td, e_dl_ok)
         if e_dl_ok:
-            failures.append(f"self-test T-DE-04 check_dual_license false positive: {e_dl_ok}")
+            failures.append(f"self-test T-GATE-04 check_dual_license false positive: {e_dl_ok}")
         (td / "ipad" / "LICENSE").unlink()
         _write(td, "NOTICE", b"Apache License 2.0 only\n")
         e_dl_bad = []
         check_dual_license(td, e_dl_bad)
         for needle in ("ipad/LICENSE missing", "NOTICE missing GPL-3.0"):
-            if not any(needle in x and "T-DE-04" in x for x in e_dl_bad):
-                failures.append(f"self-test T-DE-04 check_dual_license missed '{needle}': {e_dl_bad}")
+            if not any(needle in x and "T-GATE-04" in x for x in e_dl_bad):
+                failures.append(f"self-test T-GATE-04 check_dual_license missed '{needle}': {e_dl_bad}")
 
     # Case 18: T-LIN-L0-01 Linux header isolation (src/ only; shell/linux/ allowed GTK/WebKit/GIO)
     with tempfile.TemporaryDirectory() as raw_td:

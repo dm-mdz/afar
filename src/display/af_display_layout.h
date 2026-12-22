@@ -3,7 +3,7 @@
  * @file    af_display_layout.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   服务层 af_display（ModID 17）双屏并存、逻辑屏归并、几何归一化与布局管理契约（AF-002）。
+ * @brief   服务层 af_display（ModID 17）双屏并存、逻辑屏归并、几何归一化与布局管理契约。
  ******************************************************************************
  */
 #ifndef AF_DISPLAY_LAYOUT_H

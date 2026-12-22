@@ -14,6 +14,7 @@
 
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
+#import "AFStreamMicPolicy.h"
 #import "AFStreamTypes.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -35,6 +36,9 @@ typedef NS_ENUM(NSInteger, AFHudVisualState) {
 - (BOOL)hudControllerIsShortcutBarUserVisible:(AFStreamHudController *)controller;
 - (BOOL)hudControllerUserWantsAudioDown:(AFStreamHudController *)controller;
 - (BOOL)hudControllerUserWantsAudioUp:(AFStreamHudController *)controller;
+- (AFStreamMicUserMode)hudControllerMicUserMode:(AFStreamHudController *)controller;
+- (AFStreamMicCaptureMode)hudControllerEffectiveMicCaptureMode:(AFStreamHudController *)controller;
+- (BOOL)hudControllerEffectiveRouteIsBuiltInAcoustic:(AFStreamHudController *)controller;
 - (void)hudController:(AFStreamHudController *)controller
     didChangeHudState:(AFHudVisualState)newState
              animated:(BOOL)animated;
@@ -45,6 +49,7 @@ typedef NS_ENUM(NSInteger, AFHudVisualState) {
 - (void)hudControllerDidTapExit:(AFStreamHudController *)controller;
 - (void)hudController:(AFStreamHudController *)controller setAudioDownEnabled:(BOOL)enabled;
 - (void)hudController:(AFStreamHudController *)controller setMicUplinkEnabled:(BOOL)enabled;
+- (void)hudController:(AFStreamHudController *)controller setMicUserMode:(AFStreamMicUserMode)mode;
 - (void)hudControllerWillPresentAudioOverlay:(AFStreamHudController *)controller;
 - (void)hudControllerDidDismissAudioOverlay:(AFStreamHudController *)controller animated:(BOOL)animated;
 @end

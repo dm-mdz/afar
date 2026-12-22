@@ -3,7 +3,7 @@
  * @file    af_plat_bt.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   macOS 经典蓝牙 IOBluetooth 列表、连断与配对封装（DD-01/04）。
+ * @brief   macOS 经典蓝牙 IOBluetooth 列表、连断与配对封装（04）。
  ******************************************************************************
  */
 

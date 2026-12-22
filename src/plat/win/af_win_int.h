@@ -66,7 +66,7 @@ typedef struct af_win_wgc_ctx af_win_wgc_ctx_st;
 typedef struct af_win_ayuv_ctx af_win_ayuv_ctx_st;
 typedef struct af_win_cap_worker af_win_cap_worker_st;
 
-/* AF-047 Windows 抓屏与桌面切换纯 C 状态机契约 */
+/* Windows 抓屏与桌面切换纯 C 状态机契约 */
 typedef enum af_win_cap_event
 {
   AF_CAP_EV_NONE = 0,
@@ -452,7 +452,7 @@ bool_t af_win_stream_eval_cursor_step(dm_io af_win_pipe_st *pstP, dm_in int32 i3
                                       dm_out uint32 *pu32CurFlags);
 bool_t af_win_stream_poll_cursor_now(dm_io af_win_pipe_st *pstP);
 
-/* AF-016 Windows 音频格式转换、重采样、分帧与 QPC 时钟对齐（均 <= 5 参） */
+/* Windows 音频格式转换、重采样、分帧与 QPC 时钟对齐（均 <= 5 参） */
 #define AF_WIN_AUD_MAX_FRAME 960u
 #define AF_WIN_AUD_OUT_CH    2u
 
@@ -513,7 +513,7 @@ void af_win_aud_fill_wfx(dm_out void *pvWfx, dm_in uint32 u32Rate, dm_in bool_t 
 bool_t af_win_aud_parse_wfx(dm_in const void *pvWfx, dm_out af_win_aud_src_fmt_st *pstSrc);
 int af_win_audio_last_mode(void);
 
-/* AF-013 V2 Windows AfarVDD 虚拟屏与 CCD 多屏排列内部协作接口（均 <= 5 参） */
+/* V2 Windows AfarVDD 虚拟屏与 CCD 多屏排列内部协作接口（均 <= 5 参） */
 typedef struct af_win_ccd_plan
 {
   DISPLAYCONFIG_PATH_INFO *pastPaths;
@@ -537,7 +537,7 @@ int af_win_ccd_transform_layout(dm_io af_win_ccd_plan_st *pstPlan,
 void af_win_vdd_set_pipe_name_for_test(dm_in const wchar_t *pwcPipeName);
 void af_win_vdd_reset_cache_for_test(void);
 
-/* AF-040/043 Windows 原生多点触控透传测试钩子与状态管理（均 <= 5 参） */
+/* /043 Windows 原生多点触控透传测试钩子与状态管理（均 <= 5 参） */
 typedef BOOL (*af_win_touch_inject_hook_fn)(dm_in const POINTER_TYPE_INFO *pstInfo,
                                             dm_in UINT32 u32Cnt);
 typedef bool_t (*af_win_touch_avail_hook_fn)(void);
@@ -552,7 +552,7 @@ void af_win_touch_reset_state(void);
 uint32 af_win_touch_active_count(void);
 void af_win_touch_diag_get(dm_out af_plat_input_diag_st *pstOut);
 
-/* AF-064 / AF-091 Windows 剪贴板 PNG 内存解码为 24bpp BI_RGB CF_DIB（均 <= 5 参） */
+/* Windows 剪贴板 PNG 内存解码为 24bpp BI_RGB CF_DIB（均 <= 5 参） */
 int af_win_clip_png_to_dib(dm_in const uint8 *pu8Png, dm_in uint32 u32Len,
                            dm_out uint8 **ppu8Dib, dm_out uint32 *pu32DibLen);
 

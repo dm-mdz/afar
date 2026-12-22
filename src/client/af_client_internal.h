@@ -1,6 +1,6 @@
 /**
  * @file    af_client_internal.h
- * @brief   libaf_client 内部共享状态、结构体与跨子模块契约（供 W1-A/B/C/D 零冲突并行开发）。
+ * @brief   libaf_client 内部共享状态、结构体与跨子模块契约（供 零冲突并行开发）。
  *          SPDX-License-Identifier: Apache-2.0
  */
 #ifndef AF_CLIENT_INTERNAL_H
@@ -319,7 +319,7 @@ void af_cli_switch_handle_aud_ctl(dm_in uint64 u64Gen, dm_in uint8 u8Op, dm_in u
 void af_cli_switch_handle_aud_dev_lost(dm_in bool_t bOutputLost, dm_in bool_t bMicLost);
 void af_cli_switch_handle_power(dm_in bool_t bWillSleep);
 
-/* ---- 9. pair / cards 模块内部契约（W1-B：af_client_pair.c / af_client_cards.c） ---- */
+/* ---- 9. pair / cards 模块内部契约（af_client_pair.c / af_client_cards.c） ---- */
 int af_cli_pair_exec(dm_in const char *pcAddr, dm_in const char *pcCode,
                      dm_out af_cli_dev_st *pstOutDev, dm_out char *pcErrCode,
                      dm_in size_t uErrCap);
@@ -349,7 +349,7 @@ bool_t af_cli_cards_cache_get(dm_in const char *pcId, dm_out char *pcStateOut,
 void af_cli_cards_cache_evict(dm_in const char *pcId);
 void af_cli_cards_cache_clear(void);
 
-/* ---- 10. direct / in_tx 模块内部契约（W1-C：af_client_direct.c / af_client_in_tx.c） ---- */
+/* ---- 10. direct / in_tx 模块内部契约（af_client_direct.c / af_client_in_tx.c） ---- */
 int af_cli_direct_start(dm_in const char *pcDevId, dm_in const char *pcArgsJson,
                         dm_in uint64 u64ReqId);
 void af_cli_direct_stop(dm_in af_cli_end_reason_et eReason, dm_in const char *pcMsg);
@@ -378,7 +378,7 @@ void af_cli_in_send_release_all(dm_in uint32 u32Repeat);
 int af_cli_in_send_text_chunks(dm_in const char *pcUtf8, dm_in uint32 u32Len);
 void af_cli_in_req_idr(void);
 
-/* ---- 11. vid_rx / aud 模块内部契约（W1-D：af_client_vid_rx.c / af_client_aud.c） ---- */
+/* ---- 11. vid_rx / aud 模块内部契约（af_client_vid_rx.c / af_client_aud.c） ---- */
 int af_cli_vid_start(dm_in const af_cli_sess_st *pstSess);
 void af_cli_vid_stop(void);
 void af_cli_vid_req_idr(void);
@@ -389,6 +389,11 @@ void af_cli_aud_stop(void);
 int af_cli_aud_set_state(dm_in bool_t bDownOn, dm_in bool_t bUpOn);
 int af_cli_aud_push_mic(dm_in const af_cli_aud_pcm_st *pstPcm);
 int af_cli_aud_rx_wire_feed(dm_in const uint8 *pu8Wire, dm_in size_t uLen);
+#ifdef AF_CLIENT_TEST_HOOKS
+typedef void (*af_cli_aud_tx_hook_fn)(dm_in const uint8 *pu8Opus, dm_in size_t uOpusLen);
+void af_cli_aud_test_set_tx_hook(dm_in af_cli_aud_tx_hook_fn pfHook,
+                                 dm_in bool_t bBypassLoopbackGuard);
+#endif
 
 #ifdef __cplusplus
 }

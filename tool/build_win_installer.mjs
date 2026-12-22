@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Build Afar Windows NSIS installer (modeled after BotFlow_C/tool/build_win_installer.mjs).
+ * Build Afar Windows NSIS installer with atomic transaction and manifest verification.
  *
  * Usage:
  *   node tool/build_win_installer.mjs [--dry-run] [--trace] [--exe <path>] [--vdd-dir <path>] [--version <ver>]

@@ -3,7 +3,7 @@
  * @file    af_shell_arrange.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   macOS 独立 540×500 屏幕排列轻窗口 NSWindow + WKWebView 实现（AF-002）。
+ * @brief   macOS 独立 540×500 屏幕排列轻窗口 NSWindow + WKWebView 实现。
  ******************************************************************************
  */
 

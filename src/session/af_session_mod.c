@@ -3,7 +3,7 @@
  * @file    af_session_mod.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   af_session DM 模块（ModID 22）：CLI RPC、菜单 9 动作、事件联动、重启与 pfDrain（DD-05 §1）。
+ * @brief   af_session DM 模块（ModID 22）：CLI RPC、菜单 9 动作、事件联动、重启与 pfDrain。
  ******************************************************************************
  */
 

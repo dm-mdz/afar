@@ -1,4 +1,4 @@
-; Afar Windows release installer (NSIS MUI2, BotFlow-aligned design & atomic transaction).
+; Afar Windows release installer (NSIS MUI2, atomic transaction).
 Unicode True
 ManifestDPIAware true
 SetCompressor /SOLID lzma

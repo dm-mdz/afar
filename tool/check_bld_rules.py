@@ -131,7 +131,7 @@ _NON_FN_KW = frozenset((
 MAX_NESTING_DEPTH = 4
 MAX_FUNC_PARAMS = 5
 
-# Frozen legacy multi-param functions in src/ (DD v2.1 §8 — ratchet-only at 6, never add!)
+# Frozen legacy multi-param functions in src/ (ratchet-only at 6, never add!)
 LEGACY_MULTI_PARAM_FUNCS = frozenset({
     "af_plat_vd_create",
     "af_plat_run_cmd_cancellable",

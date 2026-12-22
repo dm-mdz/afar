@@ -3,7 +3,7 @@
  * @file    af_win_wnd_gfx.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-031 Windows GDI+ 抗锯齿矢量原语、配色表与 ClearType 文本绘制内部契约。
+ * @brief   Windows GDI+ 抗锯齿矢量原语、配色表与 ClearType 文本绘制内部契约。
  ******************************************************************************
  */
 #ifndef AF_WIN_WND_GFX_H
@@ -11,7 +11,7 @@
 
 #include "af_win_wnd_ui.h"
 
-/* 色彩表（严格对齐 AF-031 原型：纯白底 + 墨黑描边 + 主题黄点缀） */
+/* 色彩表（严格原型：纯白底 + 墨黑描边 + 主题黄点缀） */
 #define AF_C_WHITE     0xFFFFFFFFu
 #define AF_C_HDR_BG    0xFFFCFCFBu
 #define AF_C_INK       0xFF111111u

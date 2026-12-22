@@ -468,6 +468,9 @@ static void af_set_idle_timer(uintptr_t ownerToken, BOOL claim) {
 - (BOOL)hudControllerIsShortcutBarUserVisible:(AFStreamHudController *)c { (void)c; return self.shortcutBarController.userVisible; }
 - (BOOL)hudControllerUserWantsAudioDown:(AFStreamHudController *)c { (void)c; return self.audioCoordinator.userWantsAudioDown; }
 - (BOOL)hudControllerUserWantsAudioUp:(AFStreamHudController *)c { (void)c; return self.audioCoordinator.userWantsAudioUp; }
+- (AFStreamMicUserMode)hudControllerMicUserMode:(AFStreamHudController *)c { (void)c; return self.audioCoordinator.micUserMode; }
+- (AFStreamMicCaptureMode)hudControllerEffectiveMicCaptureMode:(AFStreamHudController *)c { (void)c; return self.audioCoordinator.effectiveMicCaptureMode; }
+- (BOOL)hudControllerEffectiveRouteIsBuiltInAcoustic:(AFStreamHudController *)c { (void)c; return self.audioCoordinator.effectiveRouteIsBuiltInAcoustic; }
 - (void)hudController:(AFStreamHudController *)c didChangeHudState:(AFHudVisualState)st animated:(BOOL)anim {
   (void)c; self.hudRestoreTapRecognizer.enabled = (st == AFHudStateHidden);
   [self.shortcutBarController updateVisibilityAnimated:anim];
@@ -501,6 +504,7 @@ static void af_set_idle_timer(uintptr_t ownerToken, BOOL claim) {
 }
 - (void)hudController:(AFStreamHudController *)c setAudioDownEnabled:(BOOL)en { (void)c; [self.audioCoordinator applyComputerAudioDownEnabled:en]; }
 - (void)hudController:(AFStreamHudController *)c setMicUplinkEnabled:(BOOL)en { (void)c; [self.audioCoordinator applyMicUplinkUserEnabled:en]; }
+- (void)hudController:(AFStreamHudController *)c setMicUserMode:(AFStreamMicUserMode)m { (void)c; [self.audioCoordinator applyMicUserMode:m]; }
 - (void)hudControllerWillPresentAudioOverlay:(AFStreamHudController *)c {
   (void)c; [self.switchPopoverController dismissAllAnimated:NO]; [self.input dismissSoftKeyboard];
   [self.shortcutBarController updateVisibilityAnimated:NO];

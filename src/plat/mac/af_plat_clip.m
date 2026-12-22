@@ -3,7 +3,7 @@
  * @file    af_plat_clip.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-064 macOS 剪贴板 PNG 立即解码校验（ImageIO）与线程安全 Pasteboard C API 写入。
+ * @brief   macOS 剪贴板 PNG 立即解码校验（ImageIO）与线程安全 Pasteboard C API 写入。
  ******************************************************************************
  */
 

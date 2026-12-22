@@ -3,7 +3,7 @@
  * @file    af_shell_win.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   macOS 原生设置向导窗口 NSWindow + WKWebView 壳契约（DD-05 §3）。
+ * @brief   macOS 原生设置向导窗口 NSWindow + WKWebView 壳契约。
  ******************************************************************************
  */
 #ifndef AF_SHELL_WIN_H

@@ -3,7 +3,7 @@
  * @file    af_priv_vd.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   macOS 私有 CGVirtualDisplay 与 CGS 显示模式回退隔离实现（DD-01/03）。
+ * @brief   macOS 私有 CGVirtualDisplay 与 CGS 显示模式回退隔离实现（03）。
  ******************************************************************************
  */
 

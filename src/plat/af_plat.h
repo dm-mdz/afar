@@ -3,7 +3,7 @@
  * @file    af_plat.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   基础层 macOS 平台纯 C 隔离接口（DD-01 §2.1）。
+ * @brief   基础层 macOS 平台纯 C 隔离接口。
  ******************************************************************************
  */
 #ifndef AF_PLAT_H
@@ -48,7 +48,7 @@ typedef struct af_disp_info
   uint32 u32MirrorOf;
   af_disp_mode_st stCur;
   bool_t bHasCur;
-  /* AF-002 新增：全零初始化保持与既有 mock 100% 兼容 */
+  /* 新增：全零初始化保持与既有 mock 100% 兼容 */
   int32 i32X;
   int32 i32Y;
   uint32 u32BoundW;
@@ -192,7 +192,7 @@ void af_plat_webview_force_close(dm_io void *pvWebView);
 extern _Atomic bool_t g_bAfQuitting;
 extern _Atomic bool_t g_bAfQuitRequested;
 
-/* 8. v0.6 直连串流、实时注入、权限与安全输入平台原语（DD v2.1 §6，全部 <= 5 参） */
+/* 8. v0.6 直连串流、实时注入、权限与安全输入平台原语（全部 <= 5 参） */
 typedef struct af_rect_f
 {
   double dX;
@@ -306,7 +306,7 @@ void af_plat_inject_unicode(dm_in const uint16 *pu16Units, dm_in size_t uCount);
 void af_plat_inject_flags(dm_in uint64 u64Flags);
 int af_plat_hid_to_vk(dm_in uint16 u16HidUsage);
 
-/* 9. 跨平台宿主能力与基础 OS 原语（AF-013 新增，均 <= 5 参） */
+/* 9. 跨平台宿主能力与基础 OS 原语（新增，均 <= 5 参） */
 typedef struct af_plat_env_info
 {
   bool_t bAgent;
@@ -362,7 +362,7 @@ void af_plat_set_ui_hooks(dm_in const af_plat_ui_hooks_st *pstHooks);
 void af_plat_drain_main_queue(void);
 void af_plat_notify_disp_changed(void);
 
-/* 10. AF-016 系统音频采集与热插拔监听平台原语（均 <= 2 参） */
+/* 10. 系统音频采集与热插拔监听平台原语（均 <= 2 参） */
 typedef enum af_plat_aud_ev
 {
   AF_PLAT_AUD_EV_DISCONTINUITY = 1,
@@ -398,12 +398,12 @@ void af_plat_audio_stop(void);
 int af_plat_audio_watch_start(dm_in af_plat_aud_ev_cb pfOnEv, dm_io void *pvUser);
 void af_plat_audio_watch_stop(void);
 
-/* 11. AF-064 跨平台剪贴板写入 PNG 图片（均 <= 5 参） */
+/* 11. 跨平台剪贴板写入 PNG 图片（均 <= 5 参） */
 typedef int (*af_plat_clip_png_fn)(dm_in const uint8 *pu8Png, dm_in uint32 u32Len);
 void af_plat_set_clip_hook(dm_in af_plat_clip_png_fn pfFn);
 int af_plat_clipboard_set_png(dm_in const uint8 *pu8Png, dm_in uint32 u32Len);
 
-/* 12. AF-094 跨平台输入/视频只读诊断快照与 L3 追踪契约（均 <= 2 参，零敏感凭据） */
+/* 12. 跨平台输入/视频只读诊断快照与 L3 追踪契约（均 <= 2 参，零敏感凭据） */
 typedef struct af_plat_input_diag
 {
   uint64 u64MouseEv;     /* 鼠标移动/按下/抬起/拖动总注入次数 */

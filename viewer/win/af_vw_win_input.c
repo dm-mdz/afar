@@ -47,7 +47,7 @@ static const CLSID kAfClsidPngEnc = {
 
 typedef struct af__win_hid_entry { uint8 u8Hid, u8Vk, u8Ext; } af__win_hid_entry_st;
 
-/* 完整 117 键 Windows (VK, Ext) -> USB HID Page 0x07 查表（严格对齐 LLD-03 §5.1） */
+/* 完整 117 键 Windows (VK, Ext) -> USB HID Page 0x07 查表（严格） */
 static const af__win_hid_entry_st k_astWinHid[] = {
     {0x04u, 0x41u, 0u}, {0x05u, 0x42u, 0u}, {0x06u, 0x43u, 0u}, {0x07u, 0x44u, 0u}, {0x08u, 0x45u, 0u}, {0x09u, 0x46u, 0u},
     {0x0Au, 0x47u, 0u}, {0x0Bu, 0x48u, 0u}, {0x0Cu, 0x49u, 0u}, {0x0Du, 0x4Au, 0u}, {0x0Eu, 0x4Bu, 0u}, {0x0Fu, 0x4Cu, 0u},

@@ -3,7 +3,7 @@
  * @file    af_session.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   业务层 af_session（ModID 22）公共契约、菜单回调装配与 Front 状态机接口（DD-05 §1）。
+ * @brief   业务层 af_session（ModID 22）公共契约、菜单回调装配与 Front 状态机接口。
  ******************************************************************************
  */
 #ifndef AF_SESSION_H

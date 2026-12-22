@@ -2,8 +2,8 @@
  ******************************************************************************
  * @file    AFStreamMicCapture.m
  * @author  Afar_C
- * @version 1.2.0
- * @brief   iPad 端单 VoiceProcessingIO 全双工（采麦上行 + Bus 0 下行播放，回退 RemoteIO 采麦）实现。
+ * @version 2.0.0
+ * @brief   iPad 端按需双单元（RemoteIO 原声 / VPIO EnableAGC=0）采麦与纯 CELT 上行编码实现（V2）。
  ******************************************************************************
  */
 
@@ -17,7 +17,6 @@
 #include "af_aud_udp.h"
 #include <opus.h>
 
-#include <math.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -30,16 +29,6 @@ static const uint32_t kAFMicRenderBufFrames = 4096u;
 static const uint32_t kAFMicRingCap = 16384u;
 static const uint32_t kAFMicRingMask = 16383u;
 static const opus_int32 kAFMicOpusBitrate = 64000;
-
-/* Unity-gain mic cleanup DSP constants (48kHz mono, 20ms frame). */
-static const float kAFDspHpfAlpha = 0.9896365f;       /* 80Hz 1st-order HPF @ 48kHz */
-static const float kAFDspLimitThresh = 0.90f;         /* Soft limiter knee start (unity below) */
-static const float kAFDspLimitHeadroom = 0.08f;       /* Soft knee into 0.98 ceiling */
-
-typedef struct af_mic_dsp {
-  float hpfPrevX;
-  float hpfPrevY;
-} af_mic_dsp_t;
 
 typedef struct af_mic_rt_ctx {
   AudioComponentInstance unit;
@@ -56,51 +45,6 @@ typedef struct af_mic_rt_ctx {
   int16_t stereoTmpBuf[4096 * 2];
   int16_t ring[16384];
 } af_mic_rt_ctx_t;
-
-static void af_mic_dsp_reset(af_mic_dsp_t *dsp) {
-  dsp->hpfPrevX = 0.0f;
-  dsp->hpfPrevY = 0.0f;
-}
-
-static inline float af_mic_soft_limit(float v) {
-  if (!isfinite(v)) {
-    return 0.0f;
-  }
-  float av = fabsf(v);
-  if (av <= kAFDspLimitThresh) {
-    return v;
-  }
-  float excess = (av - kAFDspLimitThresh) / kAFDspLimitHeadroom;
-  float shaped = kAFDspLimitThresh + kAFDspLimitHeadroom * tanhf(excess);
-  return (v < 0.0f) ? -shaped : shaped;
-}
-
-static void af_mic_dsp_process_frame(af_mic_dsp_t *dsp, int16_t *pcm, uint32_t count) {
-  if (dsp == NULL || pcm == NULL || count == 0u || count > kAFMicFrameSamples) {
-    return;
-  }
-  float prevX = dsp->hpfPrevX;
-  float prevY = dsp->hpfPrevY;
-
-  /* 80Hz 1st-order HPF + unity-gain smooth tanh soft limiter (no manual AGC noise boost). */
-  for (uint32_t i = 0u; i < count; i++) {
-    float x = (float)pcm[i] * (1.0f / 32768.0f);
-    float y = kAFDspHpfAlpha * (prevY + x - prevX);
-    prevX = x;
-    prevY = y;
-
-    float limited = af_mic_soft_limit(y);
-    float scaled = limited * 32767.0f;
-    if (scaled > 32767.0f) {
-      scaled = 32767.0f;
-    } else if (scaled < -32768.0f) {
-      scaled = -32768.0f;
-    }
-    pcm[i] = (int16_t)lrintf(scaled);
-  }
-  dsp->hpfPrevX = prevX;
-  dsp->hpfPrevY = prevY;
-}
 
 static void af_mic_ring_reset(af_mic_rt_ctx_t *ctx) {
   atomic_store_explicit(&ctx->overflowed, false, memory_order_relaxed);
@@ -177,8 +121,9 @@ static OSStatus af_mic_input_cb(void *inRefCon,
 
 static OpusEncoder *af_mic_create_opus_encoder(void) {
   int opusErr = OPUS_OK;
+  /* V2: unified pure-CELT fullband passthrough (zero VoIP hp_cutoff / SILK lock). */
   OpusEncoder *enc = opus_encoder_create((opus_int32)kAFMicSampleRate, 1,
-                                         OPUS_APPLICATION_VOIP, &opusErr);
+                                         OPUS_APPLICATION_AUDIO, &opusErr);
   if (enc == NULL || opusErr != OPUS_OK) {
     if (enc != NULL) {
       opus_encoder_destroy(enc);
@@ -186,11 +131,12 @@ static OpusEncoder *af_mic_create_opus_encoder(void) {
     return NULL;
   }
   (void)opus_encoder_ctl(enc, OPUS_SET_BITRATE(kAFMicOpusBitrate));
-  (void)opus_encoder_ctl(enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
+  (void)opus_encoder_ctl(enc, OPUS_SET_SIGNAL(OPUS_AUTO));
   (void)opus_encoder_ctl(enc, OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND));
   (void)opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY(8));
-  (void)opus_encoder_ctl(enc, OPUS_SET_INBAND_FEC(1));
-  (void)opus_encoder_ctl(enc, OPUS_SET_PACKET_LOSS_PERC(10));
+  (void)opus_encoder_ctl(enc, OPUS_SET_DTX(0));
+  (void)opus_encoder_ctl(enc, OPUS_SET_INBAND_FEC(0));
+  (void)opus_encoder_ctl(enc, OPUS_SET_PACKET_LOSS_PERC(0));
   return enc;
 }
 
@@ -290,7 +236,7 @@ static AudioStreamBasicDescription af_mic_pcm_s16_asbd(uint32_t channels) {
   return asbd;
 }
 
-static void af_mic_configure_vpio_properties(AudioComponentInstance unit) {
+static void af_mic_configure_vpio_properties(AudioComponentInstance unit, BOOL enableAgc) {
   UInt32 bypass = 0u;
   OSStatus st = AudioUnitSetProperty(unit, kAUVoiceIOProperty_BypassVoiceProcessing,
                                      kAudioUnitScope_Global, 0u, &bypass, sizeof(bypass));
@@ -298,14 +244,15 @@ static void af_mic_configure_vpio_properties(AudioComponentInstance unit) {
     NSLog(@"[AFStreamMicCapture] VPIO BypassVoiceProcessing=0 warn err=%d", (int)st);
   }
 
-  UInt32 enableAgc = 1u;
+  /* V2: EnableAGC=0 for both VpioSpeakerAec and VpioVoiceDenoise (prevent noise pumping). */
+  UInt32 agcVal = enableAgc ? 1u : 0u;
   st = AudioUnitSetProperty(unit, kAUVoiceIOProperty_VoiceProcessingEnableAGC,
-                            kAudioUnitScope_Global, 0u, &enableAgc, sizeof(enableAgc));
+                            kAudioUnitScope_Global, 0u, &agcVal, sizeof(agcVal));
   if (st != noErr) {
-    NSLog(@"[AFStreamMicCapture] VPIO EnableAGC=1 warn err=%d", (int)st);
+    NSLog(@"[AFStreamMicCapture] VPIO EnableAGC=%u warn err=%d", (unsigned int)agcVal, (int)st);
   }
 
-  /* Note: kAUVoiceIOProperty_MuteOutput mutes the processed microphone uplink (0 = unmuted).
+  /* kAUVoiceIOProperty_MuteOutput mutes the processed uplink (0 = unmuted).
    * Bus 0 downlink playback/silence is controlled atomically inside af_mic_output_cb. */
   UInt32 muteUplink = 0u;
   st = AudioUnitSetProperty(unit, kAUVoiceIOProperty_MuteOutput,
@@ -327,9 +274,9 @@ static void af_mic_configure_vpio_properties(AudioComponentInstance unit) {
   }
 }
 
-static OSStatus af_mic_configure_vpio_bus0(AudioComponentInstance unit,
-                                           af_mic_rt_ctx_t *ctx,
-                                           bool preferStereo) {
+static OSStatus af_mic_configure_bus0(AudioComponentInstance unit,
+                                      af_mic_rt_ctx_t *ctx,
+                                      bool preferStereo) {
   OSStatus st = kAudio_ParamError;
   if (preferStereo) {
     AudioStreamBasicDescription stereoAsbd = af_mic_pcm_s16_asbd(2u);
@@ -360,16 +307,18 @@ static OSStatus af_mic_configure_vpio_bus0(AudioComponentInstance unit,
 
 static OSStatus af_mic_configure_io_unit(AudioComponentInstance unit,
                                          af_mic_rt_ctx_t *ctx,
-                                         bool useVoiceProcessing,
+                                         AFStreamMicCaptureMode unitMode,
                                          bool preferStereoBus0) {
+  bool useVpio = AFMicCaptureModeUsesVpio(unitMode) ? true : false;
+  bool enableBus0 = AFMicCaptureModeHandlesBus0(unitMode) ? true : false;
+
   UInt32 enableIn = 1u;
   OSStatus st = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO,
                                      kAudioUnitScope_Input, 1u, &enableIn, sizeof(enableIn));
   if (st != noErr) {
     return st;
   }
-  /* VPIO drives Bus 0 downlink playback directly for full-duplex AEC without OtherAudio ducking. */
-  UInt32 enableOut = useVoiceProcessing ? 1u : 0u;
+  UInt32 enableOut = enableBus0 ? 1u : 0u;
   st = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO,
                             kAudioUnitScope_Output, 0u, &enableOut, sizeof(enableOut));
   if (st != noErr) {
@@ -381,8 +330,8 @@ static OSStatus af_mic_configure_io_unit(AudioComponentInstance unit,
   if (st != noErr) {
     return st;
   }
-  if (useVoiceProcessing) {
-    st = af_mic_configure_vpio_bus0(unit, ctx, preferStereoBus0);
+  if (enableBus0) {
+    st = af_mic_configure_bus0(unit, ctx, preferStereoBus0);
     if (st != noErr) {
       return st;
     }
@@ -400,52 +349,41 @@ static OSStatus af_mic_configure_io_unit(AudioComponentInstance unit,
   cb.inputProcRefCon = ctx;
   st = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_SetInputCallback,
                             kAudioUnitScope_Global, 0u, &cb, sizeof(cb));
-  if (st == noErr && useVoiceProcessing) {
-    af_mic_configure_vpio_properties(unit);
+  if (st == noErr && useVpio) {
+    af_mic_configure_vpio_properties(unit, AFMicCaptureModeEnablesVpioAgc(unitMode));
   }
   return st;
 }
 
 static AudioComponentInstance af_mic_create_io_unit(af_mic_rt_ctx_t *ctx,
-                                                    bool useVoiceProcessing,
+                                                    AFStreamMicCaptureMode unitMode,
                                                     bool preferStereoBus0,
                                                     OSStatus *outErr) {
+  bool useVpio = AFMicCaptureModeUsesVpio(unitMode) ? true : false;
   AudioComponentDescription desc;
   memset(&desc, 0, sizeof(desc));
   desc.componentType = kAudioUnitType_Output;
-  desc.componentSubType = useVoiceProcessing
+  desc.componentSubType = useVpio
       ? kAudioUnitSubType_VoiceProcessingIO
       : kAudioUnitSubType_RemoteIO;
   desc.componentManufacturer = kAudioUnitManufacturer_Apple;
 
   AudioComponent comp = AudioComponentFindNext(NULL, &desc);
-  if (comp == NULL) {
-    if (outErr != NULL) {
-      *outErr = kAudio_ParamError;
-    }
-    return NULL;
-  }
   AudioComponentInstance unit = NULL;
-  OSStatus st = AudioComponentInstanceNew(comp, &unit);
-  if (st != noErr || unit == NULL) {
-    if (outErr != NULL) {
-      *outErr = st;
+  OSStatus st = (comp != NULL) ? AudioComponentInstanceNew(comp, &unit) : kAudio_ParamError;
+  if (st == noErr && unit != NULL) {
+    st = af_mic_configure_io_unit(unit, ctx, unitMode, preferStereoBus0);
+    if (st == noErr) {
+      st = AudioUnitInitialize(unit);
     }
-    return NULL;
-  }
-  st = af_mic_configure_io_unit(unit, ctx, useVoiceProcessing, preferStereoBus0);
-  if (st == noErr) {
-    st = AudioUnitInitialize(unit);
-  }
-  if (st != noErr) {
-    (void)AudioComponentInstanceDispose(unit);
-    if (outErr != NULL) {
-      *outErr = st;
+    if (st != noErr) {
+      ctx->bus0Channels = 0u;
+      (void)AudioComponentInstanceDispose(unit);
+      unit = NULL;
     }
-    return NULL;
   }
   if (outErr != NULL) {
-    *outErr = noErr;
+    *outErr = st;
   }
   return unit;
 }
@@ -467,11 +405,13 @@ static void af_mic_dispose_io_unit(AudioComponentInstance unit, BOOL initialized
   af_mic_rt_ctx_t *_rtCtx;
   AFStreamAudioSync *_downlinkAudioSync;
   BOOL _unitInitialized;
-  BOOL _usingVoiceProcessing;
+  AFStreamMicCaptureMode _requestedMode;
+  AFStreamMicCaptureMode _captureMode;
   BOOL _running;
   BOOL _discontNext;
   OpusEncoder *_encoder;
-  af_mic_dsp_t _dsp;
+  _Atomic uint64_t _framesEncoded;
+  _Atomic uint64_t _discontSent;
   AFStreamMicOpusBlock _opusBlock;
   AFStreamMicPcmBlock _pcmBlock;
 }
@@ -483,6 +423,8 @@ static void af_mic_dispose_io_unit(AudioComponentInstance unit, BOOL initialized
   self = [super init];
   if (self != nil) {
     _micQueue = dispatch_queue_create("com.afar.stream.audio.mic", DISPATCH_QUEUE_SERIAL);
+    atomic_init(&_framesEncoded, 0ULL);
+    atomic_init(&_discontSent, 0ULL);
     _rtCtx = (af_mic_rt_ctx_t *)calloc(1u, sizeof(af_mic_rt_ctx_t));
     if (_rtCtx != NULL) {
       atomic_init(&_rtCtx->running, false);
@@ -492,7 +434,8 @@ static void af_mic_dispose_io_unit(AudioComponentInstance unit, BOOL initialized
       atomic_init(&_rtCtx->readPos, 0u);
       atomic_init(&_rtCtx->lastWriteUs, 0ULL);
     }
-    af_mic_dsp_reset(&_dsp);
+    _requestedMode = AFStreamMicModeNone;
+    _captureMode = AFStreamMicModeNone;
   }
   return self;
 }
@@ -509,32 +452,48 @@ static void af_mic_dispose_io_unit(AudioComponentInstance unit, BOOL initialized
   return _running;
 }
 
+- (AFStreamMicCaptureMode)requestedMode {
+  return _requestedMode;
+}
+
+- (AFStreamMicCaptureMode)captureMode {
+  return _captureMode;
+}
+
 - (BOOL)isUsingVoiceProcessing {
-  return _usingVoiceProcessing;
+  return _running && AFMicCaptureModeUsesVpio(_captureMode);
 }
 
 - (BOOL)handlesDownlinkPlayback {
-  return _running && _usingVoiceProcessing;
+  return _running &&
+         AFMicCaptureModeHandlesBus0(_captureMode) &&
+         (_rtCtx != NULL) &&
+         (_rtCtx->bus0Channels > 0u);
 }
 
 - (uint32_t)bus0Channels {
-  return (_rtCtx != NULL && _running && _usingVoiceProcessing) ? _rtCtx->bus0Channels : 0u;
+  return (_rtCtx != NULL && _running && AFMicCaptureModeHandlesBus0(_captureMode))
+      ? _rtCtx->bus0Channels
+      : 0u;
 }
 
 - (void)setDownlinkPlaybackEnabled:(BOOL)enabled {
   if (_rtCtx == NULL) {
     return;
   }
-  bool active = enabled && (_rtCtx->downlinkSync != NULL);
+  bool active = enabled && _running &&
+                AFMicCaptureModeHandlesBus0(_captureMode) &&
+                (_rtCtx->bus0Channels > 0u) &&
+                (_rtCtx->downlinkSync != NULL);
   atomic_store_explicit(&_rtCtx->playbackEnabled, active, memory_order_release);
 }
 
-- (BOOL)tryStartUnitWithVoiceProcessing:(BOOL)useVpio
-                       preferStereoBus0:(BOOL)preferStereoBus0
-                                 outErr:(OSStatus *)outErr {
+- (BOOL)tryStartUnitForMode:(AFStreamMicCaptureMode)unitMode
+           preferStereoBus0:(BOOL)preferStereoBus0
+                     outErr:(OSStatus *)outErr {
   OSStatus err = noErr;
   AudioComponentInstance unit = af_mic_create_io_unit(_rtCtx,
-                                                      useVpio ? true : false,
+                                                      unitMode,
                                                       preferStereoBus0 ? true : false,
                                                       &err);
   if (unit == NULL) {
@@ -552,52 +511,75 @@ static void af_mic_dispose_io_unit(AudioComponentInstance unit, BOOL initialized
     atomic_store_explicit(&_rtCtx->running, false, memory_order_release);
     af_mic_dispose_io_unit(unit, YES);
     _rtCtx->unit = NULL;
+    _rtCtx->bus0Channels = 0u;
     _unitInitialized = NO;
     if (outErr != NULL) {
       *outErr = st;
     }
     return NO;
   }
-  _usingVoiceProcessing = useVpio;
+  _captureMode = unitMode;
   if (outErr != NULL) {
     *outErr = noErr;
   }
   return YES;
 }
 
-- (BOOL)startUnitWithVoiceProcessing:(BOOL)useVpio outErr:(OSStatus *)outErr {
+- (BOOL)startDuplexUnitForMode:(AFStreamMicCaptureMode)unitMode outErr:(OSStatus *)outErr {
   OSStatus err = noErr;
-  if ([self tryStartUnitWithVoiceProcessing:useVpio preferStereoBus0:YES outErr:&err]) {
+  if ([self tryStartUnitForMode:unitMode preferStereoBus0:YES outErr:&err]) {
     if (outErr != NULL) {
       *outErr = noErr;
     }
     return YES;
   }
-  if (useVpio && _rtCtx->bus0Channels == 2u) {
-    NSLog(@"[AFStreamMicCapture] VPIO stereo Bus0 failed err=%d; retrying mono Bus0", (int)err);
-    af_mic_ring_reset(_rtCtx);
-    if ([self tryStartUnitWithVoiceProcessing:YES preferStereoBus0:NO outErr:&err]) {
-      if (outErr != NULL) {
-        *outErr = noErr;
-      }
+  NSLog(@"[AFStreamMicCapture] %s stereo Bus0 failed err=%d; retrying mono Bus0",
+        AFMicCaptureModeCName(unitMode), (int)err);
+  af_mic_ring_reset(_rtCtx);
+  return [self tryStartUnitForMode:unitMode preferStereoBus0:NO outErr:outErr];
+}
+
+- (BOOL)startUnitCascadeForMode:(AFStreamMicCaptureMode)mode outErr:(OSStatus *)outErr {
+  OSStatus err = noErr;
+  if (AFMicCaptureModeUsesVpio(mode)) {
+    if ([self startDuplexUnitForMode:mode outErr:&err]) {
       return YES;
     }
+    NSLog(@"[AFStreamMicCapture] VPIO (%s) failed err=%d; falling back to RemoteIO full-duplex",
+          AFMicCaptureModeCName(mode), (int)err);
+    af_mic_ring_reset(_rtCtx);
+  }
+  if (AFMicCaptureModeHandlesBus0(mode)) {
+    if ([self startDuplexUnitForMode:AFStreamMicModeRawFullDuplex outErr:&err]) {
+      return YES;
+    }
+    NSLog(@"[AFStreamMicCapture] RemoteIO full-duplex failed err=%d; falling back to input-only",
+          (int)err);
+    af_mic_ring_reset(_rtCtx);
+  }
+  if (mode != AFStreamMicModeNone) {
+    atomic_store_explicit(&_rtCtx->playbackEnabled, false, memory_order_release);
+    return [self tryStartUnitForMode:AFStreamMicModeRawInputOnly
+                    preferStereoBus0:NO
+                              outErr:outErr];
   }
   if (outErr != NULL) {
-    *outErr = err;
+    *outErr = kAudio_ParamError;
   }
   return NO;
 }
 
-- (BOOL)startWithOnOpus:(nullable AFStreamMicOpusBlock)onOpus
-                  onPcm:(nullable AFStreamMicPcmBlock)onPcm
-           downlinkSync:(nullable AFStreamAudioSync *)downlinkSync
-        downlinkEnabled:(BOOL)downlinkEnabled {
+- (BOOL)startWithMode:(AFStreamMicCaptureMode)mode
+               onOpus:(nullable AFStreamMicOpusBlock)onOpus
+                onPcm:(nullable AFStreamMicPcmBlock)onPcm
+         downlinkSync:(nullable AFStreamAudioSync *)downlinkSync
+      downlinkEnabled:(BOOL)downlinkEnabled {
   [self stopAndClearCallbacks:NO];
-  if (_rtCtx == NULL) {
+  if (_rtCtx == NULL || mode == AFStreamMicModeNone) {
     return NO;
   }
-  if ([AVAudioApplication sharedInstance].recordPermission != AVAudioApplicationRecordPermissionGranted) {
+  if ([AVAudioApplication sharedInstance].recordPermission !=
+      AVAudioApplicationRecordPermissionGranted) {
     return NO;
   }
   OpusEncoder *enc = af_mic_create_opus_encoder();
@@ -618,59 +600,66 @@ static void af_mic_dispose_io_unit(AudioComponentInstance unit, BOOL initialized
   });
 
   af_mic_ring_reset(_rtCtx);
+  _requestedMode = mode;
+  _captureMode = AFStreamMicModeNone;
   _downlinkAudioSync = downlinkSync;
   _rtCtx->downlinkSync = (downlinkSync != nil) ? downlinkSync.rawSync : NULL;
-  bool enableDown = downlinkEnabled && (_rtCtx->downlinkSync != NULL);
+  bool enableDown = downlinkEnabled && AFMicCaptureModeHandlesBus0(mode) &&
+                    (_rtCtx->downlinkSync != NULL);
   atomic_store_explicit(&_rtCtx->playbackEnabled, enableDown, memory_order_release);
   _rtCtx->signalSource = (__bridge void *)sig;
   _signalSource = sig;
 
   dispatch_sync(_micQueue, ^{
     self->_encoder = enc;
-    af_mic_dsp_reset(&self->_dsp);
     self->_discontNext = YES;
+    atomic_store_explicit(&self->_framesEncoded, 0ULL, memory_order_relaxed);
+    atomic_store_explicit(&self->_discontSent, 0ULL, memory_order_relaxed);
     self->_opusBlock = [onOpus copy];
     self->_pcmBlock = [onPcm copy];
   });
 
   dispatch_resume(sig);
 
-  OSStatus vpioErr = noErr;
-  BOOL started = [self startUnitWithVoiceProcessing:YES outErr:&vpioErr];
-  if (!started) {
-    NSLog(@"[AFStreamMicCapture] VoiceProcessingIO start failed err=%d; falling back to RemoteIO",
-          (int)vpioErr);
-    atomic_store_explicit(&_rtCtx->playbackEnabled, false, memory_order_release);
-    af_mic_ring_reset(_rtCtx);
-    OSStatus rioErr = noErr;
-    started = [self startUnitWithVoiceProcessing:NO outErr:&rioErr];
-    if (!started) {
-      NSLog(@"[AFStreamMicCapture] RemoteIO fallback start failed err=%d", (int)rioErr);
-      [self stopAndClearCallbacks:NO];
-      return NO;
-    }
+  OSStatus startErr = noErr;
+  if (![self startUnitCascadeForMode:mode outErr:&startErr]) {
+    NSLog(@"[AFStreamMicCapture] start failed req=%s err=%d",
+          AFMicCaptureModeCName(mode), (int)startErr);
+    [self stopAndClearCallbacks:NO];
+    return NO;
   }
 
   _running = YES;
+  if (!self.handlesDownlinkPlayback) {
+    atomic_store_explicit(&_rtCtx->playbackEnabled, false, memory_order_release);
+  }
   AVAudioSession *s = [AVAudioSession sharedInstance];
-  BOOL duplexDown = _usingVoiceProcessing &&
-      atomic_load_explicit(&_rtCtx->playbackEnabled, memory_order_acquire) &&
-      (_rtCtx->downlinkSync != NULL);
-  NSLog(@"[AFStreamMicCapture] started vpio=%d duplex_down=%d bus0_ch=%u sr=%.0f ioBuf=%.1fms in=%@ out=%@ bitrate=%d",
-        _usingVoiceProcessing ? 1 : 0,
-        duplexDown ? 1 : 0,
+  const char *unitName = AFMicCaptureModeUsesVpio(_captureMode) ? "vpio" : "remoteio";
+  unsigned int agcFlag = AFMicCaptureModeEnablesVpioAgc(_captureMode) ? 1u : 0u;
+  NSLog(@"[AFStreamMicCapture] started req=%s mode=%s unit=%s bus0_ch=%u agc=%u dsp=raw "
+        @"sr=%.0f ioBuf=%.1fms in=%@ out=%@ sessMode=%@ opts=0x%lx opus=AUDIO/%d",
+        AFMicCaptureModeCName(_requestedMode),
+        AFMicCaptureModeCName(_captureMode),
+        unitName,
         (unsigned int)_rtCtx->bus0Channels,
+        agcFlag,
         s.sampleRate,
         s.IOBufferDuration * 1000.0,
         s.currentRoute.inputs.firstObject.portType ?: @"none",
         s.currentRoute.outputs.firstObject.portType ?: @"none",
+        s.mode,
+        (unsigned long)s.categoryOptions,
         (int)kAFMicOpusBitrate);
   return YES;
 }
 
 - (void)stopAndClearCallbacks:(BOOL)clearCallbacks {
+  BOOL wasRunning = _running;
+  AFStreamMicCaptureMode prevReq = _requestedMode;
+  AFStreamMicCaptureMode prevMode = _captureMode;
   _running = NO;
-  _usingVoiceProcessing = NO;
+  _requestedMode = AFStreamMicModeNone;
+  _captureMode = AFStreamMicModeNone;
   if (_rtCtx != NULL) {
     atomic_store_explicit(&_rtCtx->playbackEnabled, false, memory_order_release);
     atomic_store_explicit(&_rtCtx->running, false, memory_order_release);
@@ -694,7 +683,6 @@ static void af_mic_dispose_io_unit(AudioComponentInstance unit, BOOL initialized
       opus_encoder_destroy(self->_encoder);
       self->_encoder = NULL;
     }
-    af_mic_dsp_reset(&self->_dsp);
     self->_discontNext = NO;
     if (self->_rtCtx != NULL) {
       af_mic_ring_reset(self->_rtCtx);
@@ -704,6 +692,15 @@ static void af_mic_dispose_io_unit(AudioComponentInstance unit, BOOL initialized
       self->_pcmBlock = nil;
     }
   });
+  if (wasRunning) {
+    uint64_t frames = atomic_load_explicit(&_framesEncoded, memory_order_relaxed);
+    uint64_t discont = atomic_load_explicit(&_discontSent, memory_order_relaxed);
+    NSLog(@"[AFStreamMicCapture] stopped req=%s mode=%s frames=%llu discont=%llu",
+          AFMicCaptureModeCName(prevReq),
+          AFMicCaptureModeCName(prevMode),
+          (unsigned long long)frames,
+          (unsigned long long)discont);
+  }
 }
 
 - (void)drainRingOnQueue {
@@ -746,7 +743,6 @@ static void af_mic_dispose_io_unit(AudioComponentInstance unit, BOOL initialized
 }
 
 - (void)processFrameOnQueue:(int16_t *)frameBuf captureUs:(uint64_t)captureUs {
-  af_mic_dsp_process_frame(&_dsp, frameBuf, kAFMicFrameSamples);
   if (_pcmBlock != nil) {
     _pcmBlock(frameBuf, kAFMicFrameSamples, captureUs);
   }
@@ -755,9 +751,14 @@ static void af_mic_dispose_io_unit(AudioComponentInstance unit, BOOL initialized
     opus_int32 encLen = opus_encode(_encoder, frameBuf, (int)kAFMicFrameSamples,
                                     opusBuf, (opus_int32)sizeof(opusBuf));
     if (encLen > 0) {
+      BOOL sentDiscont = _discontNext;
       uint8_t flags = (uint8_t)(AF_AUD_FLAG_MONO |
-                                (_discontNext ? AF_AUD_FLAG_DISCONTINUITY : 0u));
+                                (sentDiscont ? AF_AUD_FLAG_DISCONTINUITY : 0u));
       _discontNext = NO;
+      atomic_fetch_add_explicit(&_framesEncoded, 1ULL, memory_order_relaxed);
+      if (sentDiscont) {
+        atomic_fetch_add_explicit(&_discontSent, 1ULL, memory_order_relaxed);
+      }
       NSData *pkt = [NSData dataWithBytes:opusBuf length:(NSUInteger)encLen];
       _opusBlock(pkt, (uint16_t)kAFMicFrameSamples, 1u, captureUs, flags);
     }

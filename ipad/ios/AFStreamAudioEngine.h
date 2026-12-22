@@ -2,8 +2,8 @@
  ******************************************************************************
  * @file    AFStreamAudioEngine.h
  * @author  Afar_C
- * @version 1.4.0
- * @brief   iPad 端异步串行生命周期音频引擎：纯外放 RemoteIO / 开麦单 VoiceProcessingIO 全双工。
+ * @version 2.0.0
+ * @brief   iPad 端异步串行生命周期音频引擎：按需 RemoteIO 原声 / VPIO 防啸叫与降噪协调（V2）。
  ******************************************************************************
  */
 
@@ -15,6 +15,7 @@
 #if TARGET_OS_IPHONE
 
 #import "AFStreamAudioSync.h"
+#import "AFStreamMicPolicy.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -40,21 +41,24 @@ typedef void (^AFStreamAudioApplyCompletion)(BOOL playbackActive,
                                              AFStreamAudioMicResult micResult);
 
 /**
- * @brief 双态异步音频引擎：仅外放时走 AVAudioSessionCategoryPlayback + 独立 RemoteIO 48kHz 立体声；
- *        开麦时切换为单 VoiceProcessingIO 全双工（Bus 0 下行外放 + Bus 1 采麦上行，彻底消除
- *        OtherAudio Ducking 并启用硬件 AEC；仅当 VPIO 失败回退 RemoteIO 采麦时才启用独立 RemoteIO 下行）。
- *        所有生命周期操作全部串行执行于 com.afar.stream.audio.lifecycle 队列，绝不阻塞 UI 主线程。
+ * @brief 异步串行音频引擎：仅外放走独立 AFStreamPlaybackUnit (RemoteIO)；开麦按 5 态策略
+ *        (AFStreamMicPolicy) 按需拉起 RemoteIO（默认原声透传）或 VoiceProcessingIO
+ *        （外放防啸叫 / 可选语音降噪，统一 EnableAGC=0）。
  */
 @interface AFStreamAudioEngine : NSObject
 
 @property (nonatomic, assign, readonly) BOOL isPlaying;
 @property (nonatomic, assign, readonly) BOOL isMicUplinkActive;
+@property (nonatomic, assign, readonly) AFStreamMicCaptureMode effectiveMicCaptureMode;
+@property (nonatomic, assign, readonly) BOOL effectiveRouteIsBuiltInAcoustic;
 @property (nonatomic, assign) BOOL preferHighQualityBluetooth;
+@property (atomic, copy, nullable) void (^onEffectiveMicModeChanged)(AFStreamMicCaptureMode mode);
 
 - (instancetype)initWithAudioSync:(AFStreamAudioSync *)audioSync;
 
 - (void)applyPlaybackEnabled:(BOOL)playbackEnabled
             micUplinkEnabled:(BOOL)micEnabled
+                 micUserMode:(AFStreamMicUserMode)micUserMode
                       onOpus:(nullable AFStreamMicOpusBlock)onOpus
                   completion:(nullable AFStreamAudioApplyCompletion)completion;
 

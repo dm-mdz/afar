@@ -3,7 +3,7 @@
  * @file    af_modules.h
  * @author  Afar_C
  * @version 2.0.0
- * @brief   Afar v0.6 全局模块号、LinkID、内存标签、事件号与统一错误码分配表（DD v2.1 §1）。
+ * @brief   Afar v0.6 全局模块号、LinkID、内存标签、事件号与统一错误码分配表。
  ******************************************************************************
  */
 #ifndef AF_MODULES_H
@@ -16,7 +16,7 @@ extern "C"
 {
 #endif
 
-#define AF_VERSION             "0.6.4"
+#define AF_VERSION             "0.6.5"
 #define AF_DEFAULT_PORT        47911u
 #define AF_DEFAULT_BITRATE_BPS 12000000u
 
@@ -108,7 +108,7 @@ extern "C"
 #define AF_EV_INPUT_SEC_CHANGED AF_MOD_LINKID(AF_MOD_INPUT, 0x01u)
 #define AF_EV_AUDIO_CHANGED     AF_MOD_LINKID(AF_MOD_AUDIO, 0x01u)
 
-/* ---- 5. 统一错误码（与 DD-00 §2 / DD v2.1 §1 及 HTTP ErrorResp 1:1 映射） ---- */
+/* ---- 5. 统一错误码（与 及 HTTP ErrorResp 1:1 映射） ---- */
 #define AF_ERR_BAD_REQ         AF_MOD_ERR(AF_MOD_AUTH, 1)
 #define AF_ERR_UNAUTH          AF_MOD_ERR(AF_MOD_AUTH, 2)
 #define AF_ERR_WRONG_CODE      AF_MOD_ERR(AF_MOD_AUTH, 3)

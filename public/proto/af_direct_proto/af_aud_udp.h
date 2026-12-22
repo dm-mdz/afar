@@ -27,7 +27,7 @@ extern "C"
 #define AF_DP_DIR_AUD_M2I               5u
 #define AF_DP_DIR_AUD_I2M               6u
 
-/* ---- Audio Wire Framing Constants (AF-016 LLD §2.2-§2.4) ---- */
+/* ---- Audio Wire Framing Constants  ---- */
 #define AF_DP_AUD_MAGIC                 0x4641u /* wire bytes 'A', 'F' */
 #define AF_DP_AUD_VER                   1u
 #define AF_AUD_PKT_DATA                 1u

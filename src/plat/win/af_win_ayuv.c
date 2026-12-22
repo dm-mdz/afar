@@ -3,7 +3,7 @@
  * @file    af_win_ayuv.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   Windows GPU Compute Shader BGRA→BT.709 限域 AYUV 转换器（AF-020，解锁 NVIDIA 4:4:4）。
+ * @brief   Windows GPU Compute Shader BGRA→BT.709 限域 AYUV 转换器（解锁 NVIDIA 4:4:4）。
  ******************************************************************************
  */
 

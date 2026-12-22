@@ -3,7 +3,7 @@
  * @file    af_shell_menu.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   macOS 原生菜单栏 NSStatusItem 壳契约（DD-05 §3）。
+ * @brief   macOS 原生菜单栏 NSStatusItem 壳契约。
  ******************************************************************************
  */
 #ifndef AF_SHELL_MENU_H

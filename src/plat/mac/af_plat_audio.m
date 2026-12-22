@@ -3,7 +3,7 @@
  * @file    af_plat_audio.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   macOS ScreenCaptureKit 系统音频采集、PCM 归一化与 960 样本分帧（AF-016）。
+ * @brief   macOS ScreenCaptureKit 系统音频采集、PCM 归一化与 960 样本分帧。
  ******************************************************************************
  */
 

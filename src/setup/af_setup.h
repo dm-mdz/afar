@@ -3,7 +3,7 @@
  * @file    af_setup.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   业务层 af_setup（ModID 23）公共契约：向导 View、管理员脚本与测试钩子（DD-05 §2）。
+ * @brief   业务层 af_setup（ModID 23）公共契约：向导 View、管理员脚本与测试钩子。
  ******************************************************************************
  */
 #ifndef AF_SETUP_H
@@ -28,7 +28,7 @@ typedef struct af_setup_dev_view
   bool_t bShowing;
 } af_setup_dev_view_st;
 
-/* 21 字段 View（对齐 shell/ui/setup.html 与 DD-05 §2.1） */
+/* 21 字段 View（对齐 shell/ui/setup.html 与 ） */
 typedef struct af_setup_view
 {
   char acVersion[32];

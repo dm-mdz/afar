@@ -42,6 +42,8 @@
 		AA010001000100010000001E /* AFStreamAudioSync.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000034 /* AFStreamAudioSync.m */; };
 		AA010001000100010000001F /* AFStreamAudioEngine.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000036 /* AFStreamAudioEngine.m */; };
 		AA010001000100010000002F /* AFStreamMicCapture.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000051 /* AFStreamMicCapture.m */; };
+		AA0100010001000100000031 /* AFStreamMicPolicy.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000055 /* AFStreamMicPolicy.m */; };
+		AA0100010001000100000032 /* AFStreamPlaybackUnit.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000057 /* AFStreamPlaybackUnit.m */; };
 		AA0100010001000100000020 /* AFStreamAudioCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000037 /* AFStreamAudioCrypto.swift */; };
 		AA0100010001000100000022 /* AFStreamInputTouchRing.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000003A /* AFStreamInputTouchRing.m */; };
 		AA0100010001000100000024 /* AFStreamGlassUI.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000003D /* AFStreamGlassUI.m */; };
@@ -83,6 +85,7 @@
 		AA0300010001000100000014 /* AfarAudioTests.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000038 /* AfarAudioTests.m */; };
 		AA0300010001000100000015 /* AFBridgePairing.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000004A /* AFBridgePairing.m */; };
 		AA0300010001000100000016 /* AFBridgeSession.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000004B /* AFBridgeSession.m */; };
+		AA0300010001000100000018 /* AFStreamMicPolicy.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0100010001000100000055 /* AFStreamMicPolicy.m */; };
 
 		AA0400010001000100000001 /* AfarRealDeviceUITests.m in Sources */ = {isa = PBXBuildFile; fileRef = AF010001000100010000001F /* AfarRealDeviceUITests.m */; };
 /* End PBXBuildFile section */
@@ -157,6 +160,10 @@
 		AF0100010001000100000036 /* AFStreamAudioEngine.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamAudioEngine.m; sourceTree = "<group>"; };
 		AF0100010001000100000050 /* AFStreamMicCapture.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamMicCapture.h; sourceTree = "<group>"; };
 		AF0100010001000100000051 /* AFStreamMicCapture.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamMicCapture.m; sourceTree = "<group>"; };
+		AF0100010001000100000054 /* AFStreamMicPolicy.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamMicPolicy.h; sourceTree = "<group>"; };
+		AF0100010001000100000055 /* AFStreamMicPolicy.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamMicPolicy.m; sourceTree = "<group>"; };
+		AF0100010001000100000056 /* AFStreamPlaybackUnit.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ios/AFStreamPlaybackUnit.h; sourceTree = "<group>"; };
+		AF0100010001000100000057 /* AFStreamPlaybackUnit.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamPlaybackUnit.m; sourceTree = "<group>"; };
 		AF0100010001000100000037 /* AFStreamAudioCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ios/AFStreamAudioCrypto.swift; sourceTree = "<group>"; };
 		AF0100010001000100000038 /* AfarAudioTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../test/ipad/AfarTests/AfarAudioTests.m; sourceTree = "<group>"; };
 		AF010001000100010000003A /* AFStreamInputTouchRing.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ios/AFStreamInputTouchRing.m; sourceTree = "<group>"; };
@@ -296,6 +303,10 @@
 				AF0100010001000100000036 /* AFStreamAudioEngine.m */,
 				AF0100010001000100000050 /* AFStreamMicCapture.h */,
 				AF0100010001000100000051 /* AFStreamMicCapture.m */,
+				AF0100010001000100000054 /* AFStreamMicPolicy.h */,
+				AF0100010001000100000055 /* AFStreamMicPolicy.m */,
+				AF0100010001000100000056 /* AFStreamPlaybackUnit.h */,
+				AF0100010001000100000057 /* AFStreamPlaybackUnit.m */,
 				AF0100010001000100000037 /* AFStreamAudioCrypto.swift */,
 				AF0100010001000100000038 /* AfarAudioTests.m */,
 				AF010001000100010000001F /* AfarRealDeviceUITests.m */,
@@ -473,6 +484,8 @@
 				AA010001000100010000001E /* AFStreamAudioSync.m in Sources */,
 				AA010001000100010000001F /* AFStreamAudioEngine.m in Sources */,
 				AA010001000100010000002F /* AFStreamMicCapture.m in Sources */,
+				AA0100010001000100000031 /* AFStreamMicPolicy.m in Sources */,
+				AA0100010001000100000032 /* AFStreamPlaybackUnit.m in Sources */,
 				AA0100010001000100000020 /* AFStreamAudioCrypto.swift in Sources */,
 				AA0100010001000100000022 /* AFStreamInputTouchRing.m in Sources */,
 				AA0100010001000100000024 /* AFStreamGlassUI.m in Sources */,
@@ -526,6 +539,7 @@
 				AA0300010001000100000014 /* AfarAudioTests.m in Sources */,
 				AA0300010001000100000015 /* AFBridgePairing.m in Sources */,
 				AA0300010001000100000016 /* AFBridgeSession.m in Sources */,
+				AA0300010001000100000018 /* AFStreamMicPolicy.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -624,14 +638,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_TESTABILITY = YES;
 				GCC_SYMBOLS_PRIVATE_EXTERN = NO;
 				INFOPLIST_FILE = ios/Info.ios.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 0.6.4;
+				MARKETING_VERSION = 0.6.5;
 				LIBRARY_SEARCH_PATHS = (
 					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/mbedtls/library",
 					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/libssh2/src",
@@ -691,14 +705,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
 				GCC_OPTIMIZATION_LEVEL = s;
 				INFOPLIST_FILE = ios/Info.ios.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 0.6.4;
+				MARKETING_VERSION = 0.6.5;
 				LIBRARY_SEARCH_PATHS = (
 					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/mbedtls/library",
 					"$(SRCROOT)/../build/third_smoke/$(PLATFORM_NAME)/libssh2/src",

@@ -36,6 +36,7 @@ static NSString *AFAudioPrefKeyForMacId(NSString *macId) {
 @property (nonatomic, assign, readwrite) BOOL userWantsAudioDown;
 @property (nonatomic, assign, readwrite) BOOL userWantsAudioUp;
 @property (nonatomic, assign, readwrite) BOOL audioDownActive;
+@property (nonatomic, assign, readwrite) AFStreamMicUserMode micUserMode;
 @property (nonatomic, assign) BOOL micPermissionRequestInFlight;
 @property (nonatomic, assign) BOOL applyInFlight;
 @property (atomic, assign) BOOL stopped;
@@ -51,6 +52,8 @@ static NSString *AFAudioPrefKeyForMacId(NSString *macId) {
     atomic_init(&_upTxPkts, 0ULL);
     atomic_init(&_upTxBytes, 0ULL);
     _config = config;
+    _micUserMode = AFSanitizeMicUserMode(
+        [[NSUserDefaults standardUserDefaults] integerForKey:kAFStreamMicUserModeDefaultsKey]);
     if (config.audioPort != 0u) {
       _userWantsAudioDown =
           [[NSUserDefaults standardUserDefaults] boolForKey:AFAudioPrefKeyForMacId(config.macId)];
@@ -61,13 +64,22 @@ static NSString *AFAudioPrefKeyForMacId(NSString *macId) {
       decoder.onVideoAnchor = ^(uint64_t hostCapUs, uint64_t localUs) {
         [sync setVideoAnchorHostUs:hostCapUs localUs:localUs];
       };
-      _audioEngine = [[AFStreamAudioEngine alloc] initWithAudioSync:sync];
+      AFStreamAudioEngine *engine = [[AFStreamAudioEngine alloc] initWithAudioSync:sync];
+      __weak __typeof__(self) weakSelf = self;
+      engine.onEffectiveMicModeChanged = ^(AFStreamMicCaptureMode mode) {
+        (void)mode;
+        __strong __typeof__(weakSelf) s = weakSelf;
+        if (s == nil || s.stopped || s.isHostClosed) {
+          return;
+        }
+        [s notifyAudioStateChangedOnMain];
+      };
+      _audioEngine = engine;
       /* Copy config BEFORE AFStreamCrypto.start clears its secrets. */
       AFStreamSessionConfig *audioCfg = [config copy];
       AFStreamAudioCrypto *ac = [[AFStreamAudioCrypto alloc] initWithConfig:audioCfg
                                                                   audioSync:sync
                                                                    delegate:self];
-      __weak __typeof__(self) weakSelf = self;
       ac.onUplinkStateChanged = ^(BOOL upActive, uint8_t statusCode) {
         __strong __typeof__(weakSelf) s = weakSelf;
         if (s == nil || s.stopped || s.isHostClosed) {
@@ -86,6 +98,16 @@ static NSString *AFAudioPrefKeyForMacId(NSString *macId) {
     }
   }
   return self;
+}
+
+- (AFStreamMicCaptureMode)effectiveMicCaptureMode {
+  AFStreamAudioEngine *engine = self.audioEngine;
+  return (engine != nil) ? engine.effectiveMicCaptureMode : AFStreamMicModeNone;
+}
+
+- (BOOL)effectiveRouteIsBuiltInAcoustic {
+  AFStreamAudioEngine *engine = self.audioEngine;
+  return (engine != nil) ? engine.effectiveRouteIsBuiltInAcoustic : YES;
 }
 
 - (BOOL)isHostClosed {
@@ -268,6 +290,7 @@ static NSString *AFAudioPrefKeyForMacId(NSString *macId) {
 
   [engine applyPlaybackEnabled:wantDown
               micUplinkEnabled:wantUp
+                   micUserMode:self.micUserMode
                         onOpus:opusBlock
                     completion:^(BOOL playbackActive, AFStreamAudioMicResult micResult) {
     (void)playbackActive;
@@ -348,6 +371,7 @@ static NSString *AFAudioPrefKeyForMacId(NSString *macId) {
   self.applyInFlight = NO;
   self.micPermissionRequestInFlight = NO;
   [self.audioCrypto stop];
+  self.audioEngine.onEffectiveMicModeChanged = nil;
   [self.audioEngine stopPlayback];
   [self.audioSync reset];
   self.onSetMicEnabled = nil;
@@ -385,6 +409,24 @@ static NSString *AFAudioPrefKeyForMacId(NSString *macId) {
     [self reconcileAudioEngineUserInitiatedMic:NO notifyOnMicSuccess:NO];
     [self notifyMicStateChanged];
   }
+}
+
+- (void)applyMicUserMode:(AFStreamMicUserMode)mode {
+  if (self.stopped || self.isHostClosed || self.config.audioPort == 0u ||
+      !self.config.audioUpAvailable) {
+    return;
+  }
+  AFStreamMicUserMode safeMode = AFSanitizeMicUserMode((NSInteger)mode);
+  if (self.micUserMode == safeMode) {
+    return;
+  }
+  self.micUserMode = safeMode;
+  [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)safeMode
+                                             forKey:kAFStreamMicUserModeDefaultsKey];
+  if (self.userWantsAudioUp) {
+    [self reconcileAudioEngineUserInitiatedMic:NO notifyOnMicSuccess:NO];
+  }
+  [self notifyAudioStateChangedOnMain];
 }
 
 #pragma mark - AFStreamAudioCryptoDelegate

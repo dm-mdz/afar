@@ -3,7 +3,7 @@
  * @file    af_win_clip.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-064 Windows 剪贴板 PNG 内存解码（GDI+ 动态加载）与 CF_DIB / PNG 双格式写入。
+ * @brief   Windows 剪贴板 PNG 内存解码（GDI+ 动态加载）与 CF_DIB / PNG 双格式写入。
  ******************************************************************************
  */
 

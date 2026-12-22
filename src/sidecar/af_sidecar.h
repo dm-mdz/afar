@@ -3,7 +3,7 @@
  * @file    af_sidecar.h
  * @author  Afar_C
  * @version 1.0.0
- * @brief   服务层 af_sidecar（ModID 18）公共契约与 Keep/冷却/节流纯 C 状态机（DD-03 §2）。
+ * @brief   服务层 af_sidecar（ModID 18）公共契约与 Keep/冷却/节流纯 C 状态机。
  ******************************************************************************
  */
 #ifndef AF_SIDECAR_H

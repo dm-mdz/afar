@@ -3,7 +3,7 @@
  * @file    af_plat_usb.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-021 macOS USB-C/有线直连网卡枚举与分类排序（getifaddrs + IOKit 零驱动实现）。
+ * @brief   macOS USB-C/有线直连网卡枚举与分类排序（getifaddrs + IOKit 零驱动实现）。
  ******************************************************************************
  */
 

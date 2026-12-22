@@ -3,7 +3,7 @@
  * @file    af_plat_audio_up.m
  * @author  Afar_C
  * @version 2.0.0
- * @brief   AF-015/AF-065a macOS 虚拟麦克风上行写入（CoreAudio Output IOProc 进程内环回）。
+ * @brief   macOS 虚拟麦克风上行写入（CoreAudio Output IOProc 进程内环回）。
  ******************************************************************************
  */
 

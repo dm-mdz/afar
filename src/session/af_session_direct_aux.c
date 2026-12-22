@@ -170,7 +170,7 @@ void af__sess_status_add_wired(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_mut_va
   yyjson_mut_obj_add_val(pstDoc, pstRoot, "wired_addrs", pstArr);
 }
 
-/* ============================ AF-094 只读诊断与受控 L3 追踪 RPC ============================ */
+/* ============================ 只读诊断与受控 L3 追踪 RPC ============================ */
 
 static void af__diag_add_stream(dm_io yyjson_mut_doc *pstDoc, dm_io yyjson_mut_val *pstRoot)
 {

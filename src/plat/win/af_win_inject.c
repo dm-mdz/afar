@@ -360,7 +360,7 @@ void af_plat_inject_mouse(dm_in const af_inject_mouse_st *pstEv)
   if (uCnt > 0u) { (void)af__win_send_input(uCnt, astIn); }
 }
 
-/* ============== 滚轮自适应路由：UWP/WinUI 整格 120 与 Win32 丝滑细粒度（AF-024） ============== */
+/* ============== 滚轮自适应路由：UWP/WinUI 整格 120 与 Win32 丝滑细粒度 ============== */
 
 static bool_t af__win_hwnd_is_uwp_xaml(dm_in HWND hWnd)
 {

@@ -31,7 +31,7 @@ extern "C"
 #define AF_DP_ERR_FORMAT    (-6)
 #define AF_DP_ERR_FULL      (-7)
 
-/* ---- Wire Constants (Frozen DD v2.1 §4.2) ---- */
+/* ---- Wire Constants (Frozen ) ---- */
 #define AF_DP_VID_MAGIC         0x41465636u /* "AFV6" */
 #define AF_DP_VID_HDR_LEN       24u
 #define AF_DP_VID_AUTH_LEN      44u
@@ -240,7 +240,7 @@ typedef struct af_dp_rx_dedup
   uint32_t last_ev_seq;
 } af_dp_rx_dedup_t;
 
-/* ---- USB HID Usage Page 0x07 Constants (Shared Mac/iPad/Yiwei) ---- */
+/* ---- USB HID Usage Page 0x07 Constants (Shared Host/Client) ---- */
 #define AF_HID_KEY_A            0x04u
 #define AF_HID_KEY_Z            0x1Du
 #define AF_HID_KEY_1            0x1Eu

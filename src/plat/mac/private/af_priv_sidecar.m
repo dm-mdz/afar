@@ -3,7 +3,7 @@
  * @file    af_priv_sidecar.m
  * @author  Afar_C
  * @version 1.0.0
- * @brief   macOS 私有 SidecarCore 动态加载与随航控制隔离实现（DD-01/03）。
+ * @brief   macOS 私有 SidecarCore 动态加载与随航控制隔离实现（03）。
  ******************************************************************************
  */
 

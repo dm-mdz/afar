@@ -3,7 +3,7 @@
  * @file    af_session_clip.c
  * @author  Afar_C
  * @version 1.0.0
- * @brief   AF-064 会话层剪贴板图片接收路由（POST /clipboard/image）与异步工作线程调度。
+ * @brief   会话层剪贴板图片接收路由（POST /clipboard/image）与异步工作线程调度。
  ******************************************************************************
  */
 

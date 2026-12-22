@@ -236,13 +236,13 @@ def _plist_val(txt: str, key: str) -> str:
 
 
 def check_version_and_deploy_target(root: Path, errs: list) -> None:
-    """DE-14 Gate 1: Cross-file AF_VERSION consistency & 27.0 deployment target (OSS-safe)."""
+    """L0 Gate 1: Cross-file AF_VERSION consistency & 27.0 deployment target (OSS-safe)."""
     mod_h = root / "src" / "af_modules.h"
     if not mod_h.is_file():
         return
     m_ver = re.search(r'#\s*define\s+AF_VERSION\s+"(\d+\.\d+\.\d+)"', mod_h.read_text(encoding="utf-8", errors="replace"))
     if not m_ver:
-        errs.append("[T-DE-01] src/af_modules.h missing #define AF_VERSION \"X.Y.Z\"")
+        errs.append("[T-GATE-01] src/af_modules.h missing #define AF_VERSION \"X.Y.Z\"")
         return
     ver = m_ver.group(1)
     ver_prefix = ver + "."
@@ -258,29 +258,29 @@ def check_version_and_deploy_target(root: Path, errs: list) -> None:
             got = _plist_val(txt, k)
             allowed = (ver, xvar) if is_ios else (ver,)
             if got not in allowed:
-                errs.append(f"[T-DE-01] {rel}: {k}={got!r} != AF_VERSION {ver!r}")
+                errs.append(f"[T-GATE-01] {rel}: {k}={got!r} != AF_VERSION {ver!r}")
         dep = _plist_val(txt, dep_key)
         if dep != DEPLOY_TARGET_PRODUCT:
-            errs.append(f"[T-DE-01] {rel}: {dep_key}={dep!r} != {DEPLOY_TARGET_PRODUCT!r}")
+            errs.append(f"[T-GATE-01] {rel}: {dep_key}={dep!r} != {DEPLOY_TARGET_PRODUCT!r}")
 
     pbx = root / "ipad" / "Afar.xcodeproj" / "project.pbxproj"
     if pbx.is_file():
         ptxt = pbx.read_text(encoding="utf-8", errors="replace")
         for got in sorted(set(re.findall(r"\bMARKETING_VERSION\s*=\s*([^;\s]+)\s*;", ptxt))):
             if got != ver:
-                errs.append(f"[T-DE-01] ipad/Afar.xcodeproj/project.pbxproj: MARKETING_VERSION={got!r} != AF_VERSION {ver!r}")
+                errs.append(f"[T-GATE-01] ipad/Afar.xcodeproj/project.pbxproj: MARKETING_VERSION={got!r} != AF_VERSION {ver!r}")
         for got in sorted(set(re.findall(r"\bCURRENT_PROJECT_VERSION\s*=\s*([^;\s]+)\s*;", ptxt))):
             if got != ver and not re.fullmatch(r"[1-9]\d*", got):
                 errs.append(
-                    f"[T-DE-01] ipad/Afar.xcodeproj/project.pbxproj: CURRENT_PROJECT_VERSION={got!r} "
+                    f"[T-GATE-01] ipad/Afar.xcodeproj/project.pbxproj: CURRENT_PROJECT_VERSION={got!r} "
                     f"must be positive integer or AF_VERSION {ver!r}"
                 )
         for got in sorted(set(re.findall(r"\bIPHONEOS_DEPLOYMENT_TARGET\s*=\s*([^;\s]+)\s*;", ptxt))):
             if got != DEPLOY_TARGET_PRODUCT:
-                errs.append(f"[T-DE-01] ipad/Afar.xcodeproj/project.pbxproj: IPHONEOS_DEPLOYMENT_TARGET={got!r} != {DEPLOY_TARGET_PRODUCT!r}")
+                errs.append(f"[T-GATE-01] ipad/Afar.xcodeproj/project.pbxproj: IPHONEOS_DEPLOYMENT_TARGET={got!r} != {DEPLOY_TARGET_PRODUCT!r}")
         for got in sorted(set(re.findall(r"\bMACOSX_DEPLOYMENT_TARGET\s*=\s*([^;\s]+)\s*;", ptxt))):
             if got not in ("15.0", DEPLOY_TARGET_PRODUCT):
-                errs.append(f"[T-DE-01] ipad/Afar.xcodeproj/project.pbxproj: unexpected MACOSX_DEPLOYMENT_TARGET={got!r}")
+                errs.append(f"[T-GATE-01] ipad/Afar.xcodeproj/project.pbxproj: unexpected MACOSX_DEPLOYMENT_TARGET={got!r}")
 
     rc = root / "shell" / "win" / "afar.rc"
     if rc.is_file():
@@ -288,11 +288,11 @@ def check_version_and_deploy_target(root: Path, errs: list) -> None:
         for k in ("FileVersion", "ProductVersion"):
             m = re.search(rf'VALUE\s+"{k}"\s*,\s*"([^"]+)"', rtxt)
             if not m or m.group(1) != ver:
-                errs.append(f"[T-DE-01] shell/win/afar.rc: {k}={m.group(1) if m else ''!r} != AF_VERSION {ver!r}")
+                errs.append(f"[T-GATE-01] shell/win/afar.rc: {k}={m.group(1) if m else ''!r} != AF_VERSION {ver!r}")
         for k in ("FILEVERSION", "PRODUCTVERSION"):
             m = re.search(rf"^\s*{k}\s+([0-9,]+)", rtxt, re.M)
             if not m or not m.group(1).startswith(ver_comma):
-                errs.append(f"[T-DE-01] shell/win/afar.rc: {k}={m.group(1) if m else ''!r} does not match {ver_comma}*")
+                errs.append(f"[T-GATE-01] shell/win/afar.rc: {k}={m.group(1) if m else ''!r} does not match {ver_comma}*")
 
     man = root / "shell" / "win" / "afar.manifest"
     if man.is_file():
@@ -300,48 +300,48 @@ def check_version_and_deploy_target(root: Path, errs: list) -> None:
         m = re.search(r'<assemblyIdentity\b[^>]*name="Afar\.Agent"[^>]*>', mtxt, re.S)
         mv = re.search(r'version="([^"]+)"', m.group(0)) if m else None
         if not mv or not mv.group(1).startswith(ver_prefix):
-            errs.append(f"[T-DE-01] shell/win/afar.manifest: Afar.Agent version={mv.group(1) if mv else ''!r} does not start with {ver_prefix!r}")
+            errs.append(f"[T-GATE-01] shell/win/afar.manifest: Afar.Agent version={mv.group(1) if mv else ''!r} does not start with {ver_prefix!r}")
 
     txn = root / "build-res" / "installer-transaction.ps1"
     if txn.is_file():
         m = re.search(r"\$AppVersion\s*=\s*'([^']+)'", txn.read_text(encoding="utf-8", errors="replace"))
         if not m or m.group(1) != ver:
-            errs.append(f"[T-DE-01] build-res/installer-transaction.ps1: AppVersion={m.group(1) if m else ''!r} != AF_VERSION {ver!r}")
+            errs.append(f"[T-GATE-01] build-res/installer-transaction.ps1: AppVersion={m.group(1) if m else ''!r} != AF_VERSION {ver!r}")
 
     vdd_inf = root / "driver" / "win" / "AfarVDD" / "AfarVDD.inf"
     if vdd_inf.is_file():
         m = re.search(r"DriverVer\s*=\s*[^,\r\n]+,\s*([0-9]+(?:\.[0-9]+){3})", vdd_inf.read_text(encoding="utf-8", errors="replace"))
         if not m or not m.group(1).startswith(ver_prefix):
-            errs.append(f"[T-DE-01] driver/win/AfarVDD/AfarVDD.inf: DriverVer={m.group(1) if m else ''!r} does not start with {ver_prefix!r}")
+            errs.append(f"[T-GATE-01] driver/win/AfarVDD/AfarVDD.inf: DriverVer={m.group(1) if m else ''!r} does not start with {ver_prefix!r}")
 
     vdd_ps = root / "driver" / "win" / "AfarVDD" / "build_vdd.ps1"
     if vdd_ps.is_file():
         m = re.search(r"\$DriverVersion\s*=\s*'([^']+)'", vdd_ps.read_text(encoding="utf-8", errors="replace"))
         if not m or not m.group(1).startswith(ver_prefix):
-            errs.append(f"[T-DE-01] driver/win/AfarVDD/build_vdd.ps1: DriverVersion={m.group(1) if m else ''!r} does not start with {ver_prefix!r}")
+            errs.append(f"[T-GATE-01] driver/win/AfarVDD/build_vdd.ps1: DriverVersion={m.group(1) if m else ''!r} does not start with {ver_prefix!r}")
 
     bridge_m = root / "ipad" / "ios" / "AFBridge.m"
     if bridge_m.is_file():
         m = re.search(r'-\s*\(NSString\s*\*\)\s*_reviewAppVersion\b[^}]*?\?\s*v\s*:\s*@"([^"]+)"', bridge_m.read_text(encoding="utf-8", errors="replace"), re.S)
         if m and m.group(1) != ver:
-            errs.append(f"[T-DE-01] ipad/ios/AFBridge.m: _reviewAppVersion fallback {m.group(1)!r} != AF_VERSION {ver!r}")
+            errs.append(f"[T-GATE-01] ipad/ios/AFBridge.m: _reviewAppVersion fallback {m.group(1)!r} != AF_VERSION {ver!r}")
 
     oss_sh = root / "script" / "export-oss.sh"
     if oss_sh.is_file():
         otxt = oss_sh.read_text(encoding="utf-8", errors="replace")
         for m in re.finditer(r"Afar-(\d+\.\d+\.\d+)\.dmg", otxt):
             if m.group(1) != ver:
-                errs.append(f"[T-DE-01] script/export-oss.sh: Afar-{m.group(1)}.dmg != AF_VERSION {ver!r}")
+                errs.append(f"[T-GATE-01] script/export-oss.sh: Afar-{m.group(1)}.dmg != AF_VERSION {ver!r}")
         mt = re.search(r"# Afar · [^\r\n（]*（(?:[^）\r\n]*?·\s*)?v(\d+\.\d+\.\d+)）", otxt)
         if mt and mt.group(1) != ver:
-            errs.append(f"[T-DE-01] script/export-oss.sh: README title v{mt.group(1)} != AF_VERSION {ver!r}")
+            errs.append(f"[T-GATE-01] script/export-oss.sh: README title v{mt.group(1)} != AF_VERSION {ver!r}")
 
     deb_sh = root / "packaging" / "linux" / "build_deb.sh"
     if deb_sh.is_file():
         dtxt = deb_sh.read_text(encoding="utf-8", errors="replace")
         m_deb = re.search(r'^\s*AF_DEB_VER(?:_FALLBACK)?="(\d+\.\d+\.\d+)"', dtxt, re.M)
         if m_deb and m_deb.group(1) != ver:
-            errs.append(f"[T-DE-01] packaging/linux/build_deb.sh: version {m_deb.group(1)!r} != AF_VERSION {ver!r}")
+            errs.append(f"[T-GATE-01] packaging/linux/build_deb.sh: version {m_deb.group(1)!r} != AF_VERSION {ver!r}")
 
 
 def _scan_af_refs(path: Path, ref_bucket: dict) -> None:
@@ -383,7 +383,7 @@ def _scan_af_refs(path: Path, ref_bucket: dict) -> None:
 
 
 def check_dead_exports(root: Path, errs: list) -> int:
-    """DE-14 Gate 2: Hard-block 0-prod & 0-test dead exports in complete repo (FENCE-07 safe, OSS-safe)."""
+    """L0 Gate 2: Hard-block 0-prod & 0-test dead exports in complete repo (FENCE-07 safe, OSS-safe)."""
     if not (root / "src").is_dir() or not (root / "test").is_dir():
         return 0
     decls = {}
@@ -439,14 +439,14 @@ def check_dead_exports(root: Path, errs: list) -> int:
         if rp == 0 and rt == 0:
             if FENCE_07_TEST_HOOK_RE.search(name):
                 continue
-            errs.append(f"[T-DE-02] {rel}: dead exported function '{name}' has 0 prod and 0 test references")
+            errs.append(f"[T-GATE-02] {rel}: dead exported function '{name}' has 0 prod and 0 test references")
         elif rp == 0 and rt > 0:
             test_only_cnt += 1
     return test_only_cnt
 
 
 def check_legacy_param_ratchet(root: Path, errs: list, legacy_set=None) -> None:
-    """DE-14 Gate 3: One-way ratchet for LEGACY_MULTI_PARAM_FUNCS (error on stale/reduced entries)."""
+    """L0 Gate 3: One-way ratchet for LEGACY_MULTI_PARAM_FUNCS (error on stale/reduced entries)."""
     src_dir = root / "src"
     if not src_dir.is_dir():
         return
@@ -468,16 +468,16 @@ def check_legacy_param_ratchet(root: Path, errs: list, legacy_set=None) -> None:
     targets = LEGACY_MULTI_PARAM_FUNCS if legacy_set is None else legacy_set
     for name in sorted(targets):
         if name not in max_params:
-            errs.append(f"[T-DE-03] stale LEGACY_MULTI_PARAM_FUNCS entry '{name}' (no longer declared in src/)")
+            errs.append(f"[T-GATE-03] stale LEGACY_MULTI_PARAM_FUNCS entry '{name}' (no longer declared in src/)")
         elif max_params[name] <= MAX_FUNC_PARAMS:
             errs.append(
-                f"[T-DE-03] stale LEGACY_MULTI_PARAM_FUNCS entry '{name}' "
+                f"[T-GATE-03] stale LEGACY_MULTI_PARAM_FUNCS entry '{name}' "
                 f"(now has {max_params[name]} params <= {MAX_FUNC_PARAMS}; remove from whitelist)"
             )
 
 
 def check_export_oss_sync(root: Path, errs: list) -> None:
-    """DE-14 Gate 4: Verify script/export-oss.sh paths and check_bld.py patch target stay in sync."""
+    """L0 Gate 4: Verify script/export-oss.sh paths and check_bld.py patch target stay in sync."""
     oss_sh = root / "script" / "export-oss.sh"
     if not oss_sh.is_file():
         return
@@ -485,7 +485,7 @@ def check_export_oss_sync(root: Path, errs: list) -> None:
 
     m_req = re.search(r"for req in\s*\\\s*\n([\s\S]*?);\s*do", otxt)
     if not m_req:
-        errs.append("[T-DE-04] script/export-oss.sh missing 'for req in ...; do' verification list")
+        errs.append("[T-GATE-04] script/export-oss.sh missing 'for req in ...; do' verification list")
     else:
         for raw_ln in m_req.group(1).splitlines():
             item = raw_ln.strip().rstrip("\\").strip()
@@ -493,12 +493,12 @@ def check_export_oss_sync(root: Path, errs: list) -> None:
                 continue
             mapped = f"oss/{item}" if item in ("PRIVACY.md", "SECURITY.md") else item
             if not (root / mapped).is_file():
-                errs.append(f"[T-DE-04] script/export-oss.sh required path missing in repo: {item}")
+                errs.append(f"[T-GATE-04] script/export-oss.sh required path missing in repo: {item}")
 
     for m_ct in re.finditer(r'^\s*copy_tree\s+"([^"]+)"', otxt, re.M):
         d = m_ct.group(1)
         if not (root / d).is_dir():
-            errs.append(f"[T-DE-04] script/export-oss.sh copy_tree directory missing: {d}")
+            errs.append(f"[T-GATE-04] script/export-oss.sh copy_tree directory missing: {d}")
 
     cb = root / "tool" / "check_bld.py"
     if cb.is_file():
@@ -507,7 +507,7 @@ def check_export_oss_sync(root: Path, errs: list) -> None:
             lits = re.findall(r'"((?:[^"\\]|\\.)*)"', m_tgt.group(1))
             needle = "".join(bytes(s, "utf-8").decode("unicode_escape") for s in lits)
             if needle and needle not in cb.read_text(encoding="utf-8", errors="replace"):
-                errs.append("[T-DE-04] script/export-oss.sh FROZEN_SHARED_UI patch target out of sync with tool/check_bld.py")
+                errs.append("[T-GATE-04] script/export-oss.sh FROZEN_SHARED_UI patch target out of sync with tool/check_bld.py")
 
 
 def check_dual_license(root: Path, errs: list) -> None:
@@ -517,14 +517,14 @@ def check_dual_license(root: Path, errs: list) -> None:
     lic, notice = root / "ipad" / "LICENSE", root / "NOTICE"
     ltxt = lic.read_text(encoding="utf-8", errors="replace") if lic.is_file() else ""
     if "GNU GENERAL PUBLIC LICENSE" not in ltxt or "Version 3" not in ltxt:
-        errs.append("[T-DE-04] ipad/LICENSE missing or not GPL-3.0")
+        errs.append("[T-GATE-04] ipad/LICENSE missing or not GPL-3.0")
     ntxt = notice.read_text(encoding="utf-8", errors="replace") if notice.is_file() else ""
     if notice.is_file() and ("GNU General Public License" not in ntxt or "libssh2" not in ntxt):
-        errs.append("[T-DE-04] NOTICE missing GPL-3.0 or libssh2 attribution")
+        errs.append("[T-GATE-04] NOTICE missing GPL-3.0 or libssh2 attribution")
 
 
 def collect_high_water_files(root: Path) -> list:
-    """DE-14 Gate 4 stats: List non-driver production/tool files in 780-800 high-water mark."""
+    """L0 Gate 4 stats: List non-driver production/tool files in 780-800 high-water mark."""
     hwm = []
     for base in ("src", "shell", "viewer", "ipad/core", "ipad/ios", "public/proto/af_direct_proto", "tool"):
         d = root / base
@@ -752,7 +752,7 @@ def check_repo(root: Path, check_vendor_ui: bool = True, stats_out: dict = None)
             if marker not in atxt:
                 errs.append(f"[T-AF-BLD-04] shell/ui/arrange.html missing contract symbol '{marker}'")
 
-    # 6. DE-14 anti-regression gates (all guarded for OSS export trees; driver/ 800-line gate stays off)
+    # 6. anti-regression gates (all guarded for OSS export trees; driver/ 800-line gate stays off)
     check_version_and_deploy_target(root, errs)
     test_only_cnt = check_dead_exports(root, errs)
     if (root / "src" / "af_modules.h").is_file():
